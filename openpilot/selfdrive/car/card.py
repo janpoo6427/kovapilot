@@ -17,6 +17,8 @@ from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaPa
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
+from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, read_stock_hands_off_clear,
+                                                        read_stock_hda_road)
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_engage
 
 from opendbc.car import DT_CTRL, structs
@@ -132,6 +134,9 @@ class Car:
     apply_pedal_resume(self.CP, read_auto_engage(self.params))
     # stock camera MAIN/LFA sync (steering.stock_hda_sync) panda flag, also chosen once per session
     apply_stock_hda_sync(self.CP, read_stock_hda_sync(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # stock HDA road class (steering.stock_hda_road_override) and stock hands-off warning (steering.stock_hands_off_clear)
+    apply_stock_hda_road(self.CP, read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
 
     if self.CP.secOcRequired:
       # Copy user key if available

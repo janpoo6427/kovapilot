@@ -112,6 +112,86 @@
       "availability": "available"
     },
     {
+      "key": "steering.stock_hda_road_override",
+      "dependencies": [
+        {
+          "condition": "openpilotLongitudinalApplied",
+          "setting": "cruise.openpilot_longitudinal",
+          "title": {
+            "ko": "openpilot 종방향 제어",
+            "en": "Openpilot longitudinal control"
+          }
+        }
+      ],
+      "groupId": "steering",
+      "order": 106,
+      "type": "enum",
+      "control": "switch",
+      "options": [
+        0,
+        1
+      ],
+      "optionTitles": {
+        "0": {
+          "ko": "끔",
+          "en": "Off"
+        },
+        "1": {
+          "ko": "켬",
+          "en": "On"
+        }
+      },
+      "defaultValue": 0,
+      "title": {
+        "ko": "일반도로에서도 순정 HDA",
+        "en": "Stock HDA on all roads"
+      },
+      "description": {
+        "ko": "지원 차량(현대·기아 CAN FD 각도 조향, openpilot 종방향)에서 차가 순정 카메라로 보내는 내비 길 종류(0x4A3)를 고속도로로 바꿔 보내, 순정 HDA가 일반도로에서도 켜질 수 있게 합니다. 제한속도 등 다른 정보는 그대로 보냅니다. 계기판에 HDA·차로 변경 보조 아이콘이 일반도로에서도 보일 수 있고, 카메라가 다른 내비 정보를 보고 꺼질 수도 있습니다. 순정 크루즈·조향 신호는 이 구성에서 차에 닿지 않습니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering with openpilot longitudinal), sends the navigation road class (0x4A3) from the car to the stock camera as highway so stock HDA can also turn on outside highways. Speed limit and the other information pass unchanged. The cluster may show the HDA and lane change assist icons on any road, and the camera may still turn HDA off from other navigation information. The stock cruise and steering signals do not reach the car in this configuration. Applies from the next start."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "steering.stock_hands_off_clear",
+      "groupId": "steering",
+      "order": 107,
+      "type": "enum",
+      "control": "switch",
+      "options": [
+        0,
+        1
+      ],
+      "optionTitles": {
+        "0": {
+          "ko": "끔",
+          "en": "Off"
+        },
+        "1": {
+          "ko": "켬",
+          "en": "On"
+        }
+      },
+      "defaultValue": 1,
+      "title": {
+        "ko": "조향 중 순정 손 놓음 경고 끄기",
+        "en": "No stock hands-off warning while steering"
+      },
+      "description": {
+        "ko": "지원 차량(현대·기아 CAN FD 각도 조향)에서 openpilot이 조향하는 동안 순정 카메라가 계기판에 보내는 손 놓음 경고(소리·표시, 0x12A)를 지웁니다. 다른 경고와 신호는 그대로이고, openpilot이 조향하지 않을 때는 순정 경고가 그대로 나옵니다. openpilot 운전자 모니터링 경고는 바뀌지 않습니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering), removes the stock camera hands-off warning (sound and display, 0x12A) sent to the cluster while openpilot steers. Other warnings and signals stay as they are, and the stock warning shows as before when openpilot does not steer. openpilot driver monitoring alerts do not change. Applies from the next start."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "steering.lane_change_mode",
       "dependencies": [
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
