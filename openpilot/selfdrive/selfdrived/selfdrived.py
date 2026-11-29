@@ -612,6 +612,7 @@ class SelfdriveD:
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)
     if self.always_lateral is not None:
+      self.always_lateral.resume_after_gear = self.auto_engage is not None and self.auto_engage.requested
       self.always_lateral.update(CS, self.sm, self.events, self.enabled)
     # KOVA: with the automatic engagement on, the brake ending cruise plays no sound
     quiet_brake = self.auto_engage is not None and self.auto_engage.quiet_brake_disengage(
