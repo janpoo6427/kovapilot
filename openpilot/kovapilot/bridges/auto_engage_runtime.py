@@ -50,6 +50,12 @@ def without_brake_sounds(alerts):
   return quiet
 
 
+def stopped_off_drive(cs) -> bool:
+  # standing still in Park, Reverse or Neutral: the next shift into Drive is a new departure
+  return bool(cs.canValid and cs.standstill and abs(cs.vEgo) < 0.1 and
+              cs.gearShifter in (car.CarState.GearShifter.park, car.CarState.GearShifter.reverse, car.CarState.GearShifter.neutral))
+
+
 def has_control_authority(cp, pandas) -> bool:
   configs = cp.safetyConfigs
   if not configs or len(pandas) < len(configs):
@@ -209,7 +215,8 @@ class AutoEngageRuntime:
       and not contains_except(events, ET.OVERRIDE_LONGITUDINAL, ACCELERATOR_OVERRIDE)
     )
     request = self.policy.request(AutoEngageInputs(
-      now_ns=now_ns, parked=stopped_in_park(cs), driving=driving and cs.canValid, ready=ready, entry_ok=entry_ok,
+      now_ns=now_ns, parked=stopped_in_park(cs), stopped_off_drive=stopped_off_drive(cs),
+      driving=driving and cs.canValid, ready=ready, entry_ok=entry_ok,
       authority=authority,
       gas_pressed=cs.gasPressed, manual_engage=events.contains(ET.ENABLE), hard_stop=hard_stop, enabled=enabled,
     ))

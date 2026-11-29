@@ -10,6 +10,9 @@ AutoGasCancelSpeed floor (janpoo 11/28: no 30 km/h minimum): a lead too close fo
 only when stopped, and with a blinker it does not start. carrot's tap start (press shorter than 0.4 s)
 is covered by the press and the release. The accelerator never starts when it disengages
 (DisengageOnAccelerator).
+carrot's 20 s wait after entering Drive keeps automatic starts out of parking maneuvers; once openpilot was engaged
+in this Drive (the departure start, a button) the wait is over (11/29 drive: brake releases after such a start waited
+for the 20 s).
 Starts that carrot makes without a driver pedal moment (soft hold, forward collision distance,
 desired speed, traffic light) are not made here.
 """
@@ -68,6 +71,8 @@ class PedalResume:
       self.drive_since = None
     elif self.drive_since is None:
       self.drive_since = i.now_ns
+    if i.enabled and self.drive_since is not None:
+      self.drive_since = min(self.drive_since, i.now_ns - DRIVE_WAIT_NS)
 
     brake_released = self.brake_prev and not i.brake_pressed
     gas_pressed = i.gas_pressed and not self.gas_prev
