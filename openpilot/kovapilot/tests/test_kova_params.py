@@ -82,7 +82,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     BRIGHTNESS_MODE_KEY: 1, "navigation.speed_camera_profile": 2, "display.onroad_brightness_fixed": 75,
     "power.auto_power_off_minutes": 1440,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
-    "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0,
+    "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -140,7 +140,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
     "steering.stock_hands_off_clear": 1, "navigation.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
-      "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0,
+      "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
     },
   }
   assert backend.put_calls[0][2] is True

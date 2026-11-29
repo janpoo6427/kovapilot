@@ -461,6 +461,29 @@
       "availability": "pendingConsumer"
     },
     {
+      "key": "cruise.lane_change_speed",
+      "dependencies": [
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+      ],
+      "groupId": "cruise",
+      "order": 160,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 1,
+      "title": {"ko": "차선 변경 속도 맞추기", "en": "Lane change speed matching"},
+      "description": {
+        "ko": "오픈파일럿이 속도를 제어하고 크루즈가 켜져 있을 때, 방향지시등을 켜고 차선 변경을 기다리는 동안 레이더로 본 옆 차로 앞차(측전방)와 순정 카메라가 알려 주는 옆 차로 뒤차(측후방, 순정 HDA가 켜져 있을 때)의 거리와 속도에 맞춰 들어갈 틈에 맞는 속도로 줄이거나 높입니다. 측전방 차가 가까워지면 줄이고, 측후방 차가 빠르게 다가오면 높이며, 둘 다 있으면 그 사이 속도로 맞춥니다. 높일 때도 크루즈 설정속도와 측전방 차·내 앞차와의 간격을 넘지 않습니다. 페달을 밟거나 방향지시등을 끄거나 차선 변경이 시작되면 바로 멈추고, 레이더 자료가 없으면 아무것도 바꾸지 않습니다. 차선 변경을 시작해도 되는지는 차선 변경 설정의 기준(BSM·레이더·뒤 칸)을 그대로 따릅니다. 차선 변경을 기다리는 중이 아닐 때 바로 적용됩니다.",
+        "en": "When openpilot controls speed with cruise engaged, while the turn signal waits for a lane change it lowers or raises the speed to fit the gap, from the distance and speed of the car ahead in that lane (seen by the radar) and of the car behind in it (from the stock camera, while the stock HDA is on). It slows when the car ahead in that lane gets close, speeds up when the car behind in it closes in fast, and with both keeps a speed between them. It never goes above the cruise set speed or closer than the following gap to the car ahead in that lane and to your own lead. It stops at once when you press a pedal, turn the signal off or the lane change starts, and changes nothing without radar data. Whether the lane change may start still follows the lane change setting (blind-spot monitor, radar, rear cells). Applies at once outside a lane change wait."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "cruise.accelerator_sync_stock_shadow",
       "dependencies": [
         {"condition": "stockCruiseSpeedOwner", "title": {"ko": "순정 ACC 설정속도 제어", "en": "Stock ACC cruise set speed control"}},

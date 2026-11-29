@@ -9,6 +9,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
+from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -80,6 +81,8 @@ class LongitudinalPlanner:
     self.speed_cap_source = None
     self.a_approach = None
     self.approach_active = False
+    self.a_lane_change_raise = None
+    self.lane_change_plan = None
     self.output_a_target = init_a
     self.output_should_stop = False
 
@@ -89,7 +92,8 @@ class LongitudinalPlanner:
 
   def update(self, sm, *, camera_speed_cap=None, camera_eligible=False, curve_speed_cap=None, curve_eligible=False,
              lead_restart=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
-             road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False):
+             road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False,
+             lane_change_speed=None):
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
@@ -110,6 +114,15 @@ class LongitudinalPlanner:
       self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
       self.curve_speed.reset()
+      self.a_lane_change_raise = None
+
+    # KOVA: fit the speed to the gap in the target lane while the turn signal waits (kovapilot/longitudinal/lane_change_speed.py)
+    lane_change_eligible = (lane_change_speed is not None and self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly)
+    self.lane_change_plan = None
+    if lane_change_eligible:
+      plan = lane_change_speed.update(sm, now_ns, v_cruise=v_cruise, t_follow=get_T_FOLLOW(personality),
+                                      reset_state=reset_state or sm['controlsState'].forceDecel)
+      self.lane_change_plan = plan if plan.active else None
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -147,6 +160,7 @@ class LongitudinalPlanner:
       accel_scale = np.interp(output_a_target_e2e, [-1.0, -0.5], [0.0, 1.0])
       output_a_target_e2e += AGGRESSIVE_ACCEL_BOOST * speed_scale * accel_scale
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
+    output_a_target_e2e = self.update_lane_change_raise(v_ego, output_a_target_e2e)
 
     a_cruise_prev = self.a_cruise
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt)
@@ -156,11 +170,12 @@ class LongitudinalPlanner:
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
-    if ((camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible) and
+    if ((camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or lane_change_eligible) and
         self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and not sm['controlsState'].forceDecel):
+      lane_change_cap = self.lane_change_plan.cap if self.lane_change_plan is not None else None
       caps = {"camera": (camera_speed_cap, camera_eligible), "curve": (curve_speed_cap, curve_eligible),
               "road_limit": (road_limit_speed_cap, road_limit_eligible), "bump": (bump_speed_cap, bump_eligible),
-              "nav_turn": (nav_turn_speed_cap, nav_turn_eligible)}
+              "nav_turn": (nav_turn_speed_cap, nav_turn_eligible), "lane_change": (lane_change_cap, lane_change_eligible)}
       if self.speed_cap_source is not None and not caps[self.speed_cap_source][1]:
         self.a_speed_cap = None
         self.speed_cap_source = None
@@ -171,7 +186,8 @@ class LongitudinalPlanner:
         cap_prev = self.a_speed_cap if self.a_speed_cap is not None else a_cruise_prev
         a_min, a_max = A_CRUISE_MIN, ACCEL_MAX
         # Stock navigation cameras and road limits plan stronger decelerations than the cruise limit.
-        cap_decel_mps2 = {"camera": camera_decel_mps2, "road_limit": road_limit_decel_mps2}.get(self.speed_cap_source)
+        cap_decel_mps2 = {"camera": camera_decel_mps2, "road_limit": road_limit_decel_mps2,
+                          "lane_change": -lcs.ACCEL_MIN}.get(self.speed_cap_source)
         if cap_decel_mps2 is not None and isfinite(cap_decel_mps2) and cap_decel_mps2 > -A_CRUISE_MIN:
           # The camera approach was planned for this deceleration; follow it, never beyond A_SPEED_CAP_MIN,
           # and settle onto the cap from below without overshooting it (the jerk limits still apply).
@@ -207,6 +223,22 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+
+  def update_lane_change_raise(self, v_ego, a_e2e):
+    """KOVA lane change speed, a higher target (LaneChangeSpeedPlan.floor): lift only the model candidate towards it, at
+    most lcs.RAISE_ACCEL_MAX with the cruise jerk limits, while the model asks for at least lcs.RAISE_E2E_MIN. The other
+    candidates (lead MPC, cruise, speed caps, approach) stay in the minimum. Released at the cruise jerk limit."""
+    floor = self.lane_change_plan.floor if self.lane_change_plan is not None else None
+    if floor is not None:
+      prev = self.a_lane_change_raise if self.a_lane_change_raise is not None else self.output_a_target
+      self.a_lane_change_raise = get_cruise_accel(floor, v_ego, prev, self.output_a_target, self.dt, 0.0, lcs.RAISE_ACCEL_MAX)
+    elif self.a_lane_change_raise is not None:
+      self.a_lane_change_raise -= np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS) * self.dt
+      if self.a_lane_change_raise <= a_e2e:
+        self.a_lane_change_raise = None
+    if self.a_lane_change_raise is None or a_e2e < lcs.RAISE_E2E_MIN:
+      return a_e2e
+    return max(a_e2e, self.a_lane_change_raise)
 
   def update_approach(self, radarstate, v_ego, personality, a_prev, enabled, a_others):
     if not enabled:
