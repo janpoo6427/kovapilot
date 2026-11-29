@@ -45,9 +45,17 @@ The Gateway appends a `state` to each dependency in read and successful update r
 
 `tools/kovapilot/kovalink_gateway_dev.py` runs the same loopback-only application with an optional fixture catalog (`openpilot/kovapilot/tests/fixtures/kova_params_e2e.json`). It refuses to start without an isolated `PARAMS_ROOT` and always binds `127.0.0.1`. KovaLink's end-to-end transport test drives it and the real `python -m openpilot.kovapilot.gateway` entry point.
 
-## Automatic engagement
+## Automatic cruise
 
-`engagement.auto_engage` defaults to Off. Changes are saved while stationary in Park with driver assistance disengaged and loaded at the start of the next vehicle session. The Gateway exposes steering and cruise separately in `runtimeStates`.
+`engagement.auto_cruise` (automatic cruise, janpoo 11/29: vault `10-Rules/FEATURE_DEFINITIONS.md`; it replaces
+`engagement.auto_engage` "automatic engagement", whose saved value is not carried over) defaults to Off. It turns cruise on
+(MAIN too when it is off) at the accelerator press in Drive and again at the accelerator after a brake press ended cruise;
+steering follows always-on steering (it turns on with cruise when it is off). With it off, cruise ended by the brake needs
+the driver button; always-on steering continues.
+
+### openpilot longitudinal
+
+The setting Changes are saved while stationary in Park with driver assistance disengaged and loaded at the start of the next vehicle session. The Gateway exposes steering and cruise separately in `runtimeStates`.
 
 The automatic request is made at the moment the accelerator is pressed in Drive after an observed Park state in the vehicle session, also when pulling away from a stop (janpoo 11/27 22:28, 23:12); Reverse or Neutral before Drive keep it waiting. The system checks (initialized, fresh services, CAN, cruise available, no faults) must have held for 1 s before the press, in any gear. Driver monitoring is not one of them: its state, alerts and messages are not looked at (janpoo 11/28 00:23). At the start itself the brake, brake hold, parking brake, buttons, the entry events (NO_ENTRY, PRE_ENABLE, SOFT_DISABLE), a stopping plan and FCW are checked; the driver steering, also at a large angle, does not block it, and the start goes into the normal override state. The request waits up to 1.5 s while the pedal stays pressed for panda authority. The set speed starts at the current speed (at least 8 km/h) and follows the held pedal, so openpilot continues from the current speed and acceleration after the release. CANCEL, MAIN, LFA turning always-on lateral off, a complete disengagement, or a restart of selfdrived in the same vehicle session end automatic attempts for that session. Events that selfdrived raises itself apply as for a manual start (for example tooDistracted while monitoring is on and locked out).
 
@@ -55,9 +63,32 @@ During an active engagement, the existing control loop continues to handle tempo
 
 ### Pedal resume (Hyundai/Kia/Genesis CAN FD with openpilot longitudinal)
 
-With `engagement.auto_engage` On at the start of a vehicle session, card also sets the panda flag `ALT_EXP_PEDAL_RESUME`. Panda then allows controls on the driver's own brake release or accelerator press or release seen on the car bus, while TCS reports cruise available and no CANCEL was pressed since the last SET/RES. Brake, CANCEL and cruise unavailable still end control authority at once; if openpilot does not engage, the heartbeat check ends it within about 3 seconds.
+With `engagement.auto_cruise` On at the start of a vehicle session, card also sets the panda flag `ALT_EXP_PEDAL_RESUME`. Panda then allows controls on the driver's own brake release or accelerator press or release seen on the car bus, while TCS reports cruise available and no CANCEL was pressed since the last SET/RES. Brake, CANCEL and cruise unavailable still end control authority at once; if openpilot does not engage, the heartbeat check ends it within about 3 seconds.
 
 `selfdrived` requests engagement at those moments with the carrot automatic-cruise start conditions (`selfdrive/car/cruise.py` `_update_cruise_state`): brake release while moving; brake release at a standstill with a lead closer than 20 m and the wheel under 20 degrees; accelerator press or release at any speed (no 30 km/h floor, janpoo 11/28), unless the accelerator disengages (`DisengageOnAccelerator`); an accelerator press or release with a lead closer than 0.8 s of travel only below 1 m/s. A press that cannot start (for example with a turn signal on) is checked again at the release. Carrot starts on the accelerator release with an AutoGasCancelSpeed floor (30 km/h); that floor is not used. Engaging while the accelerator is still pressed starts in the normal accelerator override, so openpilot accelerates only after the release. On such an engagement (first start or pedal resume, with no cruise button during the press) the set speed starts at the current speed with the normal SET rule (rounded, at least 40 km/h or `InitialCruiseSpeedKph`, at most 145 km/h), and with `cruise.accelerator_sync` On it follows the speed while the pedal stays held, like the accelerator sync during cruise, and keeps the value reached after the release. It does not start with a turn signal on, the wheel at 70 degrees or more, brake hold or the parking brake, outside Drive or in the first 20 s in Drive, within 5 s of holding the accelerator while slowing, or after CANCEL until SET/RES. The MAIN and LFA buttons do not block it. The request waits up to 0.5 s for panda authority and goes through the normal entry checks. Carrot's other automatic starts (soft hold at a stop, forward collision distance, desired speed, traffic light) are not made.
+
+### Stock longitudinal (Hyundai/Kia CAN FD angle steering with camera SCC)
+
+With `engagement.auto_cruise` On at the start of a vehicle session, card sets the panda flag `ALT_EXP_STOCK_AUTO_CRUISE`
+(512). After ignition and at every stop in Park (brake pedal released) the car controller (opendbc
+`hyundai/stock_auto_cruise.py`) turns the camera MAIN and LFA on in advance, once each per Park stop and never against
+the camera state or a driver press there (janpoo 11/29, option (a); `STANDBY_IN_PARK` False is option (b): MAIN with the
+start). In Drive it presses SET (CRUISE_BUTTONS SET_DECEL, the current
+speed) towards the camera like a driver press (3 copies 20 ms apart, panda holds back the driver frames in between), and
+MAIN first while the camera cruise MAIN (SCC_CONTROL MainMode_ACC) is off, like carrot (carrot presses RES_ACCEL and never
+MAIN). A start is made in Drive at the accelerator press, and as carrot at its release; while the pedal stays pressed it
+waits for the carrot conditions: no brake, brake hold or parking brake, a lead or above 10 km/h, the wheel below 70
+degrees, no turn signal. One MAIN and one SET at most per start, a new press 1 s after the last, nothing for 1 s after a
+driver cruise button. CANCEL, or MAIN pressed by the driver while the camera MAIN is on, locks it until SET or RES, the
+cruise turning on again (also by MAIN) or Park.
+DisengageOnAccelerator or turning the setting off stop it at once. panda allows the copies only on this configuration
+with the flag, with the camera cruise off, the brake released and the accelerator pressed or released within 0.5 s (SET
+only with the camera MAIN on, MAIN only with it off; MAIN without the accelerator and LFA only standing still), and still
+allows controls only when the camera cruise state turns
+on, with an accepted SET or MAIN copy counted as the recent cruise button (as after a driver SET or MAIN). openpilot then
+engages on the stock cruise as usual. On the Ioniq 9 the driver MAIN press turns the camera MAIN on and engages at once
+(all 5 starts in rlog 7a4, 2026-11-29), so with MAIN off the MAIN copy alone starts the cruise; SET from the standby after a
+brake (ACCMode 4) was not used in that log and is not verified in the car.
 
 ## Automatic lane change
 

@@ -1,12 +1,12 @@
 """The auto-engage preference is re-read while driving (janpoo 11/27: apply live where safe)."""
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.tests.test_auto_engage import _runtime
 
 
 def _set_preference(runtime, value: bool) -> None:
   runtime.sd.auto_engage.params.get = lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-    "schemaVersion": 1, "revision": 1, "values": {AUTO_ENGAGE_KEY: int(value)},
+    "schemaVersion": 1, "revision": 1, "values": {AUTO_CRUISE_KEY: int(value)},
   }
 
 

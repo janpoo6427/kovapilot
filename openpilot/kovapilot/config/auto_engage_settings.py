@@ -3,19 +3,20 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY, KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY, KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend
 
 
-def read_auto_engage(params) -> bool:
+def read_auto_cruise(params) -> bool:
+  """engagement.auto_cruise (automatic cruise, formerly the automatic engagement)."""
   try:
-    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_ENGAGE_KEY] == 1
+    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_CRUISE_KEY] == 1
   except (KovaParamsError, RuntimeError, OSError):
     return False
 
 
 def status_path() -> Path:
   from openpilot.common.hardware.hw import Paths
-  return Path(Paths.shm_path()) / f"kova-auto-engage{os.getenv('OPENPILOT_PREFIX', '')}.json"
+  return Path(Paths.shm_path()) / f"kova-auto-cruise{os.getenv('OPENPILOT_PREFIX', '')}.json"
 
 
 def read_auto_engage_status() -> dict | None:
@@ -24,7 +25,7 @@ def read_auto_engage_status() -> dict | None:
   except FileNotFoundError:
     return None
   if not isinstance(value, dict) or type(value.get("session")) is not int:
-    raise ValueError("invalid auto-engage session")
+    raise ValueError("invalid auto-cruise session")
   return value
 
 

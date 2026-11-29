@@ -7,7 +7,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.selfdrive.selfdrived import selfdrived
 from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.selfdrive.selfdrived.state import StateMachine
@@ -22,7 +22,7 @@ def _runtime(monkeypatch, tmp_path, *, requested=True, stock=False):
   cp = car.CarParams.new_message(pcmCruise=stock, openpilotLongitudinalControl=not stock,
                                 safetyConfigs=[{"safetyModel": "hyundai", "safetyParam": 1}])
   params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-    "schemaVersion": 1, "revision": 0, "values": {AUTO_ENGAGE_KEY: int(requested)},
+    "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: int(requested)},
   })
   sm = Inputs(
     deviceState=log.DeviceState.new_message(started=True, startedMonoTime=1_000_000_000),

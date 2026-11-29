@@ -1,4 +1,4 @@
-"""Pedal resume (engagement.auto_engage on Hyundai CAN FD with openpilot longitudinal).
+"""Pedal resume (engagement.auto_cruise, automatic cruise, on Hyundai CAN FD with openpilot longitudinal).
 
 The comma-side start conditions follow carrot's automatic cruise start (selfdrive/car/cruise.py
 _update_cruise_state) for the driver's pedal moments: the brake release, the accelerator press

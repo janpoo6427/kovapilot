@@ -13,7 +13,7 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.cereal import log
 from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.engagement.pedal_resume import DRIVE_WAIT_NS
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.kovapilot.tests.test_pedal_resume import _cp
@@ -32,7 +32,7 @@ class Drive:
     alt = (ALTERNATIVE_EXPERIENCE.PEDAL_RESUME if auto_engage else 0) | (ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL if always_on else 0)
     cp = _cp(alternativeExperience=alt)
     params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-      "schemaVersion": 1, "revision": 0, "values": {AUTO_ENGAGE_KEY: int(auto_engage)},
+      "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: int(auto_engage)},
     })
     sm = Inputs(
       deviceState=log.DeviceState.new_message(started=True, startedMonoTime=1_000_000_000),

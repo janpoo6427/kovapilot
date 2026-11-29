@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from aiohttp import ClientError, web
 
 from openpilot.kovapilot.config.kova_params import (
-  AUTO_ENGAGE_KEY,
+  AUTO_CRUISE_KEY,
   CRUISE_SYNC_KEY,
   CURVE_SLOWDOWN_KEY,
   NAV_TURN_SLOWDOWN_KEY,
@@ -127,7 +127,7 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
         else:
           setting["appliedValue"] = applied
           setting["applyState"] = "applied" if applied == setting["value"] else "pendingParked"
-    elif setting["key"] == AUTO_ENGAGE_KEY:
+    elif setting["key"] == AUTO_CRUISE_KEY:
       auto_engage_provider = request.app.get(APPLIED_AUTO_ENGAGE_PROVIDER_KEY)
       auto_engage = auto_engage_provider() if auto_engage_provider is not None else None
       if auto_engage is None:

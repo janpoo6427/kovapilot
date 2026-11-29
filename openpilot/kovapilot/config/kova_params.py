@@ -11,7 +11,10 @@ from typing import Any, Protocol
 
 
 KOVA_PARAMS_KEY = "KovaParams"
-AUTO_ENGAGE_KEY = "engagement.auto_engage"
+# janpoo 11/29: the automatic engagement is now automatic cruise (10-Rules/FEATURE_DEFINITIONS.md in the vault), with a new
+# key; the old value is not carried over (set it again), the old key is retired.
+AUTO_CRUISE_KEY = "engagement.auto_cruise"
+AUTO_ENGAGE_RETIRED_KEY = "engagement.auto_engage"
 BRIGHTNESS_MODE_KEY = "display.onroad_brightness_mode"
 BRIGHTNESS_MODE_AUTO, BRIGHTNESS_MODE_AUTO_DARK, BRIGHTNESS_MODE_FIXED = range(3)
 _LEGACY_BRIGHTNESS_MODES = {
@@ -37,7 +40,7 @@ RENAMED_KEYS = {"steering.auto_lane_change": (LANE_CHANGE_MODE_KEY, {0: 1, 1: 2}
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
 # personality (kovapilot/config/personality_weights.py).
-RETIRED_KEYS = frozenset({"cruise.lead_restart_response", *RENAMED_KEYS})
+RETIRED_KEYS = frozenset({"cruise.lead_restart_response", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 
 

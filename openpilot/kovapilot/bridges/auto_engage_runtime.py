@@ -4,11 +4,12 @@ from math import isfinite
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_engage, read_auto_engage_status
+from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
 from openpilot.kovapilot.engagement.auto_engage import AutoEngage, AutoEngageInputs
 from openpilot.kovapilot.engagement.pedal_resume import PedalResume, PedalResumeInputs
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
+from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.selfdrived.events import ET, EVENT_NAME, EVENTS, AudibleAlert
 
@@ -82,6 +83,9 @@ def has_control_authority(cp, pandas) -> bool:
 class AutoEngageRuntime:
   def __init__(self, cp, params):
     self.supported = cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar)
+    # automatic cruise with stock longitudinal (engagement.auto_cruise, janpoo 11/29): the car controller presses SET towards
+    # the camera (opendbc stock_auto_cruise.py) and openpilot engages on the stock cruise as usual; here only the status
+    self.stock = not self.supported and stock_auto_cruise_flag(cp)
     self.cp = cp
     self.params = params
     self.requested = False
@@ -111,7 +115,7 @@ class AutoEngageRuntime:
 
   def _start_session(self, session: int, now_ns: int) -> None:
     self.session = session
-    self.requested = read_auto_engage(self.params)
+    self.requested = read_auto_cruise(self.params)
     self.next_preference_read = now_ns + PREFERENCE_POLL_NS
     try:
       prior = read_auto_engage_status()
@@ -134,12 +138,17 @@ class AutoEngageRuntime:
     if device.startedMonoTime != self.session:
       self._start_session(device.startedMonoTime, now_ns)
     elif now_ns >= self.next_preference_read:
-      self.requested = read_auto_engage(self.params)
+      self.requested = read_auto_cruise(self.params)
       self.next_preference_read = now_ns + PREFERENCE_POLL_NS
 
     request = False
     pedal_request = self.pedal is not None and self._update_pedal(cs, sm, events, initialized, enabled, now_ns)
-    if not self.supported:
+    if self.stock:
+      controls = sm["carControl"]
+      fresh = fresh_message(sm, now_ns, "carControl")
+      status = (("off", "off") if not self.requested else
+                ("active" if fresh and controls.latActive else "paused", "active") if enabled else ("waiting", "waiting"))
+    elif not self.supported:
       status = ("unsupported", "unsupported")
     elif not self.requested:
       status = ("off", "off")

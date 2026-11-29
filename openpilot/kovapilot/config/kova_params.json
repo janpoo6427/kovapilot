@@ -214,7 +214,7 @@
       "availability": "available"
     },
     {
-      "key": "engagement.auto_engage",
+      "key": "engagement.auto_cruise",
       "groupId": "steering",
       "order": 80,
       "type": "enum",
@@ -222,20 +222,16 @@
       "options": [0, 1],
       "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
       "defaultValue": 0,
-      "title": {"ko": "자동 인게이지", "en": "Automatic engagement"},
+      "title": {"ko": "자동 크루즈", "en": "Automatic cruise"},
       "description": {
-        "ko": "지원 차량에서 P에서 출발해 운전자가 먼저 가속하고 조향과 크루즈 제어 조건이 준비되면 한 번 자동으로 켭니다. 주행 중에도 바꿀 수 있습니다. 끄면 바로 적용되고, 켜면 다음 P 출발부터 동작합니다. 취소하거나 완전히 해제된 뒤에는 직접 다시 켭니다. openpilot 종방향 제어가 켜져 있어야 동작합니다.",
-        "en": "On a supported vehicle, requests steering and cruise once after departing from Park with the driver accelerating first and control ready. It can be changed while driving: turning it off takes effect at once, turning it on applies from the next departure from Park. Canceling or disengaging requires manual re-engagement. Requires openpilot longitudinal control."
+        "ko": "지원 차량에서 D로 가속 페달을 밟으면 크루즈(MAIN이 꺼져 있으면 MAIN도)를 자동으로 켜고, 브레이크로 꺼진 뒤 가속 페달을 다시 밟으면 다시 켭니다. 조향은 항시 조향 규칙대로 같이 켜집니다. openpilot 종방향은 openpilot이 켜고, 순정 종방향(현대·기아 CAN-FD 각도 조향 차)은 시동 뒤 P에서 MAIN·LFA를 미리 켜 두고 D에서 운전자가 SET을 누른 것처럼 순정 크루즈를 켭니다. 운전자가 취소하거나 MAIN을 끄면 다시 직접 켤 때까지(순정 종방향은 SET·RES를 누르거나 P에 둘 때까지) 자동으로 켜지 않습니다. 끄면 브레이크로 꺼진 크루즈는 직접 다시 켭니다(항시 조향은 계속). 주행 중에도 바꿀 수 있습니다. 끄면 바로 적용되고, 켜면 다음 P 출발부터(순정 종방향과 브레이크 뒤 다시 켜기는 다음 시동부터) 동작합니다.",
+        "en": "On a supported vehicle, turns cruise on (and MAIN when it is off) when you press the accelerator in Drive, and again when you press it after the brake ended cruise. Steering follows the always-on steering rules. With openpilot longitudinal openpilot engages; with stock longitudinal (Hyundai/Kia CAN-FD angle steering) MAIN and LFA are turned on in Park after ignition and the stock cruise is turned on in Drive as if you pressed SET. After you cancel or turn MAIN off it does not start again until you engage yourself (stock longitudinal: SET or RES, or Park). With it off, cruise ended by the brake needs your button (always-on steering continues). It can be changed while driving: turning it off takes effect at once, turning it on applies from the next departure from Park (stock longitudinal and the start after the brake from the next ignition)."
       },
       "access": "readWrite",
       "risk": "control",
       "applyPolicy": "immediate",
       "savePolicy": "anytime",
-      "availability": "available",
-      "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}}
-      ]
+      "availability": "available"
     },
     {
       "key": "navigation.speed_camera_profile",

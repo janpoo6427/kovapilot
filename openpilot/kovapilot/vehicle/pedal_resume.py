@@ -1,7 +1,7 @@
 """Pedal resume panda flag (ALT_EXP_PEDAL_RESUME), chosen once per vehicle session.
 
 card sets the flag in CarParams.alternativeExperience before pandad configures panda safety when
-engagement.auto_engage is on, so a changed setting reaches panda from the next start. With the flag,
+engagement.auto_cruise (automatic cruise) is on, so a changed setting reaches panda from the next start. With the flag,
 panda allows controls when the driver releases the brake or presses the accelerator while cruise is available.
 """
 from opendbc.car.hyundai.values import HyundaiFlags

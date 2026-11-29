@@ -136,15 +136,17 @@ def test_driver_steering_pauses_until_released():
 
 
 @pytest.mark.parametrize("gear", ["park", "reverse"])
-def test_park_or_reverse_turns_it_off(gear):
+def test_park_or_reverse_pauses(gear):
+  # janpoo 11/29 (vault 10-Rules/FEATURE_DEFINITIONS.md): N, P or R pauses always-on steering, back in Drive it steers
+  # again without a new request, whatever the automatic cruise setting (before: turned it off)
   d = Drive()
   d.cruise_engage_then_cancel()
   d.cs.gearShifter = gear
-  assert d.step() == [EventName.alwaysLateralDisengaged]
-  assert not d.rt.engaged
+  assert d.step() == []
+  assert d.rt.engaged and not d.rt.active
   d.cs.gearShifter = "drive"
   d.step(n=10)
-  assert not d.rt.engaged  # a new request is needed
+  assert d.rt.engaged and d.rt.active
 
 
 def test_lfa_button_toggles_on_canfd():

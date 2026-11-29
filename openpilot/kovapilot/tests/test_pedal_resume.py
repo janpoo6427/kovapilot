@@ -13,7 +13,7 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 from openpilot.cereal import log
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.engagement.pedal_resume import DRIVE_WAIT_NS, PedalResume, PedalResumeInputs
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume, pedal_resume_enabled
@@ -197,7 +197,7 @@ def _canfd_runtime(monkeypatch, tmp_path, *, pedal=True):
   alt = ALTERNATIVE_EXPERIENCE.PEDAL_RESUME if pedal else 0
   cp = _cp(alternativeExperience=alt)
   params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-    "schemaVersion": 1, "revision": 0, "values": {AUTO_ENGAGE_KEY: 1},
+    "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: 1},
   })
   sm = Inputs(
     deviceState=log.DeviceState.new_message(started=True, startedMonoTime=1_000_000_000),

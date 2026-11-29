@@ -19,7 +19,8 @@ from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
 from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, read_stock_hands_off_clear,
                                                         read_stock_hda_road)
-from openpilot.kovapilot.config.auto_engage_settings import read_auto_engage
+from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
+from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
@@ -130,8 +131,11 @@ class Car:
 
     # always-on lateral (steering.always_on) is chosen once per session, before pandad sets panda safety
     apply_always_on_lateral(self.CP, read_always_on_steering(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
-    # pedal resume (engagement.auto_engage) panda flag, also chosen once per session
-    apply_pedal_resume(self.CP, read_auto_engage(self.params))
+    # automatic cruise (engagement.auto_cruise) panda flags, also chosen once per session: pedal resume with openpilot
+    # longitudinal, the SET/MAIN press copies with stock longitudinal
+    auto_cruise = read_auto_cruise(self.params)
+    apply_pedal_resume(self.CP, auto_cruise)
+    apply_stock_auto_cruise(self.CP, auto_cruise)
     # stock camera MAIN/LFA sync (steering.stock_hda_sync) panda flag, also chosen once per session
     apply_stock_hda_sync(self.CP, read_stock_hda_sync(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # stock HDA road class (steering.stock_hda_road_override) and stock hands-off warning (steering.stock_hands_off_clear)
@@ -306,7 +310,15 @@ class Car:
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       self._read_cruise_sync_settings()
+      self._update_stock_auto_cruise()
       time.sleep(0.1)
+
+  def _update_stock_auto_cruise(self):
+    # automatic cruise with stock longitudinal: turning the setting off (or DisengageOnAccelerator on) stops the presses
+    # at once, the panda flag stays until the next start
+    controller = getattr(self.CI, "CC", None)
+    if controller is not None and hasattr(controller, "stock_auto_cruise_allowed"):
+      controller.stock_auto_cruise_allowed = read_auto_cruise(self.params) and not self.cruise_sync_settings[2]
 
   def _read_cruise_sync_settings(self, *, starting: bool = False):
     enabled, stock_shadow = read_cruise_sync_settings(self.kova_params)

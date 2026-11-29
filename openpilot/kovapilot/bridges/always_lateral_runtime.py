@@ -6,17 +6,17 @@ This runtime owns the openpilot side, which must stay within that permission:
 
 - arm: a cruise engagement (openpilot enabled rising edge), or the LFA button where the
   safety mode reads it (Hyundai/Kia/Genesis CAN FD). Refused while an entry block is present.
-- disarm (needs a new request): LFA button again, P or R, a system or steering fault (as
+- disarm (needs a new request): LFA button again, a system or steering fault (as
   openpilot would soft or immediately disable), terminal driver monitoring alert or lockout,
   or panda safety blocking our steering frames (copies of stock frames that panda drops by design, counted in
   carState.copyTxRejected, are not our steering: in the 11/29 drive they alone turned it off 8 times).
-- alert: turned off by the driver (LFA button, or a gear change to N, P or R) it shows the small
-  "Always-on Steering Off" with the short disengage sound; any other cause, also a real fault at the
-  same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
-- with the automatic engagement on (engagement.auto_engage), a gear change to N, P or R alone pauses it silently
-  and it resumes back in Drive (sunnypilot MADS pauses in wrongGear/reverseGear and resumes, mads.py:128-133, state.py
-  paused; carrot steers whenever the gear is a driving gear, controlsd.py lateral_control_allowed). panda keeps its
-  lateral engagement over the gear change and still needs the car moving. Without it the gear change turns it off.
+- alert: turned off by the driver (LFA button) it shows the small "Always-on Steering Off" with the short disengage
+  sound; any other cause, also a real fault at the same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
+- a gear change to N, P or R alone pauses it silently and it resumes back in Drive, whatever the automatic cruise
+  setting (janpoo 11/29, vault 10-Rules/FEATURE_DEFINITIONS.md; before only with the automatic engagement on). sunnypilot
+  MADS pauses in wrongGear/reverseGear and resumes (mads.py:128-133, state.py paused); carrot steers whenever the gear is
+  a driving gear (controlsd.py lateral_control_allowed). panda keeps its lateral engagement over the gear change and
+  still needs the car moving.
 - pause (resumes by itself): regen braking, driver steering until released, and in controlsd
   standstill and steering faults that openpilot only warns about. The brake pedal ends cruise
   (longitudinal) only; steering continues while the driver brakes.
@@ -69,8 +69,6 @@ class AlwaysLateralRuntime:
     self.output_prev = False
     self.active = False
     self.gear_paused = False
-    # set by selfdrived from the automatic engagement preference: a gear change out of Drive pauses instead of ending
-    self.resume_after_gear = False
 
   @property
   def engaged(self) -> bool:
@@ -108,8 +106,8 @@ class AlwaysLateralRuntime:
                         not has_event_type(events, ET.IMMEDIATE_DISABLE, GEAR_CHANGE_EVENTS) and
                         not has_event_type(events, ET.SOFT_DISABLE, GEAR_CHANGE_EVENTS))
 
-    # a gear change out of Drive alone, with the automatic engagement on: pause, resume back in Drive
-    if self.resume_after_gear and self.engaged and gear_change_only and not lfa_pressed:
+    # a gear change out of Drive alone: pause, resume back in Drive
+    if self.engaged and gear_change_only and not lfa_pressed:
       self.gear_paused = True
       self.active = False
       self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
@@ -137,6 +135,5 @@ class AlwaysLateralRuntime:
     if owner and not self.owner_prev:
       events.add(EventName.alwaysLateralEngaged)
     elif was_engaged and not self.engaged and not enabled:
-      user_off = toggle_off or gear_change_only
-      events.add(EventName.alwaysLateralDisengaged if user_off else EventName.alwaysLateralUnavailable)
+      events.add(EventName.alwaysLateralDisengaged if toggle_off else EventName.alwaysLateralUnavailable)
     self.owner_prev = owner

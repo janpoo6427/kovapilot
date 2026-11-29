@@ -1,12 +1,12 @@
-"""Always-on lateral over a gear change with the automatic engagement on (11/29 drive).
+"""Always-on lateral over a gear change (11/29 drive, janpoo 11/29 definitions).
 
 sunnypilot MADS pauses lateral silently in wrongGear/reverseGear and resumes it (sunnypilot/mads/mads.py:128-133,
 state.py paused); carrot steers whenever the gear is a driving gear (selfdrive/controls/controlsd.py
-lateral_control_allowed). With engagement.auto_engage on, a gear change to N, P or R alone now pauses always-on
-lateral and it resumes back in Drive. A real fault at the same moment still turns it off and warns, and without the
-automatic engagement the gear change still turns it off (janpoo 11/28, test_always_lateral_gear.py).
+lateral_control_allowed). A gear change to N, P or R alone pauses always-on lateral and it resumes back in Drive,
+whatever the automatic cruise setting (janpoo 11/29; before only with the automatic engagement on). A real fault at the
+same moment still turns it off and warns.
 
-자동 인게이지가 켜져 있으면 N·P·R로 바꿔도 항시 조향이 꺼지지 않고 멈췄다가 D에서 다시 조향한다.
+자동 크루즈 설정과 상관없이 N·P·R로 바꾸면 항시 조향이 꺼지지 않고 멈췄다가 D에서 다시 조향한다.
 """
 import pytest
 
@@ -19,7 +19,6 @@ GEARS = ["neutral", "park", "reverse"]
 
 def _resuming_drive():
   d = Drive()
-  d.rt.resume_after_gear = True
   d.cruise_engage_then_cancel()
   assert d.rt.engaged and d.rt.active
   return d
@@ -66,9 +65,13 @@ def test_lfa_press_in_park_still_turns_it_off():
   assert not d.rt.engaged
 
 
-def test_without_the_automatic_engagement_the_gear_change_turns_it_off():
+def test_the_gear_change_pauses_whatever_the_automatic_cruise_setting():
+  # janpoo 11/29: always a pause (before 11/29 without the automatic engagement it turned it off)
   d = Drive()
   d.cruise_engage_then_cancel()
   d.cs.gearShifter = "park"
-  assert d.step(EventName.wrongGear) == [EventName.alwaysLateralDisengaged]
-  assert not d.rt.engaged
+  assert d.step(EventName.wrongGear) == []
+  assert d.rt.engaged and not d.rt.active
+  d.cs.gearShifter = "drive"
+  assert d.step(n=5) == []
+  assert d.rt.engaged and d.rt.active
