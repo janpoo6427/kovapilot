@@ -3,7 +3,7 @@
 KOVA: 계기판 NAV 아이콘 입력 — 차량 순정 내비(0x4A3/0x544 도로 정보) 또는 외부 내비 앱(navcamd)에서 정보를 받는 중인지
 (janpoo 2026-11-28 10:52·10:53)."""
 import openpilot.cereal.messaging as messaging
-from openpilot.kovapilot.hud.navigation import NAVIGATION_FRESH_NS, navigation_active
+from openpilot.kovapilot.hud.navigation import NAVIGATION_AHEAD_NS, NAVIGATION_FRESH_NS, navigation_active
 from openpilot.kovapilot.navigation.navcamd import NavCamera, navigation_message
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS
 from openpilot.kovapilot.tests.test_navcamd import can_event, hda_info, navi_hu
@@ -30,7 +30,7 @@ def test_stale_or_missing_message_is_no_navigation_info():
   message = reader({"source": "carrotV2", "vehicleNaviValid": True})
   assert not navigation_active(message, SEC, SEC + NAVIGATION_FRESH_NS + 1)  # navcamd stopped
   assert not navigation_active(message, 0, SEC)  # never received
-  assert not navigation_active(message, 2 * SEC, SEC)  # newer than now: not trusted
+  assert not navigation_active(message, 2 * SEC, SEC)  # far newer than now: not trusted
   assert not navigation_active(None, SEC, SEC)
 
 
@@ -70,3 +70,12 @@ def test_vehicle_cameras_still_follow_profiles():
   nav.handle_can(can_event(NAVI_HU_ADDR, navi_hu(50, True), 0, SEC))
   assert [e["state"] for e in nav.step(SEC)] == ["present"]
   assert nav.navigation(SEC)["vehicleNaviValid"] is True
+
+
+def test_message_just_after_the_car_state_counts():
+  # kova_standby_1130 (rlog 000007b2): kovaNavigation logged a few ms after the carState of the same controls step turned
+  # the engaged NAV icon gray for one frame (437 frames); now it counts, further ahead it still does not
+  message = reader({"source": "carrotV2"})
+  for ahead in (1, 2_800_000, NAVIGATION_AHEAD_NS):
+    assert navigation_active(message, SEC + ahead, SEC), ahead
+  assert not navigation_active(message, SEC + NAVIGATION_AHEAD_NS + 1, SEC)
