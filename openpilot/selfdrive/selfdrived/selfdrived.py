@@ -609,6 +609,9 @@ class SelfdriveD:
       lateral_engaged=self.always_lateral is not None and self.always_lateral.engaged,
     ):
       self.events.add(EventName.buttonEnable)
+    # KOVA: the automatic cruise waits for comma to finish starting up (janpoo 11/30 07:52)
+    if self.auto_engage is not None and self.auto_engage.preparing:
+      self.events.add(EventName.autoCruisePreparing)
     was_enabled = self.enabled
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)

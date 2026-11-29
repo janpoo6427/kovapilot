@@ -6,7 +6,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
-from openpilot.kovapilot.engagement.auto_engage import AutoEngage, AutoEngageInputs
+from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
 from openpilot.kovapilot.engagement.pedal_resume import PedalResume, PedalResumeInputs
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
 from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
@@ -107,6 +107,11 @@ class AutoEngageRuntime:
     # panda ran the safety of these CarParams with valid rx checks in this session (see _update_supported)
     self.panda_ready = False
     self.panda_ready_since: int | None = None
+    # the start-up after ignition is over (see _update_supported); until then the waiting start is "preparing"
+    self.started_up = False
+    self.started_up_since: int | None = None
+    # the automatic start is on and waits, but comma is still starting up: selfdrived shows autoCruisePreparing
+    self.preparing = False
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -138,8 +143,11 @@ class AutoEngageRuntime:
     self.last_status = None
     self.panda_ready = False
     self.panda_ready_since = None
+    self.started_up = False
+    self.started_up_since = None
 
   def update(self, cs, sm, events, *, initialized: bool, enabled: bool, now_ns: int, lateral_engaged: bool = False) -> bool:
+    self.preparing = False
     device = sm["deviceState"]
     if (not sm.valid["deviceState"] or not sm.alive["deviceState"] or
         not 0 <= now_ns - sm.logMonoTime["deviceState"] <= 1_500_000_000 or
@@ -167,6 +175,7 @@ class AutoEngageRuntime:
     else:
       request, status = self._update_supported(cs, sm, events, initialized, enabled, now_ns, lateral_engaged)
       request = request or pedal_request
+      self.preparing = not (enabled or request) and status == ("preparing", "preparing")
       if self.pedal is not None and not enabled and status == ("manualRequired", "manualRequired") and self.pedal.waiting():
         status = ("waiting", "waiting")
     if status != self.last_status or now_ns - self.last_publish >= 1_000_000_000:
@@ -225,6 +234,17 @@ class AutoEngageRuntime:
       else:
         self.panda_ready_since = None
     fault = events.contains(ET.IMMEDIATE_DISABLE) and self.panda_ready
+    # The start-up is over once selfdrived is initialized, panda runs this safety with valid rx checks and the
+    # services the start needs are fresh with valid CAN, all for READY_NS (the 1 s the start needs). Until then a
+    # waiting start reports "preparing" (janpoo 11/30 07:52: show that comma is not ready yet). It is latched for the
+    # session: a later loss of these is a fault, not the start-up.
+    if not self.started_up:
+      if (initialized and fresh and cs.canValid and panda_safety_ready(self.cp, sm["pandaStates"])):
+        if self.started_up_since is None:
+          self.started_up_since = now_ns
+        self.started_up = now_ns - self.started_up_since >= READY_NS
+      else:
+        self.started_up_since = None
     hard_stop = (manual_selection or (driving and (user_disable or fault)) or
                  (enabled and not authority))
     # any speed from a stop on (no 40 km/h floor, also at standstill, janpoo 11/27 23:12); the car minimum stays
@@ -257,6 +277,8 @@ class AutoEngageRuntime:
     ))
     status = (("manualRequired", "manualRequired") if hard_stop else
               self.policy.statuses(enabled=enabled, lateral_active=fresh and controls.latActive, longitudinal_active=fresh and controls.longActive))
-    if status == ("waiting", "waiting") and self.policy.driver_departed and not authority:
+    if status == ("waiting", "waiting") and not self.started_up:
+      status = ("preparing", "preparing")
+    elif status == ("waiting", "waiting") and self.policy.driver_departed and not authority:
       status = ("awaitingAuthority", "awaitingAuthority")
     return request, status

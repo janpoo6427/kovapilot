@@ -39,7 +39,7 @@ def applied_auto_engage(pid: int | None, now_ns: int) -> dict | None:
   if (status is None or status.get("pid") != pid or type(status.get("time")) is not int or
       not 0 <= now_ns - status["time"] <= 2_000_000_000 or type(status.get("value")) is not int or status["value"] not in (0, 1)):
     return None
-  allowed = ("waiting", "awaitingAuthority", "active", "paused", "manualRequired", "unsupported", "off")
+  allowed = ("preparing", "waiting", "awaitingAuthority", "active", "paused", "manualRequired", "unsupported", "off")
   if any(status.get(key) not in allowed for key in ("lateral", "longitudinal")):
     return None
   return {key: status[key] for key in ("value", "lateral", "longitudinal")}

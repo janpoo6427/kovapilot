@@ -1,9 +1,16 @@
-"""One automatic start per departure, at the driver accelerator press.
+"""One automatic start per departure, at the driver accelerator.
 
-The start is requested at the moment the accelerator is pressed (janpoo 11/27 22:28), not at its release:
-panda (ALT_EXP_PEDAL_RESUME) allows controls on that press, and its heartbeat check ends the authority again
+The start is requested at the moment the accelerator is pressed (janpoo 11/27 22:28): panda
+(ALT_EXP_PEDAL_RESUME) allows controls on that press, and its heartbeat check ends the authority again
 within about 3 s when openpilot does not engage. Engaging with the pedal still held starts in the normal
 accelerator override, so openpilot takes over the speed after the release.
+
+When the system is not ready yet at the press (start-up after ignition: 7b4 11/30, model and plan ready only
+about 14 s after ignition), the start is made the moment the system becomes ready while the pedal is still held,
+without waiting for the release (janpoo 11/30 07:52, decision 1); panda keeps allowing controls while the
+accelerator is held. The accelerator release is a start moment too, like pedal resume (janpoo 11/30 07:52,
+decision 2), so a press that missed its start (not ready, entry blocked in its window) starts at the release.
+The 20 s wait after Drive of pedal resume does not apply to this first start.
 
 From ignition on the start waits (gray cruise display) and is made on the first press in Drive, also when
 pulling away from a stop (janpoo 11/27 23:12). Park must have been seen in this session; reversing or Neutral
@@ -16,17 +23,21 @@ this session, ends the previous departure, also when it engaged or its engagemen
 cruise off on purpose (or a restarted process) stays locked until the car stands still in Park.
 
 Driver monitoring is not an input (janpoo 11/28 00:23), and steering does not block the start. The system
-conditions must hold for 1 s before the press in any gear, so a press right after shifting into Drive starts.
+conditions must hold for 1 s before the start in any gear, so a press right after shifting into Drive starts.
 """
 
 from dataclasses import dataclass
 
 
-READY_NS = 1_000_000_000              # the system conditions are stable this long before the press
-# After the press, the start waits this long while the pedal stays pressed for panda controlsAllowed and the
-# moment conditions (brake released, no entry block, the plan no longer stopping once the car rolls). It stays
-# below the panda heartbeat check (about 3 s), which ends the authority of a press that did not engage.
+READY_NS = 1_000_000_000              # the system conditions are stable this long before the start
+# After the press (or the system becoming ready while the pedal is held), the start waits this long while the
+# pedal stays pressed for panda controlsAllowed and the moment conditions (brake released, no entry block, the plan
+# no longer stopping once the car rolls). It stays below the panda heartbeat check (about 3 s), which ends the
+# authority of a press that did not engage.
 LAUNCH_WINDOW_NS = 1_500_000_000
+# After the release, the start waits this long for panda controlsAllowed (panda allows it at the release) and the
+# moment conditions, like pedal resume (AUTHORITY_WAIT_NS)
+RELEASE_WINDOW_NS = 500_000_000
 
 
 @dataclass(frozen=True)
@@ -35,7 +46,7 @@ class AutoEngageInputs:
   parked: bool = False                # standing still in Park
   stopped_off_drive: bool = False     # standing still in Park, Reverse or Neutral
   driving: bool = False
-  ready: bool = False                 # system conditions, stable for READY_NS before the press (any gear)
+  ready: bool = False                 # system conditions, stable for READY_NS before the start (any gear)
   entry_ok: bool = False              # moment conditions (pedals, buttons, entry events, plan) at the start
   authority: bool = False             # panda controls allowed
   gas_pressed: bool = False
@@ -52,9 +63,12 @@ class AutoEngage:
     self.driver_departed = False
     self.ready_since: int | None = None
     self.pending_until: int | None = None
+    self.pending_release = False       # the pending start came from the accelerator release
     self.used = False
     self.was_enabled = False
     self.gas_pressed_prev = True
+    # a start was already tried in this accelerator hold (a pedal held from the start of the session counts as tried)
+    self.hold_tried = True
 
   def request(self, inputs: AutoEngageInputs) -> bool:
     if inputs.hard_stop:
@@ -71,7 +85,10 @@ class AutoEngage:
     if inputs.enabled or inputs.manual_engage:
       self.used = True
     gas_press = inputs.gas_pressed and not self.gas_pressed_prev
+    gas_release = self.gas_pressed_prev and not inputs.gas_pressed
     self.gas_pressed_prev = inputs.gas_pressed
+    if gas_press:
+      self.hold_tried = False
     if self.locked or self.used:
       self.pending_until = None
       return False
@@ -95,11 +112,19 @@ class AutoEngage:
     if not inputs.driving or not self.park_observed:
       self.pending_until = None
       return False
-    if gas_press and inputs.now_ns - self.ready_since >= READY_NS:
+    stable = inputs.now_ns - self.ready_since >= READY_NS
+    if gas_release:
+      # the press window ends at the release; the release itself is a start moment (decision 2)
+      self.pending_until = inputs.now_ns + RELEASE_WINDOW_NS if stable else None
+      self.pending_release = True
+    if inputs.gas_pressed and stable and not self.hold_tried:
+      # the press itself, or the system becoming ready while the pedal is held (decision 1): once per hold
+      self.hold_tried = True
       self.pending_until = inputs.now_ns + LAUNCH_WINDOW_NS
+      self.pending_release = False
     if self.pending_until is None:
       return False
-    if inputs.now_ns > self.pending_until or not inputs.gas_pressed:
+    if inputs.now_ns > self.pending_until or (inputs.gas_pressed == self.pending_release):
       self.pending_until = None
       return False
     if not (inputs.authority and inputs.entry_ok):

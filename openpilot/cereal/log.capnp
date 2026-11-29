@@ -134,6 +134,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     alwaysLateralDisengaged @107;
     alwaysLateralUnavailable @108;
     autoLaneChange @109;
+    autoCruisePreparing @110;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;

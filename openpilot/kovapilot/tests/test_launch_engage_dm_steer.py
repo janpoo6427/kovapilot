@@ -112,7 +112,8 @@ def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
   assert runtime.step(GAS)
 
 
-def test_system_conditions_still_need_one_second_before_the_press(monkeypatch, tmp_path):
+def test_system_conditions_still_need_one_second_before_the_start(monkeypatch, tmp_path):
+  # KOVA 11/30 (janpoo 07:52, decision 1): with the pedal held, the start comes once they held 1 s (was: never in this hold)
   runtime = _runtime(monkeypatch, tmp_path)
   runtime.cs.cruiseState.available = False
   for _ in range(12):
@@ -122,5 +123,6 @@ def test_system_conditions_still_need_one_second_before_the_press(monkeypatch, t
   for _ in range(5):
     assert not runtime.step()
   runtime.cs.gasPressed = True
-  for _ in range(20):
+  for _ in range(5):
     assert not runtime.step(GAS)
+  assert runtime.step(GAS)

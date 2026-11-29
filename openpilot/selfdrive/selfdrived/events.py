@@ -1058,6 +1058,13 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningSoft, 2.),
   },
 
+  # KOVA automatic cruise (engagement.auto_cruise): the start waits while comma is still starting up after ignition
+  # (janpoo 11/30 07:52). Small, no sound, lowest priority (the startup alert stays first); gone as soon as the start-up
+  # is over or openpilot engages. The UI shows it translated (onroad/alert_renderer.py TRANSLATED_ALERT_EVENTS).
+  EventName.autoCruisePreparing: {
+    ET.PERMANENT: NormalPermanentAlert("Auto Cruise Getting Ready", priority=Priority.LOWEST),
+  },
+
   # KOVA lane change mode (steering.lane_change_mode)
   EventName.autoLaneChange: {
     ET.WARNING: auto_lane_change_alert,

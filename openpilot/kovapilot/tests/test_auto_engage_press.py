@@ -1,7 +1,8 @@
-"""First start engages at the accelerator press (janpoo 11/27 22:28), not at the release.
+"""First start engages at the accelerator press (janpoo 11/27 22:28).
 
-c02502bb panda allows controls only at the press and the heartbeat check ends it within about 3 s,
-so a start that waited for the release could miss the authority."""
+c02502bb panda allows controls at the press and the heartbeat check ends it within about 3 s when the host does not
+engage. KOVA 11/30 (janpoo 07:52): the release is a start moment too (decision 2), for a press that missed its start,
+and a press before the system is ready starts the moment it is, with the pedal still held (decision 1)."""
 from openpilot.cereal import log
 from openpilot.kovapilot.tests.test_auto_engage import _runtime
 from openpilot.selfdrive.selfdrived.state import State
@@ -58,7 +59,8 @@ def test_authority_arriving_after_the_wait_does_not_start(monkeypatch, tmp_path)
     assert not runtime.step(GAS)
 
 
-def test_release_no_longer_starts(monkeypatch, tmp_path):
+def test_release_starts_a_press_that_missed_its_start(monkeypatch, tmp_path):
+  # KOVA 11/30 (janpoo 07:52, decision 2): the release starts like pedal resume (was: the release never started)
   runtime = _runtime(monkeypatch, tmp_path)
   panda = runtime.sd.sm["pandaStates"][0]
   panda.controlsAllowed = False
@@ -68,20 +70,34 @@ def test_release_no_longer_starts(monkeypatch, tmp_path):
     assert not runtime.step(GAS)
   runtime.cs.gasPressed = False
   panda.controlsAllowed = True
+  assert runtime.step()
+
+
+def test_release_waits_briefly_for_panda_authority(monkeypatch, tmp_path):
+  # panda allows controls at the release; authority arriving after the 0.5 s window does not start
+  runtime = _runtime(monkeypatch, tmp_path)
+  panda = runtime.sd.sm["pandaStates"][0]
+  panda.controlsAllowed = False
+  _drive(runtime)
+  runtime.cs.gasPressed = True
+  for _ in range(30):
+    assert not runtime.step(GAS)
+  runtime.cs.gasPressed = False
+  for _ in range(6):
+    assert not runtime.step()
+  panda.controlsAllowed = True
   for _ in range(30):
     assert not runtime.step()
 
 
-def test_entry_conditions_must_be_stable_before_the_press(monkeypatch, tmp_path):
+def test_entry_conditions_must_be_stable_before_the_start(monkeypatch, tmp_path):
+  # KOVA 11/30 (janpoo 07:52, decision 1): a press before the system conditions are stable for 1 s starts the moment
+  # they are, with the pedal still held (was: not before the next press)
   runtime = _runtime(monkeypatch, tmp_path)
   _drive(runtime, steps=4)
   runtime.cs.gasPressed = True
-  for _ in range(10):
+  for _ in range(5):
     assert not runtime.step(GAS)
-  runtime.cs.gasPressed = False
-  for _ in range(11):
-    assert not runtime.step()
-  runtime.cs.gasPressed = True
   assert runtime.step(GAS)
 
 
