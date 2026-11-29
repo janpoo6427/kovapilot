@@ -7,9 +7,9 @@ import pytest
 from openpilot.selfdrive.ui.mici.onroad import long_indicator
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 
-# every bar is distance_4 (56x13) at one pitch, three or four of them
-THREE_Y = (122, 138, 154)
-FOUR_Y = (122, 138, 154, 170)
+# every bar is distance_4 drawn 48x8 at one 14 px pitch, three or four of them
+THREE_Y = (122, 136, 150)
+FOUR_Y = (122, 136, 150, 164)
 RECT = SimpleNamespace(x=0, y=0, width=72, height=240)
 
 

@@ -15,7 +15,8 @@ from openpilot.selfdrive.ui.ui_state import UIStatus
 
 SOURCES = list(log.LongitudinalPlan.LongitudinalPlanSource.schema.enumerants)
 RECT = SimpleNamespace(x=0, y=0, width=72, height=240)
-BAR_W, BAR_H = 56, 13  # distance_4
+BAR_W, BAR_H = 48, 8  # distance_4 drawn slimmer
+GREEN_W, GREEN_H = 72, 25  # distance_4_green, same scale as the bar
 CAR_Y, CAR_H = 100, 27
 WHEEL_TOP = RECT.height - 36 - 52 / 2  # 52 px steering wheel centered 36 px from the bottom
 FRAMES = 300  # lets the crossfade filters settle
@@ -81,7 +82,7 @@ def test_every_bar_is_the_largest_picture(levels):
     white = [c for c in calls if not c.name.endswith("_green")]
     green = [c for c in calls if c.name.endswith("_green")]
     assert [(c.name, c.w, c.h) for c in white] == [("distance_4", BAR_W, BAR_H)] * levels
-    assert [(c.name, c.w, c.h) for c in green] == [("distance_4_green", 84, 41)] * levels
+    assert [(c.name, c.w, c.h) for c in green] == [("distance_4_green", GREEN_W, GREEN_H)] * levels
 
 
 @pytest.mark.parametrize("levels", [3, 4])
@@ -89,9 +90,9 @@ def test_bars_stack_at_one_pitch_between_car_and_wheel(levels):
   ys = [c.y for c in bar_calls(levels, levels - 1) if not c.name.endswith("_green")]
   pitches = {b - a for a, b in zip(ys, ys[1:], strict=False)}
   assert len(pitches) == 1
-  assert pitches.pop() >= BAR_H + 2  # same gap, bars never touch
+  assert pitches.pop() >= BAR_H + 5  # same gap, at least 5 px between bars (janpoo 11/29: not crowded)
   assert ys[0] - BAR_H / 2 >= CAR_Y + CAR_H / 2  # below the lead car
-  assert ys[-1] + BAR_H / 2 + 1 <= WHEEL_TOP  # above the steering wheel
+  assert ys[-1] + BAR_H / 2 + 8 <= WHEEL_TOP  # at least 8 px above the steering wheel
 
 
 def test_three_and_four_levels_share_the_pitch_and_top():
@@ -110,7 +111,7 @@ def test_highlight_uses_the_largest_green_picture(levels):
 
   calls = frames(ui, lambda ind: ind._draw_distance_bars(RECT, 1.0, True), count=FRAMES, before=change)
   lit = [c for c in calls if c.name.endswith("_green") and c.alpha > 0.5]
-  assert [(c.name, c.w, c.h) for c in lit] == [("distance_4_green", 84, 41)]
+  assert [(c.name, c.w, c.h) for c in lit] == [("distance_4_green", GREEN_W, GREEN_H)]
   assert lit[0].y == max(c.y for c in calls)
 
 

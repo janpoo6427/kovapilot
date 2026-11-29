@@ -8,12 +8,13 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 
 HIGHLIGHT_TIME = 2.5  # seconds
-# every bar is the largest distance bar (56x13), stacked at one pitch from the stock top bar below the lead car:
-# three, or four on a car whose own cruise gap has four levels (kept above the steering wheel)
-BAR_SIZE = (56, 13)
-BAR_GREEN_SIZE = (84, 41)
+# every bar is the largest distance bar picture drawn slimmer (48x8, the green glow scaled the same 1.5x/3.15x),
+# stacked at one pitch from the stock top bar below the lead car: three, or four on a car whose own cruise gap
+# has four levels. 6 px between bars and 10 px above the steering wheel keep it from looking crowded (janpoo 11/29).
+BAR_SIZE = (48, 8)
+BAR_GREEN_SIZE = (72, 25)
 BAR_TOP_Y = 122
-BAR_PITCH = 16
+BAR_PITCH = 14
 BAR_Y = {levels: tuple(BAR_TOP_Y + BAR_PITCH * i for i in range(levels)) for levels in (3, 4)}
 
 
