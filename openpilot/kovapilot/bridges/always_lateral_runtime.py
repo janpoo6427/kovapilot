@@ -8,7 +8,8 @@ This runtime owns the openpilot side, which must stay within that permission:
   safety mode reads it (Hyundai/Kia/Genesis CAN FD). Refused while an entry block is present.
 - disarm (needs a new request): LFA button again, P or R, a system or steering fault (as
   openpilot would soft or immediately disable), terminal driver monitoring alert or lockout,
-  or panda safety blocking our steering frames.
+  or panda safety blocking our steering frames (copies of stock frames that panda drops by design, counted in
+  carState.copyTxRejected, are not our steering: in the 11/29 drive they alone turned it off 8 times).
 - alert: turned off by the driver (LFA button, or a gear change to N, P or R) it shows the small
   "Always-on Steering Off" with the short disengage sound; any other cause, also a real fault at the
   same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
@@ -41,7 +42,9 @@ GEAR_CHANGE_EVENTS = frozenset((EventName.wrongGear,))
 # The driver must release the wheel this long before steering resumes.
 DRIVER_RELEASE_FRAMES = int(0.5 / DT_CTRL)
 # Panda safety blocking this many frames between two pandaStates while we steer means it
-# does not allow our lateral control (a single frame can race a brake press).
+# does not allow our lateral control (a single frame can race a brake press). Rejected stock-frame
+# copies (carState.copyTxRejected) are left out, like sunnypilot MADS looks at panda's lateral
+# permission (controlsAllowedLateral) and not at frames panda drops for other reasons.
 TX_BLOCKED_LIMIT = 5
 
 
@@ -58,6 +61,7 @@ class AlwaysLateralRuntime:
     self.enabled_prev = False
     self.owner_prev = False  # always-on lateral was the only lateral owner
     self.tx_blocked_prev: int | None = None
+    self.copy_rejected_prev = 0
     self.output_prev = False
     self.active = False
 
@@ -65,10 +69,13 @@ class AlwaysLateralRuntime:
   def engaged(self) -> bool:
     return self.state is not LateralState.DISABLED
 
-  def _safety_rejected(self, sm, steering_alone: bool) -> bool:
+  def _safety_rejected(self, sm, CS, steering_alone: bool) -> bool:
     if not sm.updated['pandaStates']:
       return False
-    blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates'])
+    if CS.copyTxRejected < self.copy_rejected_prev:
+      self.tx_blocked_prev = None  # a new card process counts from 0 again: start over
+    self.copy_rejected_prev = CS.copyTxRejected
+    blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates']) - CS.copyTxRejected
     rejected = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
                 blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)
     self.tx_blocked_prev = blocked
@@ -87,7 +94,7 @@ class AlwaysLateralRuntime:
     dm = sm['driverMonitoringState']
     dm_terminal = not monitoring_is_disabled(sm) and (dm.lockout or dm.alertLevel == AlertLevel.three)
     park_or_reverse = CS.gearShifter in (GearShifter.park, GearShifter.reverse)
-    rejected = self._safety_rejected(sm, self.active and not enabled)
+    rejected = self._safety_rejected(sm, CS, self.active and not enabled)
     system_fault = has_event_type(events, ET.IMMEDIATE_DISABLE) or has_event_type(events, ET.SOFT_DISABLE)
     # a gear change out of Drive with nothing else wrong at that moment (janpoo 11/28)
     gear_change_only = (CS.gearShifter in GEAR_CHANGE_GEARS and not (dm_terminal or rejected) and
