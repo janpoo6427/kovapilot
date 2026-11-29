@@ -1149,6 +1149,9 @@ struct ModelDataV2 {
     laneChangeDirection @9 :LaneChangeDirection;
     kovaAutoLaneChange @10 :KovaAutoLaneChange;
     kovaLaneChangeBlocked @11 :Bool;  # KOVA: the side radar blocks this lane change (preLaneChange), laneChangeBlocked alert
+    # KOVA: a lane change to that side would be allowed now (cluster lane line and lane change icon, kovapilot/hud/lane_display.py)
+    kovaLaneChangeAvailableLeft @12 :Bool;
+    kovaLaneChangeAvailableRight @13 :Bool;
 
 
     deprecated :group {

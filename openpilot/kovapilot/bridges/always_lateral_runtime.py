@@ -39,6 +39,9 @@ NOT_LATERAL_EVENTS = frozenset((
   EventName.accFaulted, EventName.radarFault, EventName.radarTempUnavailable, EventName.cruiseDisabled,
   EventName.speedTooLow, EventName.belowEngageSpeed, EventName.wrongCarMode, EventName.wrongCruiseMode,
   EventName.resumeBlocked, EventName.buttonCancel, EventName.pedalPressed,
+  # the cruise MAIN off (carState.cruiseState.available, the driver MAIN off with openpilot longitudinal on CAN-FD
+  # camera SCC cars): cruise only, the LFA button still turns always-on lateral on
+  EventName.wrongCarMode,
 ))
 # Gears the driver selects to leave Drive: their own SOFT_DISABLE (wrongGear) is the gear change, not a fault.
 GEAR_CHANGE_GEARS = (GearShifter.neutral, GearShifter.park, GearShifter.reverse)

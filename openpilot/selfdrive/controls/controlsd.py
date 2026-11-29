@@ -11,6 +11,7 @@ from openpilot.common.realtime import config_realtime_process, DT_CTRL, Priority
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.hud.navigation import navigation_active
+from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
@@ -45,6 +46,7 @@ class Controls:
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation'],
                                   poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
+    self.lane_lines = LaneLineDisplay()
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
@@ -180,6 +182,11 @@ class Controls:
 
     hudControl.rightLaneVisible = True
     hudControl.leftLaneVisible = True
+    # KOVA: cluster lane lines and lane change icons (kovapilot/hud/lane_display.py)
+    model = self.sm['modelV2']
+    hudControl.leftLaneLineSeen, hudControl.rightLaneLineSeen = self.lane_lines.update(model.laneLineProbs)
+    hudControl.leftLaneChangeAvailable = model.meta.kovaLaneChangeAvailableLeft
+    hudControl.rightLaneChangeAvailable = model.meta.kovaLaneChangeAvailableRight
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
