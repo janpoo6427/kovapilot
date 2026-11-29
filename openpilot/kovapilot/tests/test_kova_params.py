@@ -217,6 +217,56 @@ def test_lane_change_setting_moves_to_three_modes(old, new):
   assert KovaParamsStore(backend).values()["steering.lane_change_mode"] == 0
 
 
+@pytest.mark.parametrize("old,new", [(1, 1), (0, 0), (True, 1), (False, 0), (None, 0)])
+def test_auto_engage_value_moves_to_auto_cruise(old, new):
+  # 2dd7c72dd renamed engagement.auto_engage to engagement.auto_cruise and dropped the saved value (janpoo comma 11/29:
+  # revision 31 auto_engage 1, then auto_cruise 0); the value moves now, no saved value: default Off
+  saved = {} if old is None else {"engagement.auto_engage": old}
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": saved})
+  store = KovaParamsStore(backend)
+  assert store.values()[AUTO_CRUISE_KEY] == new
+  store.initialize_storage()
+  assert backend.value["revision"] == 31 and backend.value["values"][AUTO_CRUISE_KEY] == new
+  assert "engagement.auto_engage" not in backend.value["values"]
+  assert KovaParamsStore(backend).values()[AUTO_CRUISE_KEY] == new
+
+
+def test_auto_cruise_moved_on_then_turned_off_stays_off():
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": {"engagement.auto_engage": 1}})
+  KovaParamsStore(backend).initialize_storage()
+  KovaParamsStore(backend).update(AUTO_CRUISE_KEY, 0, 31, is_offroad=True)
+  store = KovaParamsStore(backend)
+  store.initialize_storage()
+  assert store.values()[AUTO_CRUISE_KEY] == 0 and backend.value["values"][AUTO_CRUISE_KEY] == 0
+
+
+@pytest.mark.parametrize("saved", [0, 1])
+def test_saved_auto_cruise_wins_over_the_old_key(saved):
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 2,
+                           "values": {"engagement.auto_engage": 1 - saved, AUTO_CRUISE_KEY: saved}})
+  store = KovaParamsStore(backend)
+  assert store.values()[AUTO_CRUISE_KEY] == saved
+  store.initialize_storage()
+  assert backend.value["values"][AUTO_CRUISE_KEY] == saved and "engagement.auto_engage" not in backend.value["values"]
+
+
+def test_dropped_auto_engage_value_is_not_guessed():
+  # a comma that already started on 2dd7c72dd keeps what is stored (no old value left to move)
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": {AUTO_CRUISE_KEY: 0}})
+  store = KovaParamsStore(backend)
+  store.initialize_storage()
+  assert store.values()[AUTO_CRUISE_KEY] == 0
+
+
+def test_card_reads_the_moved_auto_cruise_before_storage_init():
+  # card reads the setting for the pedal resume flag; the move also applies on read
+  from types import SimpleNamespace
+  from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
+  params = SimpleNamespace(get=lambda key, **kwargs: {"schemaVersion": 1, "revision": 31,
+                                                       "values": {"engagement.auto_engage": 1}} if key == "KovaParams" else None)
+  assert read_auto_cruise(params) is True
+
+
 def test_saved_lane_change_mode_wins_over_the_old_key():
   backend = MemoryBackend({"schemaVersion": 1, "revision": 1,
                            "values": {"steering.auto_lane_change": 1, "steering.lane_change_mode": 0}})

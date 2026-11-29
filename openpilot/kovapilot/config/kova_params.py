@@ -12,7 +12,8 @@ from typing import Any, Protocol
 
 KOVA_PARAMS_KEY = "KovaParams"
 # janpoo 11/29: the automatic engagement is now automatic cruise (10-Rules/FEATURE_DEFINITIONS.md in the vault), with a new
-# key; the old value is not carried over (set it again), the old key is retired.
+# key. janpoo 11/30: a saved old value moves to the new key (RENAMED_KEYS); 2dd7c72dd only retired it, so the first start
+# stored the default Off and the pedal resume flag was left out.
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
 AUTO_ENGAGE_RETIRED_KEY = "engagement.auto_engage"
 BRIGHTNESS_MODE_KEY = "display.onroad_brightness_mode"
@@ -35,12 +36,16 @@ LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 # Settings replaced by a new key: when the new key has no saved value yet, the saved old value moves to it through the
 # map (other values: the new default), then the old key is dropped as a retired one. steering.auto_lane_change
 # 0 (stock nudge) / 1 (automatic) became steering.lane_change_mode 1 (on steering input) / 2 (automatic), so a saved
-# choice keeps its behaviour; 0 (off) is new.
-RENAMED_KEYS = {"steering.auto_lane_change": (LANE_CHANGE_MODE_KEY, {0: 1, 1: 2})}
+# choice keeps its behaviour; 0 (off) is new. engagement.auto_engage became engagement.auto_cruise with the same 0 (off) /
+# 1 (on). A comma that already started once on 2dd7c72dd..b4b98e521 has the old value dropped: nothing is guessed then.
+RENAMED_KEYS = {
+  "steering.auto_lane_change": (LANE_CHANGE_MODE_KEY, {0: 1, 1: 2}),
+  AUTO_ENGAGE_RETIRED_KEY: (AUTO_CRUISE_KEY, {0: 0, 1: 1}),
+}
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
 # personality (kovapilot/config/personality_weights.py).
-RETIRED_KEYS = frozenset({"cruise.lead_restart_response", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
+RETIRED_KEYS = frozenset({"cruise.lead_restart_response", *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 
 

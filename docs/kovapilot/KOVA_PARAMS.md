@@ -48,7 +48,9 @@ The Gateway appends a `state` to each dependency in read and successful update r
 ## Automatic cruise
 
 `engagement.auto_cruise` (automatic cruise, janpoo 11/29: vault `10-Rules/FEATURE_DEFINITIONS.md`; it replaces
-`engagement.auto_engage` "automatic engagement", whose saved value is not carried over) defaults to Off. It turns cruise on
+`engagement.auto_engage` "automatic engagement"; a saved old value moves to the new key through `RENAMED_KEYS` when the
+new key has no saved value, janpoo 11/30, a comma that already started on 2dd7c72dd..b4b98e521 has it dropped and needs it
+set again) defaults to Off. It turns cruise on
 (MAIN too when it is off) at the accelerator press in Drive and again at the accelerator after a brake press ended cruise;
 steering follows always-on steering (it turns on with cruise when it is off). With it off, cruise ended by the brake needs
 the driver button; always-on steering continues.
