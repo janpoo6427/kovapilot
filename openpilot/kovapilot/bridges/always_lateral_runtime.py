@@ -6,6 +6,12 @@ This runtime owns the openpilot side, which must stay within that permission:
 
 - arm: a cruise engagement (openpilot enabled rising edge), or the LFA button where the
   safety mode reads it (Hyundai/Kia/Genesis CAN FD). Refused while an entry block is present.
+- LFA button while steering (always-on lateral or engaged cruise): steering off, also while cruise is engaged (cruise then
+  drives without steering, driver_off, selfdriveState.alwaysOnLateralDriverOff; the cluster hides the LFA icon), until
+  the next LFA press turns it on again (janpoo 11/29 22:06 "lfa를 눌렀을 때 없어지면 돼 ... 꺼진 상태에서 켜면 다시 녹색으로";
+  sunnypilot MADS: LFA with cruise engaged is manualSteeringRequired, lateral off and cruise on). A new cruise engagement
+  turns it on again, like any steering that is off (vault 10-Rules/FEATURE_DEFINITIONS.md: "크루즈가 켜질 때 조향이 꺼져
+  있으면 같이 켠다"). Before, with cruise engaged the press only disarmed always-on lateral and cruise kept steering.
 - disarm (needs a new request): LFA button again, a system or steering fault (as
   openpilot would soft or immediately disable), terminal driver monitoring alert or lockout,
   or panda safety blocking our steering frames in two pandaStates intervals in a row (copies of stock frames that panda
@@ -63,6 +69,12 @@ TX_BLOCKED_LIMIT = 5
 TX_BLOCKED_INTERVALS = 2
 
 
+def steering_requested(ss) -> bool:
+  """controlsd: openpilot steers when engaged unless the driver turned the steering off with the LFA button
+  (selfdriveState.alwaysOnLateralDriverOff, cruise then drives without steering), or always-on lateral is active."""
+  return bool((ss.active and not ss.alwaysOnLateralDriverOff) or ss.alwaysOnLateralActive)
+
+
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
   return any(event_type in EVENTS.get(name, {}) for name in events.names if name not in NOT_LATERAL_EVENTS and name not in ignored)
 
@@ -81,6 +93,7 @@ class AlwaysLateralRuntime:
     self.output_prev = False
     self.active = False
     self.gear_paused = False
+    self.driver_off = False  # the driver turned the steering off with the LFA button
 
   @property
   def engaged(self) -> bool:
@@ -130,8 +143,10 @@ class AlwaysLateralRuntime:
       return
     self.gear_paused = False
 
-    toggle_off = lfa_pressed and self.engaged
-    request = cruise_engaged or (lfa_pressed and not self.engaged and not has_event_type(events, ET.NO_ENTRY))
+    # steering now: always-on lateral, or engaged cruise unless the driver turned the steering off
+    steering = self.engaged or (enabled and not self.driver_off)
+    toggle_off = lfa_pressed and steering
+    request = cruise_engaged or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
 
     self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
     was_engaged = self.engaged
@@ -144,6 +159,10 @@ class AlwaysLateralRuntime:
       driver_release_confirmed=self.released_frames >= DRIVER_RELEASE_FRAMES,
     ))
     self.active = self.state is LateralState.ACTIVE and not CS.regenBraking
+    if toggle_off:
+      self.driver_off = True
+    elif self.engaged:
+      self.driver_off = False  # on again: the LFA button or a new cruise engagement
 
     # alerts only matter while openpilot is not engaged, otherwise its own alerts apply
     owner = self.engaged and not enabled
@@ -151,4 +170,8 @@ class AlwaysLateralRuntime:
       events.add(EventName.alwaysLateralEngaged)
     elif was_engaged and not self.engaged and not enabled:
       events.add(EventName.alwaysLateralDisengaged if toggle_off else EventName.alwaysLateralUnavailable)
+    elif enabled and toggle_off:
+      events.add(EventName.alwaysLateralDisengaged)  # cruise keeps driving without steering
+    elif enabled and lfa_pressed and self.engaged and not was_engaged:
+      events.add(EventName.alwaysLateralEngaged)  # steering on again with cruise engaged
     self.owner_prev = owner

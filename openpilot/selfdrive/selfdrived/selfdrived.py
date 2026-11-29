@@ -578,6 +578,7 @@ class SelfdriveD:
     if self.always_lateral is not None:
       ss.alwaysOnLateralEngaged = self.always_lateral.engaged
       ss.alwaysOnLateralActive = self.always_lateral.active
+      ss.alwaysOnLateralDriverOff = self.always_lateral.driver_off
 
     ss.alertText1 = self.AM.current_alert.alert_text_1
     ss.alertText2 = self.AM.current_alert.alert_text_2
