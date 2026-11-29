@@ -8,8 +8,13 @@ experience before the safety mode), so a changed setting applies from the next s
 - steering.stock_hands_off_clear (default on): ALT_EXP STOCK_HANDS_OFF_CLEAR. While openpilot steers, the stock camera
   LFA 0x12A goes to the car without the hands-off sound and warning.
 Off: nothing is sent, as before.
+- The road class copy is also on with the kept camera (kova_camhda_1129, janpoo 11/29 22:15 "일반 도로에서도 main 활성 상태면
+  hda가 켜져야 해", 23:33): with the stock HDA sync flag (steering.stock_hda_sync) opendbc keeps the camera MAIN and LFA on while
+  openpilot runs (stock_hda_sync.py KEEP_CAMERA_HDA), and the camera fills its rear cells only with MAIN, LFA and road class 1
+  (kova_lcfollow_1129). Turning the stock HDA sync off turns this off too.
 """
 from opendbc.car.hyundai.stock_hda_road import stock_hands_off_clear_supported, stock_hda_road_supported
+from opendbc.car.hyundai.stock_hda_sync import KEEP_CAMERA_HDA
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 STOCK_HDA_ROAD_KEY = "steering.stock_hda_road_override"
@@ -46,6 +51,11 @@ def _apply(CP, enabled, flag) -> bool:
   else:
     CP.alternativeExperience &= ~flag
   return enabled
+
+
+def keep_camera_hda_road(CP) -> bool:
+  """The kept camera wants the road class copy: KEEP_CAMERA_HDA and the stock HDA sync flag already set on CP."""
+  return bool(KEEP_CAMERA_HDA and CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.STOCK_HDA_SYNC)
 
 
 def apply_stock_hda_road(CP, requested: bool) -> bool:

@@ -10,7 +10,9 @@ from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 from openpilot.kovapilot.vehicle.stock_hda_road import (STOCK_HANDS_OFF_CLEAR_KEY, STOCK_HDA_ROAD_KEY, apply_stock_hands_off_clear,
-                                                        apply_stock_hda_road, read_stock_hands_off_clear, read_stock_hda_road)
+                                                        apply_stock_hda_road, keep_camera_hda_road, read_stock_hands_off_clear,
+                                                        read_stock_hda_road)
+from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
 
 ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
                  HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
@@ -39,6 +41,30 @@ def test_settings_defaults_and_restart_applied():
     assert setting["groupId"] == "steering"
   assert road["dependencies"][0]["setting"] == "cruise.openpilot_longitudinal"
   assert "dependencies" not in hands
+
+
+def test_kept_camera_turns_road_class_on():
+  # kova_camhda_1129: with the stock HDA sync flag the kept camera wants the road class copy, whatever the road setting
+  # (card: read_stock_hda_road(...) or keep_camera_hda_road(CP), after apply_stock_hda_sync)
+  cp = _cp()
+  assert not keep_camera_hda_road(cp)
+  assert apply_stock_hda_sync(cp, True)
+  assert keep_camera_hda_road(cp)
+  assert apply_stock_hda_road(cp, False or keep_camera_hda_road(cp))
+  assert cp.alternativeExperience & ROAD
+  assert not apply_stock_hda_sync(cp, False)
+  assert not keep_camera_hda_road(cp)
+  # unsupported cars stay off even when asked
+  for other in (_cp(openpilotLongitudinalControl=False), _cp(brand="toyota"), _cp(passive=True)):
+    apply_stock_hda_sync(other, True)
+    assert not apply_stock_hda_road(other, keep_camera_hda_road(other))
+    assert not other.alternativeExperience & ROAD
+
+
+def test_card_wires_the_kept_camera_road_class():
+  src = (Path(__file__).parents[2] / "selfdrive" / "car" / "card.py").read_text()
+  assert "read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or\n" in src
+  assert src.index("apply_stock_hda_sync(self.CP") < src.index("keep_camera_hda_road(self.CP)")
 
 
 def test_road_flag_only_with_openpilot_longitudinal():

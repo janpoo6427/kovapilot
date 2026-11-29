@@ -102,8 +102,8 @@
       "defaultValue": 1,
       "title": {"ko": "순정 MAIN·LFA 맞추기", "en": "Stock MAIN and LFA sync"},
       "description": {
-        "ko": "지원 차량(현대·기아 CAN FD 각도 조향, openpilot 종방향)에서 순정 카메라의 크루즈 MAIN과 LFA가 openpilot 상태와 다르면 MAIN·LFA 버튼을 누른 것처럼 카메라에 한 번 보내 맞춥니다. 켜지면 켜고, 꺼지면(버튼·브레이크 해제) 끕니다. 운전자가 버튼을 누르는 동안과 직후에는 누르지 않고, 안 맞으면 몇 번만 다시 누릅니다. 순정 HDA 표시는 카메라 MAIN·LFA가 켜지고 고속도로일 때 나옵니다. 다음 시동부터 적용됩니다.",
-        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering with openpilot longitudinal), when the stock camera cruise MAIN or LFA differs from openpilot, sends one MAIN or LFA button press to the camera to match: on when openpilot engages, off when it disengages (button or brake). It does not press while you use the buttons or right after, and retries only a few times. Stock HDA shows when the camera MAIN and LFA are on and on a highway. Applies from the next start."
+        "ko": "지원 차량(현대·기아 CAN FD 각도 조향, openpilot 종방향)에서 openpilot이 도는 동안 순정 카메라의 크루즈 MAIN과 LFA를 늘 켜 두어 카메라가 HDA 상태(옆·뒤 차량 정보)를 유지하게 합니다. 꺼져 있으면 MAIN·LFA 버튼을 누른 것처럼 카메라에 보내 켜고(MAIN은 움직일 때만), 운전자가 버튼을 누르는 동안과 직후에는 누르지 않으며, 안 켜지면 몇 번만 다시 누릅니다. 일반도로에서도 HDA가 켜지도록 길 종류를 고속도로로 보냅니다. 계기판 크루즈·LFA·HDA 아이콘은 openpilot 상태를 따르고, 제어 허락이 없을 때는 HDA·앞차 아이콘을 숨깁니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering with openpilot longitudinal), keeps the stock camera cruise MAIN and LFA on while openpilot runs so the camera stays in HDA (side and rear vehicle info). When they are off it sends MAIN or LFA button presses to the camera (MAIN only while moving); it does not press while you use the buttons or right after, and retries only a few times. It also sends the road class as highway so HDA can turn on outside highways. The cluster cruise, LFA and HDA icons follow openpilot, and the HDA and lead icons are hidden without control authority. Applies from the next start."
       },
       "access": "readWrite",
       "risk": "control",
@@ -147,8 +147,8 @@
         "en": "Stock HDA on all roads"
       },
       "description": {
-        "ko": "지원 차량(현대·기아 CAN FD 각도 조향, openpilot 종방향)에서 차가 순정 카메라로 보내는 내비 길 종류(0x4A3)를 고속도로로 바꿔 보내, 순정 HDA가 일반도로에서도 켜질 수 있게 합니다. 제한속도 등 다른 정보는 그대로 보냅니다. 계기판에 HDA·차로 변경 보조 아이콘이 일반도로에서도 보일 수 있고, 카메라가 다른 내비 정보를 보고 꺼질 수도 있습니다. 순정 크루즈·조향 신호는 이 구성에서 차에 닿지 않습니다. 다음 시동부터 적용됩니다.",
-        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering with openpilot longitudinal), sends the navigation road class (0x4A3) from the car to the stock camera as highway so stock HDA can also turn on outside highways. Speed limit and the other information pass unchanged. The cluster may show the HDA and lane change assist icons on any road, and the camera may still turn HDA off from other navigation information. The stock cruise and steering signals do not reach the car in this configuration. Applies from the next start."
+        "ko": "지원 차량(현대·기아 CAN FD 각도 조향, openpilot 종방향)에서 차가 순정 카메라로 보내는 내비 길 종류(0x4A3)를 고속도로로 바꿔 보내, 순정 HDA가 일반도로에서도 켜질 수 있게 합니다. 제한속도 등 다른 정보는 그대로 보냅니다. 계기판에 HDA·차로 변경 보조 아이콘이 일반도로에서도 보일 수 있고, 카메라가 다른 내비 정보를 보고 꺼질 수도 있습니다. 순정 크루즈·조향 신호는 이 구성에서 차에 닿지 않습니다. 순정 MAIN·LFA 맞추기가 켜져 있으면 이 설정과 상관없이 켜집니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering with openpilot longitudinal), sends the navigation road class (0x4A3) from the car to the stock camera as highway so stock HDA can also turn on outside highways. Speed limit and the other information pass unchanged. The cluster may show the HDA and lane change assist icons on any road, and the camera may still turn HDA off from other navigation information. The stock cruise and steering signals do not reach the car in this configuration. It is also on whenever the stock MAIN and LFA sync is on. Applies from the next start."
       },
       "access": "readWrite",
       "risk": "control",
