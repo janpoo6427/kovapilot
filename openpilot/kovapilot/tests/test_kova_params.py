@@ -221,3 +221,52 @@ def test_saved_lane_change_mode_wins_over_the_old_key():
   backend = MemoryBackend({"schemaVersion": 1, "revision": 1,
                            "values": {"steering.auto_lane_change": 1, "steering.lane_change_mode": 0}})
   assert KovaParamsStore(backend).values()["steering.lane_change_mode"] == 0
+
+
+# janpoo 11/30 07:05 "기존 값은 없애야되", "kova params에 불필요한 값이 쌓이길 원하지 않아": the old automatic engagement value is
+# dropped, not moved to engagement.auto_cruise (set it again), and the stored KovaParams keeps only the catalog keys.
+@pytest.mark.parametrize("old", [0, 1, False, True])
+def test_old_auto_engage_is_dropped_not_moved(old):
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": {"engagement.auto_engage": old}})
+  store = KovaParamsStore(backend)
+  assert store.values()[AUTO_CRUISE_KEY] == 0
+  store.initialize_storage()
+  assert backend.value["revision"] == 31
+  assert "engagement.auto_engage" not in backend.value["values"]
+  assert backend.value["values"][AUTO_CRUISE_KEY] == 0
+
+
+def test_saved_auto_cruise_stays_and_old_key_is_dropped():
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 32,
+                           "values": {"engagement.auto_engage": 0, AUTO_CRUISE_KEY: 1}})
+  store = KovaParamsStore(backend)
+  store.initialize_storage()
+  assert backend.value["values"][AUTO_CRUISE_KEY] == 1
+  assert "engagement.auto_engage" not in backend.value["values"]
+
+
+def test_stored_values_keep_only_catalog_keys():
+  # every retired key is dropped on the first start, nothing else is added, and a second start writes nothing
+  catalog_keys = {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  retired = {"cruise.lead_restart_response": 3, "engagement.auto_engage": 1, "steering.auto_lane_change": 1}
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": retired})
+  KovaParamsStore(backend).initialize_storage()
+  assert set(backend.value["values"]) == catalog_keys
+  writes = len(backend.put_calls)
+  KovaParamsStore(backend).initialize_storage()
+  assert len(backend.put_calls) == writes
+  assert set(backend.value["values"]) == catalog_keys
+
+
+def test_janpoo_comma_settings_need_no_write():
+  # janpoo comma /data/params/d/KovaParams read 2026-11-30 07:09 (revision 31, the 18 catalog keys, no old key)
+  values = {"steering.always_on": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
+            "steering.stock_hands_off_clear": 1, "steering.lane_change_mode": 2, "navigation.speed_camera_profile": 1,
+            "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 1, "navigation.auto_blinker": 0,
+            "display.onroad_brightness_mode": 0, "display.onroad_brightness_fixed": 95, "cruise.accelerator_sync": 1,
+            "cruise.curve_slowdown": 1, "cruise.nav_turn_slowdown": 0, "cruise.accelerator_sync_stock_shadow": 1,
+            "power.auto_power_off_minutes": 1440, "engagement.auto_cruise": 0, "cruise.lane_change_speed": 1}
+  assert set(values) == {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": values})
+  KovaParamsStore(backend).initialize_storage()
+  assert backend.put_calls == []
