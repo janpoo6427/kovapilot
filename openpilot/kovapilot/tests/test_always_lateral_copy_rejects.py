@@ -50,19 +50,32 @@ def test_copies_rejected_for_seconds_keep_steering():
 
 def test_panda_refusing_steering_still_turns_it_off_with_copies():
   d = _taken_over()
+  assert _interval(d, 10 + TX_BLOCKED_LIMIT, 10) == []  # one interval can be the copy count read late (000007b0)
   assert _interval(d, 10 + TX_BLOCKED_LIMIT, 10) == [EventName.alwaysLateralUnavailable]
   assert not d.rt.engaged
 
 
 def test_panda_refusing_steering_without_copies_turns_it_off():
   d = _taken_over()
+  assert _interval(d, TX_BLOCKED_LIMIT, 0) == []
   assert _interval(d, TX_BLOCKED_LIMIT, 0) == [EventName.alwaysLateralUnavailable]
 
 
 def test_below_the_limit_of_other_frames_keeps_it():
   d = _taken_over()
-  assert _interval(d, 10 + TX_BLOCKED_LIMIT - 1, 10) == []
+  for _ in range(5):
+    assert _interval(d, 10 + TX_BLOCKED_LIMIT - 1, 10) == []
   assert d.rt.engaged
+
+
+def test_drive_7b0_camera_mirror_copies_keep_steering():
+  # 000007b0 343.1 s and 449.1 s: 9 and 17 blocked, 4 and 10 car-side copies, 5 and 7 camera MDPS mirror copies (0xEA),
+  # which opendbc now counts in copyTxRejected too
+  for blocked, copies in ((9, 4 + 5), (17, 10 + 7)):
+    d = _taken_over()
+    assert _interval(d, blocked, copies) == []
+    assert _interval(d, 10, 10) == []
+    assert d.rt.engaged and d.rt.active
 
 
 def test_card_restart_resetting_the_copy_count_does_not_turn_it_off():

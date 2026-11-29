@@ -71,7 +71,8 @@ def test_gear_change_while_panda_refuses_our_steering_warns(gear):
   d = Drive()
   d.cruise_engage_then_cancel()
   d.panda(100)
-  d.sm["pandaStates"][0].safetyTxBlocked = 200
+  d.panda(200)  # panda refused our steering in the interval before the gear change too
+  d.sm["pandaStates"][0].safetyTxBlocked = 300
   d.sm.updated["pandaStates"] = True
   assert _gear(d, gear) == [EventName.alwaysLateralUnavailable]
 

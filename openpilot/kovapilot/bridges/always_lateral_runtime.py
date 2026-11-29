@@ -8,8 +8,9 @@ This runtime owns the openpilot side, which must stay within that permission:
   safety mode reads it (Hyundai/Kia/Genesis CAN FD). Refused while an entry block is present.
 - disarm (needs a new request): LFA button again, a system or steering fault (as
   openpilot would soft or immediately disable), terminal driver monitoring alert or lockout,
-  or panda safety blocking our steering frames (copies of stock frames that panda drops by design, counted in
-  carState.copyTxRejected, are not our steering: in the 11/29 drive they alone turned it off 8 times).
+  or panda safety blocking our steering frames in two pandaStates intervals in a row (copies of stock frames that panda
+  drops by design, counted in carState.copyTxRejected, are not our steering: in the 11/29 drive they alone turned it off
+  8 times; in 000007b0 the uncounted camera MDPS mirror copies 0xEA twice, opendbc now counts them).
 - alert: turned off by the driver (LFA button) it shows the small "Always-on Steering Off" with the short disengage
   sound; any other cause, also a real fault at the same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
 - a gear change to N, P or R alone pauses it silently and it resumes back in Drive, whatever the automatic cruise
@@ -53,6 +54,13 @@ DRIVER_RELEASE_FRAMES = int(0.5 / DT_CTRL)
 # copies (carState.copyTxRejected) are left out, like sunnypilot MADS looks at panda's lateral
 # permission (controlsAllowedLateral) and not at frames panda drops for other reasons.
 TX_BLOCKED_LIMIT = 5
+# ... in this many pandaStates intervals in a row. pandaStates.safetyTxBlocked and the rejected copies (returned in the CAN
+# stream) are not read at the same moment, so a few copies fall into the neighboring interval: in the 11/29 drive 000007b0
+# (rlog pandaStates against the returned rejected copies) blocked minus copies per interval while always-on lateral steered
+# alone ran from -6 to +6 (1,547 of 1,615 intervals 0, both +5 and +6 right after a -5 and -6), never 5 or more in two
+# intervals in a row. Panda refusing our steering frames (100 Hz) blocks about 10 in every interval.
+# KOVA: 000007b0에서 '막힘-사본'은 읽는 때가 어긋나 한 칸에 -6~+6으로 흔들렸다(+5·+6 옆엔 항상 -5·-6). 두 칸 잇따라 5 이상일 때만 본다.
+TX_BLOCKED_INTERVALS = 2
 
 
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
@@ -68,6 +76,7 @@ class AlwaysLateralRuntime:
     self.enabled_prev = False
     self.owner_prev = False  # always-on lateral was the only lateral owner
     self.tx_blocked_prev: int | None = None
+    self.tx_blocked_over = 0  # pandaStates intervals in a row with TX_BLOCKED_LIMIT or more of our frames blocked
     self.copy_rejected_prev = 0
     self.output_prev = False
     self.active = False
@@ -82,10 +91,13 @@ class AlwaysLateralRuntime:
       return False
     if CS.copyTxRejected < self.copy_rejected_prev:
       self.tx_blocked_prev = None  # a new card process counts from 0 again: start over
+      self.tx_blocked_over = 0
     self.copy_rejected_prev = CS.copyTxRejected
     blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates']) - CS.copyTxRejected
-    rejected = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
-                blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)
+    over = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
+            blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)
+    self.tx_blocked_over = self.tx_blocked_over + 1 if over else 0
+    rejected = self.tx_blocked_over >= TX_BLOCKED_INTERVALS
     self.tx_blocked_prev = blocked
     self.output_prev = steering_alone
     return rejected
