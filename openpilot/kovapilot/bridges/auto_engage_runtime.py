@@ -25,6 +25,8 @@ ENTRY_BLOCKING_EVENTS = (ET.NO_ENTRY, ET.SOFT_DISABLE, ET.IMMEDIATE_DISABLE, ET.
 ACCELERATOR_OVERRIDE = log.OnroadEvent.EventName.gasPressedOverride
 # braking (also regen) before the start is normal driving: it does not lock the start
 PEDAL_PRESSED = log.OnroadEvent.EventName.pedalPressed
+# The start-up of the system ends when panda has run the safety of these CarParams with valid rx checks this long
+PANDA_READY_NS = 500_000_000
 # The saved preference is re-read while driving. Turning it off stops any later
 # automatic start at once; turning it on only arms the next departure from Park.
 PREFERENCE_POLL_NS = 1_000_000_000
@@ -57,7 +59,7 @@ def stopped_off_drive(cs) -> bool:
               cs.gearShifter in (car.CarState.GearShifter.park, car.CarState.GearShifter.reverse, car.CarState.GearShifter.neutral))
 
 
-def has_control_authority(cp, pandas) -> bool:
+def has_control_authority(cp, pandas, *, need_controls_allowed: bool = True) -> bool:
   configs = cp.safetyConfigs
   if not configs or len(pandas) < len(configs):
     return False
@@ -75,9 +77,14 @@ def has_control_authority(cp, pandas) -> bool:
       return False
     if panda.safetyModel not in IGNORED_MODES:
       active_pandas += 1
-      if not panda.controlsAllowed:
+      if need_controls_allowed and not panda.controlsAllowed:
         return False
   return active_pandas > 0
+
+
+def panda_safety_ready(cp, pandas) -> bool:
+  # panda runs the safety of these CarParams with every rx check valid (controls allowed or not)
+  return has_control_authority(cp, pandas, need_controls_allowed=False)
 
 
 class AutoEngageRuntime:
@@ -97,6 +104,9 @@ class AutoEngageRuntime:
     # pedal resume: re-engage on the driver's brake release or accelerator press (panda ALT_EXP_PEDAL_RESUME)
     self.pedal = PedalResume() if self.supported and pedal_resume_enabled(cp) else None
     self.disengage_on_accelerator = False
+    # panda ran the safety of these CarParams with valid rx checks in this session (see _update_supported)
+    self.panda_ready = False
+    self.panda_ready_since: int | None = None
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -126,6 +136,8 @@ class AutoEngageRuntime:
     except (OSError, TypeError, ValueError):
       self.policy = AutoEngage(seen_session=True)
     self.last_status = None
+    self.panda_ready = False
+    self.panda_ready_since = None
 
   def update(self, cs, sm, events, *, initialized: bool, enabled: bool, now_ns: int, lateral_engaged: bool = False) -> bool:
     device = sm["deviceState"]
@@ -199,7 +211,21 @@ class AutoEngageRuntime:
     authority = fresh and has_control_authority(self.cp, sm["pandaStates"])
     # a brake press disables an engaged openpilot as before; before the start it does not lock
     user_disable = events.contains(ET.USER_DISABLE) if enabled else contains_except(events, ET.USER_DISABLE, PEDAL_PRESSED)
-    hard_stop = (manual_selection or (driving and (user_disable or events.contains(ET.IMMEDIATE_DISABLE))) or
+    # The start-up of the system is not a fault: after ignition pandad sets the panda safety only some seconds after
+    # card (7b4 11/30: CarParams 2.16 s, panda safety 8.45 s, its rx checks valid 9.36 s) and selfdrived raises
+    # controlsMismatch (IMMEDIATE_DISABLE) meanwhile. A driver already in Drive then had the start locked until Park,
+    # and only pedal resume engaged, 20 s after Drive (28.86 s, first press 3.86 s). Until selfdrived is initialized
+    # and panda has run this safety with valid rx checks for PANDA_READY_NS, such events only block the entry (ready,
+    # entry_ok, authority); from then on a fault locks as before.
+    if not self.panda_ready:
+      if initialized and fresh_message(sm, now_ns, "pandaStates") and panda_safety_ready(self.cp, sm["pandaStates"]):
+        if self.panda_ready_since is None:
+          self.panda_ready_since = now_ns
+        self.panda_ready = now_ns - self.panda_ready_since >= PANDA_READY_NS
+      else:
+        self.panda_ready_since = None
+    fault = events.contains(ET.IMMEDIATE_DISABLE) and self.panda_ready
+    hard_stop = (manual_selection or (driving and (user_disable or fault)) or
                  (enabled and not authority))
     # any speed from a stop on (no 40 km/h floor, also at standstill, janpoo 11/27 23:12); the car minimum stays
     speed_ok = isfinite(cs.vEgo) and self.cp.minEnableSpeed <= cs.vEgo <= V_CRUISE_MAX * CV.KPH_TO_MS
