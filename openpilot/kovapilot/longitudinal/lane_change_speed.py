@@ -23,12 +23,16 @@ STOP_DISTANCE + following time (driving personality, as the lead) at its speed, 
 REL_SPEED_MAX of its speed. The lowest is the side front speed, an upper limit.
 
 Side rear: the stock rear cell on that side (carState.sideCells, trusted only with the stock HDA on, as the lane change
-check) once it closes in at REAR_CLOSING_MIN or more, then while the cell holds it. The closing speed is the distance
+check, and only on a road the car's own navigation reports as controlled access, side_cells_on_stock_highway) once it
+closes in at REAR_CLOSING_MIN or more, then while the cell holds it. The closing speed is the distance
 change over at least REAR_CELL_RATE_FRAMES of trusted frames within REAR_HISTORY_FRAMES; untrusted frames in between are
 skipped, not a reset (the stock HDA icon flickers 0/3 every few tenths of a second, drive 000007ab), and the car is dropped
 after REAR_STALE_FRAMES without a trusted frame or when a trusted frame has the cell empty. Its speed plus the
 missing gap to STOP_DISTANCE + REAR_GAP_TIME at its speed, the same way: a lower limit. The front radar does not see behind
-the car: without trusted cells there is no side rear car and nothing is raised.
+the car: without trusted cells there is no side rear car and nothing is raised. On other roads (LINK_CLASS 0 / 2 / 5)
+the camera fills the cells only while the highway copy (steering.stock_hda_road_override) turns its HDA on; no drive
+has been recorded with that copy yet (comma rlogs 000007aa~000007af, 2026-11-29: the setting was off in all of them), so
+there the cells may still block a lane change but never raise the speed (fail-safe, kova_lcfollow_1129).
 
 Target: side front only: at most the side front speed. Side rear only: at least the side rear speed, only when that is
 above the side rear car speed (the gap behind is short) and the limits below still allow more than that speed (the car can
@@ -55,7 +59,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.lateral.auto_lane_change import (REAR_CELL_RATE_FRAMES, radar_object_stationary, rear_cell,
-                                                          side_cells_trusted, side_radar_objects)
+                                                          side_cells_on_stock_highway, side_cells_trusted, side_radar_objects)
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -232,7 +236,7 @@ class LaneChangeSpeed:
 
     # side rear: the stock rear cell
     rear = v_rear = None
-    if side_cells_trusted(CS):
+    if side_cells_trusted(CS) and side_cells_on_stock_highway(CS):
       if rear_cell(CS, side).detected:
         self.rear_history.append((self.frames, float(rear_cell(CS, side).distance)))
       else:

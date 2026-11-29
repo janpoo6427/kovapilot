@@ -24,8 +24,15 @@ Vehicles without a blind-spot monitor keep the stock nudge in 1 and 2 (a radar o
 car has crossed into the new lane, a blind-spot warning or a radar object on the target side, braking, steering the other
 way, disengaging or a stale blind-spot frame cancels an automatic lane change and steers back to the centre of the original
 lane (return_curvature); once it has crossed, the lane change is left to finish in the new lane. A lane change the driver
-started with the nudge is not watched after it starts, as in stock openpilot (2026-11-28 IONIQ 9 drive 0000079f segment 58:
-the driver kept pushing through a blind-spot warning that came on during the change and finished it).
+started with the nudge (1 and 2, cars with a blind-spot monitor) is watched the same way after it starts (janpoo
+2026-11-29 19:50, safety decision): before crossing, a blind-spot warning, a radar object or a rear cell car on the target
+side, or the driver steering the other way, cancels it and steers back; braking, a stale blind-spot frame and driving
+without cruise do not (the driver drives it). The driver wins (driver_pushes): while the driver keeps steering towards the
+target side (steeringPressed with the torque that way, DRIVER_PUSH_HOLD_TIME across a short release) a side car does not
+cancel either lane change, and a return to the original lane ends when the driver steers back towards the target side, so
+openpilot never pulls against the driver (2026-11-28 IONIQ 9 drive 0000079f segment 58: the driver kept pushing through a
+blind-spot warning that came on during the change and finished it). Before 2026-11-29 the nudge lane change was not
+watched after it started, as in stock openpilot, carrot and sunnypilot.
 
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
@@ -42,7 +49,13 @@ within REAR_CELL_NEAR_DIST at any speed, or closing in to REAR_CELL_CLOSE_DIST w
 speed from the cell distance, for REAR_CELL_HOLD_FRAMES, and stays occupied REAR_CELL_KEEP_TIME after that, also while
 the cells stop being trusted (the stock HDA icon flickers 0/3 every few tenths of a second, 2026-11-29 drive 000007ab).
 The cells are trusted only while the stock HDA is on (CCNC_0x161 HDA_ICON >= 1) and both frames are fresh (0.2 s): with
-the stock HDA off the camera leaves them empty even with a car there (IONIQ 9 rlogs 2026-11-28).
+the stock HDA off the camera leaves them empty even with a car there (IONIQ 9 rlogs 2026-11-28; comma rlogs 000007aa~
+000007af 2026-11-29: on roads the car navigation reports as LINK_CLASS 0 / 2 / 5 the HDA icon was off in 99.5% or more
+of the frames and the rear cells empty in every frame, 33,249 side frames of them with the blind-spot warning on; on
+LINK_CLASS 1 a warning frame had the cell filled in 99.6% left / 98.7% right). On other roads the camera turns its HDA on
+only for the highway copy of the road class (steering.stock_hda_road_override, setting off on every recorded drive): its
+cells then block like on a highway (a block is the safe side) but are not known to be complete there, so the lane change
+speed does not raise for them (side_cells_on_stock_highway).
 An empty cell never counts as a clear side, the front cells are not used, and fast cars from behind stay with the
 blind-spot monitor. Untrusted or missing cells change no decision (janpoo 2026-11-28 23:35, 11-29 01:07).
 """
@@ -65,10 +78,15 @@ LaneChangeState = log.LaneChangeState
 DmDisableReason = log.DriverMonitoringState.DisableReason
 
 AUTO_LANE_CHANGE_MIN_SPEED = 30 * CV.KPH_TO_MS  # one constant, to be tuned after car tests
-BLINDSPOT_CLEAR_TIME = 1.0  # s the blind spot must have been clear
+# s the blind spot must have been clear. 1.0 s until 2026-11-29; 2.0 s as carrot (desire_helper update_obstacles
+# bsd_hold_sec=2.0, carrot-wip befd9965) by the janpoo 2026-11-29 19:50 safety decision
+BLINDSPOT_CLEAR_TIME = 2.0
 # without radar data (CarParams.radarUnavailable, or stale or faulted radar tracks) nothing sees a car that has just left
-# the blind spot ahead of the mirror, so the blind spot must have been clear longer
+# the blind spot ahead of the mirror; the same 2.0 s since BLINDSPOT_CLEAR_TIME is 2.0 s
 BLINDSPOT_CLEAR_TIME_NO_RADAR = 2.0  # s
+# The driver keeps steering towards the lane change side: steeringPressed with that torque sign within this time (bridges
+# a short release of the steering-pressed flag while the driver holds the wheel)
+DRIVER_PUSH_HOLD_TIME = 0.2  # s
 SIDE_LANE_MIN_WIDTH = 2.5  # m from the current lane line to the next line and to the road edge
 SIDE_LANE_HOLD = 0.2  # s
 SIDE_LANE_LOOKAHEAD = 1.0  # s ahead
@@ -108,6 +126,7 @@ RADAR_LOST_KEEP_MIN, RADAR_LOST_KEEP_MAX = 2.0, 8.0  # s
 # Thresholds from the IONIQ 9 replay of 108 segments (vault 2026-11-28-CORNER-RADAR-PLAN G): 3 m, 3 s, 0.15 s; the near
 # distance raised to 10 m and the 1 s keep on 2026-11-29 (vault 2026-11-29-LANE-CHANGE-SAFETY).
 REAR_CELL_HDA_MIN = 1  # CCNC_0x161 HDA_ICON: 0 = stock HDA off, the cells are not filled
+NAV_LINK_CLASS_HIGHWAY = 1  # NAV_0x4A3 LINK_CLASS of a controlled-access road (opendbc stock_hda_road.py)
 # 2026-11-29 drive 000007ab segment 18: the car beside was in the left rear cell at 0.0-4.1 m, falling back at 2.5 m/s,
 # when the automatic lane change started; 3 m did not block it. A car this near in the rear cell blocks whatever its speed
 # (carrot blocks a rear corner object nearer than 7 m the same way; 10 m is 0.45 s at 80 km/h).
@@ -379,6 +398,17 @@ def side_cells_trusted(CS) -> bool:
     return False
 
 
+def side_cells_on_stock_highway(CS) -> bool:
+  """The car's own navigation reports a controlled-access road (carState.sideCells.navLinkClass 1, a frame within 1 s): there
+  the camera fills the cells by itself and they matched the blind-spot monitor (comma rlogs 2026-11-29). False on other
+  roads (also with the highway copy to the camera), without the road class and on logs before the field."""
+  cells = getattr(CS, "sideCells", None)
+  try:
+    return bool(getattr(cells, "navValid", False)) and int(getattr(cells, "navLinkClass", 0)) == NAV_LINK_CLASS_HIGHWAY
+  except (AttributeError, TypeError, ValueError):
+    return False
+
+
 def rear_cell(CS, side: int):
   """The stock rear cell on that side (0 left, 1 right)."""
   cells = CS.sideCells
@@ -522,7 +552,9 @@ class AutoLaneChange:
     self.active_auto = False  # started automatically (False: by the nudge)
     self.crossed = False
     self.prev_offset = None
+    self.push_frames = [0, 0]  # model frames since the driver last steered towards that side (driver_pushes)
     self.returning = False
+    self.return_dir = LaneChangeDirection.none  # the side of the cancelled lane change while returning
     self.return_frames = 0
     self.centred_frames = 0
     self.lane_change_prob = 0.0
@@ -568,6 +600,9 @@ class AutoLaneChange:
       self.blinker_frames += 1
       if CS.brakePressed or self.opposite_steer(direction):
         self.cancelled = True
+    hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
+    for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
+      self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
 
     if self.active_dir != LaneChangeDirection.none:
       self.track_crossing(model)
@@ -578,6 +613,10 @@ class AutoLaneChange:
     CS = self.CS
     return bool(CS.steeringPressed) and ((direction == LaneChangeDirection.left and CS.steeringTorque < 0) or
                                          (direction == LaneChangeDirection.right and CS.steeringTorque > 0))
+
+  def driver_pushes(self, direction) -> bool:
+    """The driver steers towards that side now or did within DRIVER_PUSH_HOLD_TIME: the driver wins over a side car."""
+    return direction != LaneChangeDirection.none and self.push_frames[_side(direction)] < round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
 
   def reports(self, direction):
     side = _side(direction)
@@ -605,8 +644,14 @@ class AutoLaneChange:
     return self.reason == ""
 
   def nudge_started(self, direction) -> None:
-    """A lane change started by the nudge: no automatic one in progress, not watched after it starts (stock)."""
+    """A lane change started by the nudge: watched until it crosses like an automatic one (abort_reason), on cars whose
+    lane changes are judged (1 and 2 with a blind-spot monitor); stock otherwise."""
     self.reset()
+    if self.judged():
+      self.active_dir = direction
+      self.active_auto = False
+      self.crossed = False
+      self.prev_offset = None
 
   def radar_occupied(self, direction) -> bool:
     """The radar sees an object in the lane on that side, or lost one there just now: blocks the start like a blind-spot
@@ -665,21 +710,26 @@ class AutoLaneChange:
     if self.active_dir == LaneChangeDirection.none or self.crossed:
       return ""
     CS = self.CS
-    if not self.engaged:
-      return "not_engaged"
-    if CS.brakePressed:
-      return "brake"
+    if self.active_auto:
+      if not self.engaged:
+        return "not_engaged"
+      if CS.brakePressed:
+        return "brake"
     if self.opposite_steer(direction):
       return "opposite_steer"
     for report in self.reports(direction):
       if report.source == BlindSpotSource.name and not report.available:
-        return "blindspot_stale"
+        if self.active_auto:
+          return "blindspot_stale"
+        continue
       if report.available and report.occupied:
-        return report.source
+        # the driver keeps steering into it: the driver wins, openpilot does not steer against the driver
+        return "" if self.driver_pushes(direction) else report.source
     return ""
 
   def begin_return(self) -> None:
     self.returning = True
+    self.return_dir = self.active_dir
     self.return_frames = 0
     self.centred_frames = 0
 
@@ -700,6 +750,7 @@ class AutoLaneChange:
   def reset(self) -> None:
     self.finished()
     self.returning = False
+    self.return_dir = LaneChangeDirection.none
 
   # ---- progress
   def track_crossing(self, model) -> None:
@@ -719,7 +770,9 @@ class AutoLaneChange:
     offset = lane_centre_offset(model)
     centred = offset is not None and abs(offset) < RETURN_DONE_OFFSET and self.lane_change_prob < RETURN_DONE_PROB
     self.centred_frames = self.centred_frames + 1 if centred else 0
-    if self.centred_frames * DT_MDL >= RETURN_DONE_TIME or self.return_frames * DT_MDL > RETURN_TIME_MAX:
+    # the driver steers back towards the cancelled side: the driver wins, the return stops pulling
+    driver_wins = self.return_dir != LaneChangeDirection.none and self.push_frames[_side(self.return_dir)] == 0
+    if self.centred_frames * DT_MDL >= RETURN_DONE_TIME or self.return_frames * DT_MDL > RETURN_TIME_MAX or driver_wins:
       self.reset()
 
   def return_curvature(self, model, v_ego: float) -> float | None:

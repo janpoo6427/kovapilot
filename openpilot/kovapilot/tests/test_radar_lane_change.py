@@ -7,7 +7,8 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.lateral import auto_lane_change as alc_mod
-from openpilot.kovapilot.lateral.auto_lane_change import (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR, MODE_AUTO, MODE_NUDGE,
+from openpilot.kovapilot.lateral.auto_lane_change import (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR, DRIVER_PUSH_HOLD_TIME,
+                                                         MODE_AUTO, MODE_NUDGE,
                                                          RADAR_CLEAR_TIME, RADAR_HOLD_FRAMES, RADAR_LOST_KEEP_MAX, RADAR_LOST_KEEP_MIN,
                                                          RADAR_LOST_NEAR_DIST, RADAR_STATIONARY_SPEED, AutoLaneChange, AutoState,
                                                          RadarTrackSource, lane_change_blocked_alert, radar_lost_keep,
@@ -41,7 +42,8 @@ def tracks(points, **errors):
 class RadarDrive:
   """DesireHelper + AutoLaneChange at the model rate with radar points (modeld order)."""
 
-  def __init__(self, enabled=True, radar=True, bsm=True, mode=None):
+  def __init__(self, enabled=True, radar=True, bsm=True, mode=None, settle=BLINDSPOT_CLEAR_TIME):
+    # settle: s driven with no turn signal and no radar points first (the blind spot has been clear that long)
     self.alc = AutoLaneChange(radar_car(bsm, radar), enabled=enabled, mode=mode)
     self.dh = DesireHelper()
     self.cs = SimpleNamespace(vEgo=25.0, leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0,
@@ -54,6 +56,9 @@ class RadarDrive:
     self.offset = 0.0
     self.lane_change_prob = 0.0
     self.blocked = []
+    if settle:
+      self.seconds(settle)
+      self.blocked = []
 
   def step(self, n=1):
     for _ in range(n):
@@ -178,8 +183,9 @@ def test_nudge_blocked_like_blindspot(enabled):
   assert d.dh.lane_change_state == LCS.laneChangeStarting
 
 
-def test_nudge_started_is_not_stopped():
-  # stock: the blind spot is not looked at after a nudge started; neither is the radar (the start waits 1 s as in 2)
+def test_nudge_started_watched_while_driver_pushes_driver_wins():
+  # janpoo 2026-11-29 19:50 safety decision: a lane change started by the nudge is watched until it crosses; while the
+  # driver keeps steering that way the driver wins (before: not watched at all, as in stock)
   d = RadarDrive(enabled=False)
   d.blinker("left")
   d.seconds(1.0)
@@ -190,6 +196,9 @@ def test_nudge_started_is_not_stopped():
   d.lane_change_prob = 0.9
   d.seconds(1.0)
   assert d.dh.lane_change_state == LCS.laneChangeStarting and not d.alc.returning
+  d.cs.steeringPressed, d.cs.steeringTorque = False, 0.0
+  d.step(round(DRIVER_PUSH_HOLD_TIME / DT_MDL))
+  assert d.dh.lane_change_state == LCS.off and d.alc.returning
 
 
 def test_object_during_auto_change_returns():
@@ -221,7 +230,7 @@ def test_single_frame_return_ignored():
 
 @pytest.mark.parametrize("case", ["no_radar_car", "no_message", "canError", "radarFault", "temporary"])
 def test_without_radar_data_waits_two_seconds(case):
-  d = RadarDrive(radar=case != "no_radar_car")
+  d = RadarDrive(radar=case != "no_radar_car", settle=0)  # the blind spot clear from the first frame
   d.points = [point(7, 0.0, LEFT_LANE_Y, 0.0)]
   if case == "no_message":
     d.send_radar = False

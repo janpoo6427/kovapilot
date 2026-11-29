@@ -51,9 +51,9 @@ def model(offset=0.0, left_lane=True, right_lane=True):
 class Drive:
   """DesireHelper + AutoLaneChange at the model rate with a simple lane-change world."""
 
-  def __init__(self, enabled=True, bsm=True, cp=None, sources=None, mode=None, radar=True):
-    # radar: a car whose radar is used, with no radar objects (the blind spot must have been clear 1 s); False: a car
-    # without radar data (2 s)
+  def __init__(self, enabled=True, bsm=True, cp=None, sources=None, mode=None, radar=True, settle=BLINDSPOT_CLEAR_TIME):
+    # radar: a car whose radar is used, with no radar objects; False: a car without radar data. settle: s driven with
+    # no turn signal first (the blind spot has been clear that long when a test starts; states start after it)
     self.radar = radar
     self.left_lane = True
     self.alc = AutoLaneChange(cp or car_params(bsm, radar=radar), enabled=enabled, mode=mode)
@@ -67,6 +67,9 @@ class Drive:
     self.offset = 0.0  # car position right of the current lane centre
     self.lane_change_prob = 0.0
     self.states = []
+    if settle:
+      self.seconds(settle)
+      self.states = []
 
   def step(self, n=1):
     for _ in range(n):
@@ -128,7 +131,8 @@ def test_off_mode_keeps_the_lane(bsm):
 
 def test_nudge_mode_side_lane_check():
   # 1: the nudge needs the same side-lane check as the automatic start (here the left lane is not seen); once started it
-  # is the driver lane change as in stock: braking or a blind-spot warning before crossing do not cancel it
+  # is the driver lane change: braking does not cancel it, a blind-spot warning before crossing does once the driver
+  # stops steering that way (janpoo 2026-11-29 19:50 safety decision; before, nothing cancelled it, as in stock)
   d = Drive(mode=MODE_NUDGE)
   d.left_lane = False
   d.seconds(1.0)
@@ -148,7 +152,8 @@ def test_nudge_mode_side_lane_check():
   d.cs.brakePressed = False
   d.cs.leftBlindspot = True
   d.step(3)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting and not d.alc.returning
+  assert d.dh.lane_change_state == LCS.off and d.alc.returning
+  assert d.alc.return_curvature(model(d.offset), d.cs.vEgo) > 0  # back to the right
 
 
 def test_cruise_off_never_automatic():
@@ -190,14 +195,15 @@ def test_no_or_stale_blindspot_nudge_only(bsm, fresh, nudge_starts):
   assert (d.dh.lane_change_state == LCS.laneChangeStarting) == nudge_starts
 
 
-def test_blindspot_blocks_then_waits_one_second():
+def test_blindspot_blocks_then_waits_two_seconds():
+  # janpoo 2026-11-29 19:50 safety decision: 2 s as carrot (1 s before)
   d = Drive()
   d.cs.leftBlindspot = True
   d.blinker("left")
   d.seconds(2.0)
   assert d.dh.lane_change_state == LCS.preLaneChange
   d.cs.leftBlindspot = False
-  d.seconds(0.9)
+  d.seconds(1.9)
   assert d.dh.lane_change_state == LCS.preLaneChange
   assert d.alc.state == AutoState.waiting
   d.seconds(0.2)
@@ -205,8 +211,8 @@ def test_blindspot_blocks_then_waits_one_second():
 
 
 def test_no_radar_blindspot_waits_two_seconds():
-  # cars without radar data (janpoo 2026-11-28 17:18): the blind spot must have been clear 2 s, not 1 s
-  assert (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR) == (1.0, 2.0)
+  # cars without radar data (janpoo 2026-11-28 17:18): 2 s; with radar data 2 s too since 2026-11-29 (carrot)
+  assert (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR) == (2.0, 2.0)
   d = Drive(radar=False)
   d.cs.leftBlindspot = True
   d.blinker("left")

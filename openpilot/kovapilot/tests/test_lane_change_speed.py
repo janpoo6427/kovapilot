@@ -44,7 +44,7 @@ class Scene:
   starts: DesireHelper leaves preLaneChange)."""
 
   def __init__(self, v0, cruise, *, front=None, rear=None, lead=None, stand=None, side="left", radar=True, radar_error=False,
-               cells=True, hda=2, hda_flicker=False, gas_at=None, blinker_off_at=None, start_at=None, duration=12.0, model_accel=0.0,
+               cells=True, hda=2, hda_flicker=False, nav_link=1, gas_at=None, blinker_off_at=None, start_at=None, duration=12.0, model_accel=0.0,
                enabled=True, use_feature=True, extra_front=None):
     self.__dict__.update(locals())
     del self.__dict__["self"]
@@ -73,7 +73,8 @@ class Scene:
       if "lead" in others:
         points.append({"trackId": 9, "dRel": gap["lead"], "yRel": 0.0, "vRel": others["lead"][1] - v})
       tracks = car.RadarData(points=points, errors={"radarFault": self.radar_error})
-      cells = {"available": self.cells, "fresh": self.cells, "hdaIcon": 0 if self.hda_flicker and i % 5 in (1, 2) else self.hda}
+      cells = {"available": self.cells, "fresh": self.cells, "hdaIcon": 0 if self.hda_flicker and i % 5 in (1, 2) else self.hda,
+               "navValid": self.nav_link is not None, "navLinkClass": self.nav_link or 0}
       if "rear" in others and 0.0 <= -gap["rear"] <= 25.0:
         cells["leftRear" if self.side == "left" else "rightRear"] = {"status": 1, "detected": True, "distance": -gap["rear"]}
       lead = (log.RadarState.LeadData(dRel=gap["lead"], vRel=others["lead"][1] - v, vLead=others["lead"][1],
@@ -280,6 +281,21 @@ def test_without_radar_data_or_off_changes_nothing(kw):
 def test_untrusted_rear_cells_raise_nothing():
   scene = Scene(80 * KPH, 100 * KPH, rear=(12.0, 90 * KPH), hda=0)
   same(scene.run(), scene.baseline())
+
+
+@pytest.mark.parametrize("nav_link", [0, 2, 5, 7, None])
+def test_rear_cells_off_the_stock_highway_raise_nothing(nav_link):
+  # kova_lcfollow_1129: on roads the car navigation does not report as controlled access the camera fills the cells only
+  # for the highway copy (steering.stock_hda_road_override); no drive has measured them there, so the stock HDA icon
+  # being on (the copy) does not let them raise the speed. None: no road class (stale, older logs)
+  scene = Scene(80 * KPH, 100 * KPH, rear=(12.0, 90 * KPH), duration=15.0, hda=2, nav_link=nav_link)
+  same(scene.run(), scene.baseline())
+
+
+def test_side_front_still_slows_off_the_stock_highway():
+  # the side front car comes from the radar, not the cells: it still slows on every road
+  r = Scene(25.0, 25.0, front=(25.0, 20.0), duration=20.0, nav_link=0).run()
+  assert r["v"][-1] <= 20.0 + 0.2 and r["front"].min() > STOP_DISTANCE
 
 
 def test_stationary_side_objects_are_not_side_front_cars():

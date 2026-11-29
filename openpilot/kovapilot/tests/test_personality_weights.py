@@ -35,9 +35,10 @@ def test_weight_tables():
 
 class PersonalityDrive(Drive):
   def __init__(self, personality=None, seen=True, **kwargs):
-    super().__init__(**kwargs)
     self.personality = personality
     self.seen = seen
+    kwargs.setdefault("settle", 0)  # start_time drives first itself (before=)
+    super().__init__(**kwargs)
 
   def step(self, n=1):
     for _ in range(n):
@@ -82,8 +83,9 @@ def test_missing_or_unseen_personality_is_standard():
 
 
 def test_safety_waits_do_not_follow_personality():
-  assert (alc_mod.BLINDSPOT_CLEAR_TIME, alc_mod.SIDE_LANE_HOLD) == (1.0, 0.2)
-  # blind spot occupied for 2 s after the turn signal: every personality waits the same 1 s after it clears
+  # BLINDSPOT_CLEAR_TIME 2.0 s since 2026-11-29 (carrot; 1.0 s before)
+  assert (alc_mod.BLINDSPOT_CLEAR_TIME, alc_mod.SIDE_LANE_HOLD) == (2.0, 0.2)
+  # blind spot occupied for 2 s after the turn signal: every personality waits the same 2 s after it clears
   starts = []
   for personality in PERSONALITIES:
     d = PersonalityDrive(personality)
@@ -93,11 +95,11 @@ def test_safety_waits_do_not_follow_personality():
     d.blinker("left")
     d.seconds(2.0)
     d.cs.leftBlindspot = False
-    d.seconds(2.0)
+    d.seconds(3.0)
     starts.append(next(i - first + 1 for i, s in enumerate(d.states) if i >= first and s[0] == LCS.laneChangeStarting) * DT_MDL)
-  assert starts == pytest.approx([3.0] * 4, abs=DT_MDL)
-  # aggressive right after the drive starts: the 1 s blind-spot clear time still holds, not 0.7 s
-  assert start_time(PersonalityDrive(P.aggressive)) == pytest.approx(1.0, abs=DT_MDL)
+  assert starts == pytest.approx([4.0] * 4, abs=DT_MDL)
+  # aggressive right after the drive starts: the 2 s blind-spot clear time still holds, not 0.7 s
+  assert start_time(PersonalityDrive(P.aggressive)) == pytest.approx(2.0, abs=DT_MDL)
   # without radar data the blind spot must have been clear 2 s, for every personality
   assert alc_mod.BLINDSPOT_CLEAR_TIME_NO_RADAR == 2.0
   assert [start_time(PersonalityDrive(p, radar=False)) for p in PERSONALITIES] == pytest.approx([2.0] * 4, abs=DT_MDL)
