@@ -1,7 +1,9 @@
 """KOVA: the stock rear cells (carState.sideCells, Hyundai CAN-FD CCNC_0x162) block a lane change like the blind spot.
 
 janpoo 2026-11-28 23:35 / 11-29 01:07: rear cell within 3 m, or closing in to 3 m within 3 s, for 0.15 s; trusted only
-while the stock HDA is on (HDA_ICON >= 1) and both frames are fresh; cars without the cells unchanged.
+while the stock HDA is on (HDA_ICON >= 1) and both frames are fresh; cars without the cells unchanged. 2026-11-29 (drive
+000007ab segment 18, a car beside at 0.0-4.1 m did not block): within 10 m at any speed, kept 1 s, also when the cells
+stop being trusted.
 
 KOVA: 뒤 칸 차선 변경 막기(3m·3초·0.15초). 순정 HDA 켜짐(HDA_ICON>=1)·0.2초 신선할 때만 믿고, 칸 없는 차는 그대로."""
 from types import SimpleNamespace
@@ -10,8 +12,9 @@ import pytest
 
 from opendbc.car.structs import car
 from openpilot.common.realtime import DT_MDL
-from openpilot.kovapilot.lateral.auto_lane_change import (MODE_AUTO, MODE_NUDGE, MODE_OFF, REAR_CELL_HOLD_FRAMES,
-                                                         REAR_CELL_HORIZON, REAR_CELL_NEAR_DIST, REAR_CELL_RATE_FRAMES,
+from openpilot.kovapilot.lateral.auto_lane_change import (MODE_AUTO, MODE_NUDGE, MODE_OFF, REAR_CELL_CLOSE_DIST, REAR_CELL_HOLD_FRAMES,
+                                                         REAR_CELL_HORIZON, REAR_CELL_KEEP_TIME, REAR_CELL_NEAR_DIST,
+                                                         REAR_CELL_RATE_FRAMES,
                                                          AutoLaneChange, AutoState, RearCellSource, rear_cell_blocks,
                                                          rear_cell_closing, side_cells_trusted)
 from openpilot.kovapilot.tests.test_auto_lane_change import (LCD, LCS, LANE_WIDTH, DM, Drive, car_params, model,
@@ -29,7 +32,8 @@ def cells(available=True, fresh=True, hda=2, left=None, right=None):
 
 
 def test_constants():
-  assert (REAR_CELL_NEAR_DIST, REAR_CELL_HORIZON, REAR_CELL_HOLD_FRAMES) == (3.0, 3.0, 3)
+  assert (REAR_CELL_NEAR_DIST, REAR_CELL_CLOSE_DIST, REAR_CELL_HORIZON, REAR_CELL_HOLD_FRAMES) == (10.0, 3.0, 3.0, 3)
+  assert REAR_CELL_KEEP_TIME == pytest.approx(1.0)
   assert REAR_CELL_HOLD_FRAMES * DT_MDL == pytest.approx(0.15)
   assert REAR_CELL_RATE_FRAMES * DT_MDL == pytest.approx(0.5)
 
@@ -58,7 +62,9 @@ def test_trusted_without_field():
 def test_near_dist():
   assert rear_cell_blocks([3.0])
   assert rear_cell_blocks([0.5])
-  assert not rear_cell_blocks([3.1])
+  assert rear_cell_blocks([4.1])  # 2026-11-29 drive 000007ab segment 18: the car beside at the start
+  assert rear_cell_blocks([10.0])
+  assert not rear_cell_blocks([10.1])
   assert not rear_cell_blocks([])
 
 
@@ -75,7 +81,8 @@ def test_three_second_horizon():
     return [end + speed * DT_MDL * (REAR_CELL_RATE_FRAMES - i) for i in range(REAR_CELL_RATE_FRAMES + 1)]
   assert rear_cell_blocks(window(15.0, 4.0))  # reaches 3 m in exactly 3 s
   assert not rear_cell_blocks(window(15.2, 4.0))  # 3.05 s
-  assert not rear_cell_blocks(window(10.0, -2.0))  # falling back
+  assert not rear_cell_blocks(window(10.5, -2.0))  # falling back
+  assert rear_cell_blocks(window(4.1, -2.5))  # falling back but still beside the car (drive 000007ab segment 18)
   assert not rear_cell_blocks(window(25.0, 0.0))  # the 25.0 m end value, no closing
 
 
@@ -114,10 +121,17 @@ def test_untrusted_never_blocks(bad):
   assert not src.report(None, 0).available
 
 
-def test_losing_trust_clears():
+def test_losing_trust_keeps_the_car_one_second():
+  # the stock HDA icon flickers 0/3 (drive 000007ab segment 18): a car the cell held stays for REAR_CELL_KEEP_TIME
   near = cells(left=cell(True, 2.0))
-  src, out = run_source([near] * 4 + [cells(hda=0, left=cell(True, 2.0))])
-  assert out[3][1] and not out[4][1] and not src.available
+  keep = round(REAR_CELL_KEEP_TIME / DT_MDL)
+  src, out = run_source([near] * 4 + [cells(hda=0, left=cell(True, 2.0))] * keep)
+  assert out[3][1] and all(o[1] and not o[0] for o in out[4:4 + keep - 2])
+  src, out = run_source([near] * 4 + [cells(hda=0, left=cell(True, 2.0))] * (keep - 2))
+  report = src.report(None, 0)
+  assert report.available and report.occupied and not report.ready
+  src, out = run_source([near] * 4 + [cells(hda=0, left=cell(True, 2.0))] * (keep + 2))
+  assert not out[-1][1] and not src.report(None, 0).available
 
 
 def test_empty_cell_is_not_a_clear_side():
@@ -140,8 +154,10 @@ def test_rear_cell_blocks_the_automatic_start():
   assert d.alc.rear_cell_occupied(LCD.left) and not d.alc.rear_cell_occupied(LCD.right)
   assert d.alc.lane_change_blocked(d.dh.lane_change_state, d.dh.lane_change_direction)  # the stock blocked alert
   d.cs.sideCells = cells()  # the car has passed
-  d.step()
-  assert d.dh.lane_change_state == LCS.laneChangeStarting  # no extra wait from the cells
+  d.seconds(REAR_CELL_KEEP_TIME - 0.1)
+  assert d.dh.lane_change_state == LCS.preLaneChange  # kept REAR_CELL_KEEP_TIME
+  d.seconds(0.15)
+  assert d.dh.lane_change_state == LCS.laneChangeStarting  # no other wait from the cells
 
 
 def test_rear_cell_other_side_does_not_block():
@@ -158,7 +174,9 @@ def test_rear_cell_blocks_the_nudge():
   d.seconds(2.0)
   assert d.dh.lane_change_state == LCS.preLaneChange
   d.cs.sideCells = cells()
-  d.step()
+  d.seconds(REAR_CELL_KEEP_TIME - 0.1)
+  assert d.dh.lane_change_state == LCS.preLaneChange
+  d.seconds(0.15)
   assert d.dh.lane_change_state == LCS.laneChangeStarting
 
 

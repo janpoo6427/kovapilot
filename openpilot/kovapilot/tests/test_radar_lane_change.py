@@ -7,10 +7,11 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.lateral import auto_lane_change as alc_mod
-from openpilot.kovapilot.lateral.auto_lane_change import (BLINDSPOT_CLEAR_TIME_NO_RADAR, MODE_AUTO, MODE_NUDGE, RADAR_CLEAR_TIME,
-                                                         RADAR_HOLD_FRAMES, RADAR_STATIONARY_SPEED, AutoLaneChange, AutoState,
-                                                         RadarTrackSource, lane_change_blocked_alert, radar_object_blocks,
-                                                         side_radar_objects)
+from openpilot.kovapilot.lateral.auto_lane_change import (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR, MODE_AUTO, MODE_NUDGE,
+                                                         RADAR_CLEAR_TIME, RADAR_HOLD_FRAMES, RADAR_LOST_KEEP_MAX, RADAR_LOST_KEEP_MIN,
+                                                         RADAR_LOST_NEAR_DIST, RADAR_STATIONARY_SPEED, AutoLaneChange, AutoState,
+                                                         RadarTrackSource, lane_change_blocked_alert, radar_lost_keep,
+                                                         radar_object_blocks, side_radar_objects)
 from openpilot.kovapilot.tests.test_auto_lane_change import (LANE_WIDTH, car_params, model, random_world, run_sequence)
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 
@@ -167,6 +168,8 @@ def test_nudge_blocked_like_blindspot(enabled):
   d.seconds(1.0)
   assert d.dh.lane_change_state == LCS.preLaneChange
   assert d.blocked[-1]
+  d.points = [point(7, 12.0, RIGHT_LANE_Y, 0.5)]  # it moves away ahead, then out of the radar view
+  d.step(2)
   d.points = []
   d.step(2)
   # 1 and 2: the side must have been clear RADAR_CLEAR_TIME before the nudge goes, as the automatic start
@@ -291,3 +294,108 @@ def test_wiring():
   assert "kovaLaneChangeBlocked = ALC.lane_change_blocked(DH.lane_change_state, DH.lane_change_direction)" in src
   src = open(importlib.util.find_spec("openpilot.selfdrive.selfdrived.selfdrived").origin).read()
   assert "if lane_change_blocked_alert(CS, self.sm[" in src
+
+
+def overtake(d, v_rel=-3.5, lost_at=0.0, frames=40):
+  """A slower car in the left lane comes back to the front bumper and the radar loses it (drive 000007ab segment 18)."""
+  for i in range(frames):
+    d.points = [point(2381, max(lost_at, 7.4 + v_rel * DT_MDL * i), LEFT_LANE_Y - 0.2, v_rel)]
+    d.step()
+  d.points = []
+
+
+def test_radar_lost_beside_blocks_until_the_blindspot_takes_over():
+  # 2026-11-29 drive 000007ab segment 18: lost at dRel 0.0 m (3.5 m/s slower) at 1115.63 s, blind-spot warning only at
+  # 1116.57 s, the automatic start went at 1116.58 s
+  d = RadarDrive()
+  d.blinker("left")
+  overtake(d)
+  d.seconds(0.95)  # radar empty for 0.95 s, the blind-spot warning not on yet
+  assert d.dh.lane_change_state == LCS.preLaneChange and d.blocked[-1]
+  d.cs.leftBlindspot = True  # the blind-spot monitor has it now
+  d.seconds(3.9)
+  assert d.dh.lane_change_state == LCS.preLaneChange
+  d.cs.leftBlindspot = False
+  d.seconds(BLINDSPOT_CLEAR_TIME - 0.1)
+  assert d.dh.lane_change_state == LCS.preLaneChange
+  d.seconds(0.2)
+  assert d.dh.lane_change_state == LCS.laneChangeStarting
+
+
+def test_radar_lost_beside_blocks_without_the_blindspot_for_its_pass_time():
+  d = RadarDrive()
+  d.blinker("left")
+  overtake(d, v_rel=-3.0)
+  keep = radar_lost_keep(-3.0, d.cs.vEgo)
+  assert keep == pytest.approx(5.0)
+  d.seconds(keep - 0.1)
+  assert d.dh.lane_change_state == LCS.preLaneChange and d.blocked[-1]
+  d.seconds(0.1 + RADAR_CLEAR_TIME - 0.1)  # gone, the side must then be clear RADAR_CLEAR_TIME
+  assert d.dh.lane_change_state == LCS.preLaneChange and not d.blocked[-1]
+  d.seconds(0.2)
+  assert d.dh.lane_change_state == LCS.laneChangeStarting
+
+
+def test_radar_lost_beside_also_blocks_the_nudge():
+  d = RadarDrive(mode=MODE_NUDGE)
+  d.blinker("left")
+  overtake(d)
+  d.nudge("left")
+  d.seconds(2.0)
+  assert d.dh.lane_change_state == LCS.preLaneChange and d.blocked[-1]
+
+
+def test_radar_lost_during_auto_change_returns():
+  d = RadarDrive()
+  d.blinker("left")
+  d.seconds(1.1)
+  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  d.lane_change_prob = 0.9
+  d.offset = -0.5
+  d.step()
+  for i in range(RADAR_HOLD_FRAMES):  # beside the front bumper, not near or closing by the block rule
+    d.points = [point(9, 4.0 + 0.1 * i, LEFT_LANE_Y + 0.5, 1.0)]
+    d.step()
+  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  d.points = []
+  d.step()
+  assert d.dh.lane_change_state == LCS.off and d.alc.returning
+
+
+def test_radar_lost_far_or_ghost_does_not_block():
+  d = RadarDrive()
+  d.blinker("left")
+  d.points = [point(3, RADAR_LOST_NEAR_DIST + 5.0, LEFT_LANE_Y, 2.0)]  # moving away, far ahead
+  d.seconds(0.5)
+  d.points = []
+  d.seconds(0.6)
+  assert d.alc.used  # the automatic lane change started
+  d2 = RadarDrive()
+  d2.blinker("left")
+  d2.seconds(0.5)
+  d2.points = [point(4, 1.0, LEFT_LANE_Y, -1.0)]
+  d2.step(RADAR_HOLD_FRAMES - 1)  # a ghost seen two frames
+  d2.points = []
+  d2.seconds(1.1)
+  assert d2.alc.used
+
+
+def test_radar_lost_when_the_data_stops():
+  # radar data stops with a car beside: the lost car still blocks, also without the radar message
+  d = RadarDrive()
+  d.blinker("left")
+  overtake(d, frames=10)
+  d.points = [point(2381, 0.5, LEFT_LANE_Y, -1.0)]
+  d.step()
+  d.send_radar = False
+  d.seconds(RADAR_LOST_KEEP_MIN)
+  assert d.dh.lane_change_state == LCS.preLaneChange and d.blocked[-1]
+
+
+@pytest.mark.parametrize("v_rel,v_ego,keep", [
+  (-3.5, 23.0, 15.0 / 3.5), (-0.5, 23.0, RADAR_LOST_KEEP_MAX), (0.0, 23.0, RADAR_LOST_KEEP_MAX),
+  (-10.0, 23.0, RADAR_LOST_KEEP_MIN), (1.0, 23.0, RADAR_LOST_KEEP_MIN),
+  (-23.0, 23.0, 15.0 / 23.0),  # standing still: only its pass time
+])
+def test_radar_lost_keep(v_rel, v_ego, keep):
+  assert radar_lost_keep(v_rel, v_ego) == pytest.approx(keep)

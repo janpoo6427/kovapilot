@@ -261,7 +261,7 @@ def test_blindspot_during_change_returns():
   d.step()
   assert d.dh.lane_change_state == LCS.off and d.alc.returning and d.alc.state == AutoState.returning
   k = d.alc.return_curvature(model(d.offset), d.cs.vEgo)
-  assert k is not None and k < 0  # back to the right
+  assert k is not None and k > 0  # back to the right (openpilot curvature grows to the right)
   # back in the lane and the model has finished: control goes back to the model
   d.offset, d.lane_change_prob = 0.1, 0.0
   d.seconds(1.1)
@@ -315,7 +315,7 @@ def test_lateral_pause_before_crossing_returns_when_steering_resumes():
   assert d.dh.lane_change_state == LCS.off and d.alc.returning
   d.cc.latActive = True
   d.step()
-  assert d.alc.return_curvature(model(d.offset), d.cs.vEgo) < 0
+  assert d.alc.return_curvature(model(d.offset), d.cs.vEgo) > 0  # 0.6 m left of the lane centre: to the right
 
 
 def test_alerts():
@@ -520,8 +520,8 @@ def test_side_lane_rule():
 def test_lane_geometry_helpers():
   assert lane_centre_offset(model(0.0)) == pytest.approx(0.0)
   assert lane_centre_offset(model(-1.0)) == pytest.approx(1.0)  # car 1 m left: centre 1 m to the right
-  assert return_curvature(model(-1.0), 25.0) < 0  # steer right
-  assert return_curvature(model(1.0), 25.0) > 0
+  assert return_curvature(model(-1.0), 25.0) > 0  # car 1 m left: steer right (openpilot curvature grows to the right)
+  assert return_curvature(model(1.0), 25.0) < 0
   assert abs(return_curvature(model(-3.0), 10.0)) <= alc_mod.RETURN_MAX_LAT_ACCEL / 10.0 ** 2 + 1e-9
 
 
@@ -634,3 +634,42 @@ def test_guidance_canceled_by_driver_and_timeout():
   nav.receive(parse_guidance(packet(nTBTTurnType=6, nTBTDist=90)), 3)
   assert nav.request(3, cs) == RIGHT
   assert nav.request(3 + 2_000_000_001, cs) is None  # app went quiet
+
+
+def test_return_curvature_has_the_openpilot_sign():
+  # 2026-11-29 drive 000007ab segment 18: the return after a canceled lane change steered into the target lane at the
+  # 2 m/s^2 limit (opposite sign). openpilot curvature grows to the right like the modelV2 plan yaw (device frame)...
+  from openpilot.selfdrive.controls.lib.drive_helpers import get_curvature_from_plan
+  t = np.linspace(0.0, 2.0, 11)
+  assert get_curvature_from_plan(0.02 * t, np.full_like(t, 0.02), t, 20.0, 0.3) > 0  # a plan turning right
+  # ... and the car 1 m left of its lane centre must turn right, 1 m right of it must turn left
+  assert return_curvature(model(-1.0), 20.0) > 0
+  assert return_curvature(model(1.0), 20.0) < 0
+  # through the angle controller (latcontrol_angle: angle = VM.get_steer_from_curvature(-curvature)) the right turn is a
+  # negative steering angle (steeringAngleDeg grows to the left)
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.vehicle_model import VehicleModel
+  vm = VehicleModel(CarInterface.get_non_essential_params("HYUNDAI_IONIQ_9"))
+  assert vm.get_steer_from_curvature(-return_curvature(model(-1.0), 20.0), 20.0, 0.0) < 0
+
+
+def course(y_car, heading):
+  """modelV2-like lanes seen from a car y_car m right of the lane centre, heading rad to the right of the lane."""
+  ys = [(-1.5 * LANE_WIDTH - y_car), (-0.5 * LANE_WIDTH - y_car), (0.5 * LANE_WIDTH - y_car), (1.5 * LANE_WIDTH - y_car)]
+  lines = [SimpleNamespace(x=X, y=y - heading * X) for y in ys]
+  return SimpleNamespace(laneLines=lines, laneLineProbs=[0.9] * 4, roadEdges=[lines[0], lines[3]])
+
+
+@pytest.mark.parametrize("v", [15.0, 23.0, 30.0])
+@pytest.mark.parametrize("start", [-1.2, 1.2])
+def test_return_closed_loop_reaches_the_lane_centre(v, start):
+  # kinematics in the modelV2 frame (position and heading grow to the right, as openpilot curvature)
+  y, heading = start, 0.0
+  for _ in range(int(8.0 / DT_MDL)):
+    k = return_curvature(course(y, heading), v)
+    assert abs(k) * v ** 2 <= alc_mod.RETURN_MAX_LAT_ACCEL + 1e-6
+    for _ in range(5):  # 100 Hz steps inside a model frame
+      heading += k * v * DT_MDL / 5
+      y += v * np.sin(heading) * DT_MDL / 5
+    assert abs(y) < abs(start) + 0.05  # never further out towards the side lane
+  assert abs(y) < alc_mod.RETURN_DONE_OFFSET and abs(heading) < 0.02
