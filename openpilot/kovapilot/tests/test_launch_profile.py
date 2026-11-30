@@ -177,7 +177,7 @@ def test_braking_and_stop_win_after_release(level):
 def test_driver_and_disengage_end_it_at_once(level):
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   step(profile, 0)
-  assert step(profile, 1, target=1.7, allowed=False) == (1.7, False)  # gas, brake, gear, cancel: as the planner says
+  assert step(profile, 1, target=1.7, allowed=False) == (1.7, False)  # gas, brake, gear, disengaged: as the planner says
   assert profile.phase == LaunchPhase.idle
   assert step(profile, 2, target=1.7, standing=False, v=2.0) == (1.7, False)  # moving off without a launch: untouched
 
@@ -234,6 +234,10 @@ def planner_drive(level, *, launch=True, pcm=False, lead=None, seconds=12.0, mod
   sm = Inputs(planner_inputs(vEgo=0.0, vCruise=60.0, standstill=True, gearShifter="drive"))
   sm["carControl"].enabled = True
   sm["selfdriveState"].active = True
+  # carControl as controlsd makes it (controlsd.py: cancel = cruiseState.enabled and (not enabled or not pcmCruise)):
+  # without PCM cruise the cancel flag is on while engaged (log 7b5); before 11/30 21:57 these drives left it off
+  sm["carState"].cruiseState.enabled = True
+  sm["carControl"].cruiseControl.cancel = not pcm
   sm.valid = dict.fromkeys(sm, True)
   sm.alive = dict.fromkeys(sm, True)
   sm.logMonoTime = {}

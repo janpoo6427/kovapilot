@@ -38,6 +38,10 @@ def make_inputs(v0):
   sm = Inputs(planner_inputs(vEgo=v0, vCruise=60.0, standstill=v0 < 0.01, gearShifter="drive"))
   sm["carControl"].enabled = True
   sm["selfdriveState"].active = True
+  # carControl as controlsd makes it (controlsd.py: cancel = cruiseState.enabled and (not enabled or not pcmCruise)):
+  # without PCM cruise the cancel flag is on while engaged (log 7b5); before 11/30 21:57 these drives left it off
+  sm["carState"].cruiseState.enabled = True
+  sm["carControl"].cruiseControl.cancel = True  # pcmCruise=False below
   sm.valid = dict.fromkeys(sm, True)
   sm.alive = dict.fromkeys(sm, True)
   sm.logMonoTime = {}

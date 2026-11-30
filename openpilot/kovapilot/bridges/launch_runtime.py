@@ -17,7 +17,13 @@ def turn_curvature(sm) -> float:
 
 class LaunchRuntime:
   """The launch from a standstill and leaving a turn (kovapilot/longitudinal/launch_profile.py) in plannerd: follows the
-  driving personality every frame, and is allowed only while openpilot longitudinal drives in Drive without driver pedals."""
+  driving personality every frame, and is allowed only while openpilot longitudinal drives in Drive without driver pedals.
+
+  The carControl cruise cancel flag is not a condition (janpoo 11/30 21:57 1A): controlsd sets it as
+  `cruiseState.enabled and (not enabled or not pcmCruise)`, so on a car without PCM cruise (the launch runs only there,
+  longitudinal_planner) it is true while the car cruise state is on (log 7b5: 5,979 of 5,979 engaged frames), and the
+  launch never ran (7b5 3043 s: 220 of 220 calls off by it alone). When openpilot is off, selfdriveState.active,
+  carControl.enabled and longActive already end it."""
   def __init__(self):
     self.profile: LaunchProfile | None = None
 
@@ -50,7 +56,7 @@ class LaunchRuntime:
     manual_resume = any(button.pressed and str(button.type) in ("accelCruise", "resumeCruise", "setCruise") for button in state.buttonEvents)
     allowed = (
       not reset_state and all(fresh_message(sm, now_ns, service) for service in ("carState", "carControl", "controlsState", "selfdriveState", "modelV2"))
-      and sm["selfdriveState"].active and control.enabled and control.longActive and not control.cruiseControl.cancel
+      and sm["selfdriveState"].active and control.enabled and control.longActive
       and not sm["controlsState"].forceDecel and state.canValid and str(state.gearShifter) == "drive" and isfinite(state.vEgo)
       and not (state.brakePressed or state.regenBraking or state.parkingBrake or state.brakeHoldActive or state.gasPressed or state.accFaulted or manual_resume)
     )

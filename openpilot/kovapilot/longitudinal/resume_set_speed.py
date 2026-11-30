@@ -12,7 +12,9 @@ _update_cruise_state and _update_cruise_buttons) sets the speed by the driver mo
                                               the current and its set speed, but raises its set speed to the current
                                               speed while disengaged, so it is the current speed)
   RES / + button                              the higher of the kept set speed and the current speed; without a kept
-                                              set speed unchanged (card initialize_v_cruise)
+                                              set speed (the first RES after starting, after MAIN off) the current
+                                              speed (janpoo 11/30 21:57 2B; before: initialize_v_cruise, at least the
+                                              initial cruise speed 40 km/h, so the first RES at 20 km/h sped up to 40)
   SET / - button, MAIN start, anything else   the current speed (janpoo 11/30 20:25; before: the initial cruise speed,
                                               at least 40 km/h, so SET at 20 km/h sped up to 40)
 
@@ -50,8 +52,9 @@ class Start(Enum):
   RESUME_BUTTON = "resumeButton"
 
 
-def resume_set_speed(start: Start, current_kph: float, kept_kph: float | None) -> float | None:
-  """The table above; None leaves the set speed of initialize_v_cruise."""
+def resume_set_speed(start: Start, current_kph: float, kept_kph: float | None) -> float:
+  """The table above. Every engagement takes a speed from it, so InitialCruiseSpeedKph (initialize_v_cruise) no longer
+  sets the speed of a car without PCM cruise."""
   if start == Start.BRAKE_MOVING:
     return current_kph
   if start == Start.BRAKE_STOPPED:
@@ -59,7 +62,7 @@ def resume_set_speed(start: Start, current_kph: float, kept_kph: float | None) -
   if start == Start.ACCELERATOR:
     return current_kph
   if start == Start.RESUME_BUTTON:
-    return None if kept_kph is None else max(current_kph, kept_kph)
+    return current_kph if kept_kph is None else max(current_kph, kept_kph)
   return current_kph
 
 
@@ -121,5 +124,4 @@ class ResumeSetSpeed:
     kept = kept_kph if 0 < kept_kph < V_CRUISE_UNSET else None
     self.last_start = self.start(CS, accelerator_alone=accelerator_alone)
     target_kph = resume_set_speed(self.last_start, current_set_kph(CS, is_metric), kept)
-    if target_kph is not None:
-      cruise.v_cruise_kph = cruise.v_cruise_cluster_kph = float(min(max(target_kph, V_CRUISE_MIN), V_CRUISE_MAX))
+    cruise.v_cruise_kph = cruise.v_cruise_cluster_kph = float(min(max(target_kph, V_CRUISE_MIN), V_CRUISE_MAX))

@@ -66,7 +66,8 @@ def test_table():
   assert resume_set_speed(Start.ACCELERATOR, 30.0, None) == 30.0
   assert resume_set_speed(Start.RESUME_BUTTON, 30.0, 60.0) == 60.0
   assert resume_set_speed(Start.RESUME_BUTTON, 70.0, 60.0) == 70.0
-  assert resume_set_speed(Start.RESUME_BUTTON, 30.0, None) is None
+  assert resume_set_speed(Start.RESUME_BUTTON, 30.0, None) == 30.0
+  assert resume_set_speed(Start.RESUME_BUTTON, 8.0, None) == 8.0
   assert resume_set_speed(Start.OTHER, 30.0, 60.0) == 30.0
   assert resume_set_speed(Start.OTHER, 30.0, None) == 30.0
   assert resume_set_speed(Start.OTHER, 8.0, 60.0) == 8.0
@@ -223,9 +224,10 @@ def test_resume_button_after_a_brake_release_is_the_resume_rule():
   assert step(30.0) == 60
 
 
-def test_resume_button_without_a_set_speed_before_keeps_the_initial_cruise_speed():
-  # RES unchanged (janpoo 11/30 20:25): with no set speed of before, initialize_v_cruise (at least 40 km/h)
-  for speed_kph, shown in ((20.0, V_CRUISE_INITIAL), (55.0, 55)):
+def test_first_resume_button_without_a_set_speed_before_sets_the_current_speed():
+  # janpoo 11/30 21:57 2B: the first RES after starting (no set speed of before) sets the current speed like SET; before,
+  # initialize_v_cruise took at least the initial cruise speed (40 km/h): RES at 20 km/h sped up to 40
+  for speed_kph, shown in ((20.0, 20), (55.0, 55), (23.4, 23), (0.0, V_CRUISE_MIN)):
     _, resume, step = card_setup()
     step(speed_kph, enabled=False)
     step(speed_kph, enabled=False, buttons=[("accelCruise", True)])
