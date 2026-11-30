@@ -23,7 +23,7 @@ LEGACY_SETTING = {2: "on", 1: "off", 0: "off"}
 MODES = {0: "off", 1: "nudge", 2: "auto"}
 SETTING_REFRESH_NS = 1_000_000_000
 LANE_CHANGE_STATES = ("off", "preLaneChange", "laneChangeStarting", "laneChangeFinishing")
-AUTO_STATES = ("none", "pending", "waiting", "returning")
+AUTO_STATES = ("none", "pending", "waiting", "returning", "edgeLane")
 
 
 def maneuver(turn_type: int) -> str:
