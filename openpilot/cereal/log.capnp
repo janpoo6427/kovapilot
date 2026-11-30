@@ -417,6 +417,14 @@ enum KovaAutoLaneChange {
   pending @1;    # starts by itself after the blinker delay
   waiting @2;    # waits for the side lane (blind spot cleared just now, lane not seen yet)
   returning @3;  # canceled before crossing, steering back to the original lane
+  edgeLane @4;   # navigation reports the leftmost / rightmost lane: no automatic start towards that side
+}
+
+# KOVA automatic turn signal (steering.auto_blinker, kovapilot/navigation/nav_blinker.py): the side openpilot lights
+enum KovaTurnSignal {
+  none @0;
+  left @1;
+  right @2;
 }
 
 struct CanData {
@@ -1159,6 +1167,8 @@ struct ModelDataV2 {
     # KOVA: a lane change to that side would be allowed now (cluster lane line and lane change icon, kovapilot/hud/lane_display.py)
     kovaLaneChangeAvailableLeft @12 :Bool;
     kovaLaneChangeAvailableRight @13 :Bool;
+    # KOVA: openpilot lights the turn signal on that side (steering.auto_blinker); controlsd passes it in CarControl
+    kovaTurnSignal @14 :KovaTurnSignal;
 
 
     deprecated :group {
@@ -2608,6 +2618,10 @@ struct KovaNavigation {
   remainingDistanceM @9 :UInt32;
   remainingTimeS @10 :UInt32;
   vehicleNaviValid @11 :Bool;  # the car navigation reported road info (speed limit or camera) within the last second
+  # lane_current of the app within 2 s: lanes on the road and the car's lane (1 the leftmost, carrot lane strip); 0 unknown
+  laneValid @12 :Bool;
+  laneCount @13 :UInt8;
+  currentLane @14 :UInt8;
 
   struct Guide {
     valid @0 :Bool;

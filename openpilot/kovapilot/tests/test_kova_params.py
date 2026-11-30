@@ -78,7 +78,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
   values = {
     "steering.always_on": 1, CRUISE_SYNC_KEY: 0, CRUISE_SYNC_SHADOW_KEY: 1, CURVE_SLOWDOWN_KEY: 1,
     AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
-    "steering.stock_hands_off_clear": 1, "navigation.auto_blinker": 0,
+    "steering.stock_hands_off_clear": 1, "steering.auto_blinker": 0,
     BRIGHTNESS_MODE_KEY: 1, "navigation.speed_camera_profile": 2, "display.onroad_brightness_fixed": 75,
     "power.auto_power_off_minutes": 1440,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
@@ -138,7 +138,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       CRUISE_SYNC_KEY: 0, CRUISE_SYNC_SHADOW_KEY: 0,
       CURVE_SLOWDOWN_KEY: 0,
       AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
-    "steering.stock_hands_off_clear": 1, "navigation.auto_blinker": 0,
+    "steering.stock_hands_off_clear": 1, "steering.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
       "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
     },
@@ -262,7 +262,7 @@ def test_janpoo_comma_settings_need_no_write():
   # janpoo comma /data/params/d/KovaParams read 2026-11-30 07:09 (revision 31, the 18 catalog keys, no old key)
   values = {"steering.always_on": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
             "steering.stock_hands_off_clear": 1, "steering.lane_change_mode": 2, "navigation.speed_camera_profile": 1,
-            "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 1, "navigation.auto_blinker": 0,
+            "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 1, "steering.auto_blinker": 0,
             "display.onroad_brightness_mode": 0, "display.onroad_brightness_fixed": 95, "cruise.accelerator_sync": 1,
             "cruise.curve_slowdown": 1, "cruise.nav_turn_slowdown": 0, "cruise.accelerator_sync_stock_shadow": 1,
             "power.auto_power_off_minutes": 1440, "engagement.auto_cruise": 0, "cruise.lane_change_speed": 1}

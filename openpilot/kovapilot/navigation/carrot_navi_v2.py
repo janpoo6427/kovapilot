@@ -49,6 +49,10 @@ RENDER_PARAMS = {
 }
 # Freshness of one item: the app repeats each enabled item every second.
 ITEM_TIMEOUT_NS = 4_000_000_000
+# lane_current count / current_lane older than this are dropped (janpoo 2026-11-30 "2초 넘게 새 값 없으면 버림"): the app repeats
+# the item every second (JSON_PARAMS heartbeat), so one missed repeat is tolerated, two are not
+LANE_TIMEOUT_NS = 2_000_000_000
+MAX_LANES = 16  # carrot_navi_cereal _lane
 MAX_DISTANCE_M = 2_000_000
 MAX_TIME_S = 360_000
 SECTION_TYPE = 4
@@ -204,7 +208,20 @@ class Snapshot:
   route_valid: bool = False
   remaining_distance_m: int = 0
   remaining_time_s: int = 0
+  # lane_current within LANE_TIMEOUT_NS: lanes on the road and the car's lane, 1 the leftmost (carrot cluster_renderer draws
+  # current_lane - 1 from the left; not checked against a drive log, the logs had no lane item). 0 when unknown.
+  lane_count: int = 0
+  current_lane: int = 0
+  lane_received_ns: int | None = None
 
+
+def parse_lane(value) -> tuple[int, int]:
+  """(lane count, current lane) from a lane_current value, (0, 0) unless 1 <= current lane <= count <= MAX_LANES."""
+  value = _dict(value)
+  count, current = _count(value.get("count"), MAX_LANES), _count(value.get("current_lane"), MAX_LANES)
+  if count is None or current is None or not 1 <= current <= count:
+    return 0, 0
+  return count, current
 
 def _nonnegative(envelope: dict, key: str) -> int:
   value = envelope.get(key)
@@ -349,6 +366,9 @@ class V2Receiver:
       current, following, route = fresh("guidance_current"), fresh("guidance_next"), fresh("route")
       route_value = _dict(route.value) if route is not None and route.present else {}
       remaining = _count(route_value.get("remain_distance_m"), MAX_DISTANCE_M)
+      lane = self.records.get("lane_current")
+      lane_fresh = lane is not None and lane.present and 0 <= now_ns - lane.received_ns <= LANE_TIMEOUT_NS
+      lane_count, current_lane = parse_lane(lane.value) if lane_fresh else (0, 0)
       return Snapshot(
         connected=True, app_version=self.app_version, peer=self.peer, last_received_ns=self.last_received_ns,
         speed_sequence=speed.sequence if speed is not None else None,
@@ -361,4 +381,6 @@ class V2Receiver:
         guidance_active=status_value.get("guidance_active") is True, off_route=off_route,
         route_valid=remaining is not None, remaining_distance_m=remaining or 0,
         remaining_time_s=_count(route_value.get("remain_time_sec"), MAX_TIME_S) or 0,
+        lane_count=lane_count, current_lane=current_lane,
+        lane_received_ns=lane.received_ns if lane_count else None,
       )

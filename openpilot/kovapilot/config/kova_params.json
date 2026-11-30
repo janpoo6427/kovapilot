@@ -204,12 +204,34 @@
       "defaultValue": 1,
       "title": {"ko": "차선 변경", "en": "Lane change"},
       "description": {
-        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 1초(레이더가 없거나 레이더 오류인 차는 2초) 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
-        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 1 s (2 s on cars without radar or with a radar fault), the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
+        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 1초(레이더가 없거나 레이더 오류인 차는 2초) 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동은 내비(Carrot 링크)가 맨 왼쪽(맨 오른쪽) 차선이라고 알려 주면 그쪽으로는 시작하지 않습니다(화면에 '끝 차선' 표시, 내비 차선 정보가 없거나 2초 넘게 끊기면 카메라·레이더 판단만). 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
+        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 1 s (2 s on cars without radar or with a radar fault), the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. Automatic does not start towards the side where navigation (Carrot link) reports the leftmost (rightmost) lane (shown as 'Outermost Lane'; without lane info or with none for 2 s, the camera and radar checks only). An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
       },
       "access": "readWrite",
       "risk": "control",
       "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "steering.auto_blinker",
+      "dependencies": [
+        {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
+      ],
+      "groupId": "steering",
+      "order": 112,
+      "type": "enum",
+      "options": [0, 1, 2],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "내비 회전·분기", "en": "Navigation turns and forks"}, "2": {"ko": "내비 회전·분기 + 차선 변경", "en": "Navigation turns, forks and lane changes"}},
+      "defaultValue": 0,
+      "title": {"ko": "자동 방향지시등", "en": "Automatic turn signal"},
+      "description": {
+        "ko": "내비 회전·분기: 내비(Carrot 링크)가 좌·우회전, 갈림길, 진출로를 안내하면 그 지점 100 m 안에서 그쪽 방향지시등을 켜고, 다 돌아 핸들이 20도 안으로 오거나 그 지점을 30 m 지나면 끕니다(맨 끝 차선이어도 켭니다). 이 방향지시등으로는 차선을 바꾸지 않습니다. 내비 회전·분기 + 차선 변경: 그에 더해 openpilot이 실제로 차선을 옮기기 시작할 때 켜고 끝나면 끕니다. 조향(openpilot)이 켜져 있고 D일 때만 켜며, 운전자가 방향지시등 레버를 건드리거나 반대쪽 방향지시등, 크루즈 취소, 내비 끊김이면 바로 끕니다. 차가 방향지시등을 켤 수 있는 차량(현대·기아 CAN-FD 카메라 SCC 중 주차 보조 SPAS 신호가 있는 차)에서만 동작합니다. 켜기는 다음 시동부터, 끄기는 바로 적용됩니다.",
+        "en": "Navigation turns and forks: when navigation (Carrot link) announces a left or right turn, a fork or an exit, the turn signal on that side comes on within 100 m of that point and goes off when the wheel is back within 20 degrees after the turn or 30 m past the point (also in the outermost lane). This turn signal does not change lanes. Navigation turns, forks and lane changes: also on while openpilot actually moves into the next lane, off when it is done. Only with openpilot steering and in Drive; off at once when the driver touches the turn signal stalk, on the other turn signal, cruise cancel or lost navigation. Works only on vehicles whose turn signal openpilot can turn on (Hyundai and Kia CAN-FD with camera SCC and the parking assist SPAS frames). Turning it on applies from the next start, turning it off at once."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
       "savePolicy": "anytime",
       "availability": "available"
     },
@@ -317,29 +339,6 @@
       "access": "readWrite",
       "risk": "control",
       "applyPolicy": "offroad",
-      "savePolicy": "anytime",
-      "availability": "available"
-    },
-    {
-      "key": "navigation.auto_blinker",
-      "dependencies": [
-        {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
-      ],
-      "groupId": "navigation",
-      "order": 110,
-      "type": "enum",
-      "control": "switch",
-      "options": [0, 1],
-      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
-      "defaultValue": 0,
-      "title": {"ko": "내비 자동 방향지시등", "en": "Navigation turn signal"},
-      "description": {
-        "ko": "내비가 갈림길·진출로를 안내할 때 방향지시등을 켜고, 자동 차선 변경 조건을 그대로 거칩니다. 차에서 방향지시등을 켤 수 있는 차량에서만 동작합니다(지금은 없음).",
-        "en": "Turns on the turn signal when navigation announces a fork or exit, then goes through the automatic lane change conditions. Works only on vehicles where the turn signal can be turned on (none yet)."
-      },
-      "access": "readWrite",
-      "risk": "control",
-      "applyPolicy": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
     },

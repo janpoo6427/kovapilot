@@ -32,6 +32,8 @@ SELFDRIVE_STATE_TIMEOUT = 5  # Seconds
 # KOVA: selfdrived alerts shown in the UI language (the texts are in translations/app_*.po)
 TRANSLATED_ALERT_EVENTS = {
   "commaPreparing": (tr_noop("Getting Ready"),),
+  # KOVA steering.lane_change_mode: the navigation reports the outermost lane (other autoLaneChange texts have no translation)
+  "autoLaneChange": (tr_noop("Leftmost Lane: No Auto Lane Change"), tr_noop("Rightmost Lane: No Auto Lane Change")),
 }
 SELFDRIVE_UNRESPONSIVE_TIMEOUT = 10  # Seconds
 

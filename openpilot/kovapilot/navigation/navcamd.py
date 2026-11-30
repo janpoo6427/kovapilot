@@ -177,6 +177,9 @@ class NavCamera:
       current=_guide(current, max(0.0, current.distance_m - travelled)),
       next=_guide(following, float(following.distance_m)),
     )
+    if snapshot.lane_count:
+      # lane_current within 2 s (carrot_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
+      state.update(laneValid=True, laneCount=snapshot.lane_count, currentLane=snapshot.current_lane)
     return state
 
 

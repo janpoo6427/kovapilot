@@ -36,7 +36,12 @@ LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 # map (other values: the new default), then the old key is dropped as a retired one. steering.auto_lane_change
 # 0 (stock nudge) / 1 (automatic) became steering.lane_change_mode 1 (on steering input) / 2 (automatic), so a saved
 # choice keeps its behaviour; 0 (off) is new.
-RENAMED_KEYS = {"steering.auto_lane_change": (LANE_CHANGE_MODE_KEY, {0: 1, 1: 2})}
+RENAMED_KEYS = {
+  "steering.auto_lane_change": (LANE_CHANGE_MODE_KEY, {0: 1, 1: 2}),
+  # navigation.auto_blinker 0 (off) / 1 (on, forks and exits; never available, no car could turn the signal on) became
+  # steering.auto_blinker 0 (off) / 1 (navigation turns and forks) / 2 (and lane changes), janpoo 2026-11-30 10:57
+  "navigation.auto_blinker": ("steering.auto_blinker", {0: 0, 1: 1}),
+}
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
 # personality (kovapilot/config/personality_weights.py).

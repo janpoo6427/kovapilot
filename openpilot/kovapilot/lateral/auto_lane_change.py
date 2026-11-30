@@ -16,6 +16,10 @@ follow the personality) when
   * openpilot is engaged (cruise; not always-on steering alone),
   * the speed is at least AUTO_LANE_CHANGE_MIN_SPEED,
   * the side lane is clear (above),
+  * the navigation app does not report the leftmost lane going left or the rightmost lane going right (kovaNavigation
+    laneCount / currentLane within 2 s, nav_blinker.nav_edge; janpoo 2026-11-30 10:46: a camera or navigation outermost
+    lane blocks, the camera through the model lane check above; without lane info only the camera and radar decide;
+    selfdrived shows 'Outermost Lane'; the nudge and the driver's own lane change are not changed),
   * driver monitoring is off, or on and not warning,
   * the driver has not braked or steered the other way since the blinker came on, and this blinker has not already
     started an automatic lane change (one automatic lane change per blinker).
@@ -68,6 +72,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
+from openpilot.kovapilot.navigation.nav_blinker import nav_edge, nav_lane
 
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 MODE_OFF, MODE_NUDGE, MODE_AUTO = 0, 1, 2
@@ -558,6 +563,7 @@ class AutoLaneChange:
     self.return_frames = 0
     self.centred_frames = 0
     self.lane_change_prob = 0.0
+    self.nav_lane = None  # (lane count, current lane) from the navigation app, None unknown (nav_blinker.nav_lane)
     self.state = AutoState.none
 
   # ---- inputs
@@ -572,11 +578,13 @@ class AutoLaneChange:
       self.mode = self.setting
       self.enabled = self.supported and self.mode == MODE_AUTO
 
-  def update(self, sm, model, lane_change_state, lane_change_prob: float = 0.0) -> None:
-    CS = sm["carState"]
+  def update(self, sm, model, lane_change_state, lane_change_prob: float = 0.0, CS=None, now_ns: int | None = None) -> None:
+    # CS: carState with the lamp openpilot lights taken out (nav_blinker.NavBlinker.driver_blinkers); sm carState otherwise
+    CS = sm["carState"] if CS is None else CS
     self.CS = CS
     self.v_ego = CS.vEgo
     self.lane_change_prob = lane_change_prob
+    self.nav_lane = self.read_nav_lane(sm, now_ns)
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
     self.engaged = bool(sm["carControl"].enabled)
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, current_personality(sm))
@@ -621,6 +629,17 @@ class AutoLaneChange:
   def reports(self, direction):
     side = _side(direction)
     return [source.report(self.CS, side) for source in self.sources]
+
+  @staticmethod
+  def read_nav_lane(sm, now_ns: int | None):
+    """The navigation lane while fresh (2 s); None without kovaNavigation in sm (tests, old replays) or a time."""
+    if now_ns is None:
+      return None
+    try:
+      navigation, received = sm["kovaNavigation"], sm.logMonoTime["kovaNavigation"]
+    except (KeyError, AttributeError, TypeError):
+      return None
+    return nav_lane(navigation, received, now_ns)
 
   # ---- DesireHelper hooks
   def lane_change_disabled(self) -> bool:
@@ -689,6 +708,9 @@ class AutoLaneChange:
       return "returning"
     if self.v_ego < AUTO_LANE_CHANGE_MIN_SPEED:
       return "slow"
+    if nav_edge(self.nav_lane, direction):
+      # the navigation says this is the leftmost / rightmost lane (janpoo 2026-11-30 10:46): no automatic start that way
+      return "nav_edge"
     if not self.dm_ok:
       return "driver_monitoring"
     clear, reason = side_lane_clear(self.reports(direction))
@@ -793,6 +815,8 @@ class AutoLaneChange:
       reason = self.block_reason(self.blinker_dir)
       if reason in ("", "delay"):
         return AutoState.pending
+      if reason == "nav_edge":
+        return AutoState.edgeLane
       if reason in waits:
         return AutoState.waiting
     # 1 and 2: the nudge waits for the side lane as well (an object there shows the stock laneChangeBlocked instead)

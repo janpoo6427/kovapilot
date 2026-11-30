@@ -106,6 +106,7 @@ class AlwaysLateralRuntime:
       self.tx_blocked_prev = None  # a new card process counts from 0 again: start over
       self.tx_blocked_over = 0
     self.copy_rejected_prev = CS.copyTxRejected
+    # copyTxRejected also counts the late turn signal frames (SPAS1/SPAS2, steering.auto_blinker) panda drops by design
     blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates']) - CS.copyTxRejected
     over = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
             blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)

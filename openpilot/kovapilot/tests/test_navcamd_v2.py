@@ -120,8 +120,7 @@ def test_navigation_state_turn_by_turn_and_route():
 
 
 def test_v2_turn_by_turn_feeds_the_navigation_turn_signal():
-  from types import SimpleNamespace
-  from openpilot.kovapilot.navigation.nav_blinker import RIGHT, NavBlinker, guidance_from_navigation, start_distance
+  from openpilot.kovapilot.navigation.nav_blinker import LEFT, RIGHT, TURN_START_DISTANCE_M, guidance_from_navigation
 
   nav = NavCamera(None, session="s")
   app = App(nav)
@@ -130,21 +129,52 @@ def test_v2_turn_by_turn_feeds_the_navigation_turn_signal():
   nav.step(SEC)
   reader = messaging.log_from_bytes(navigation_message(nav.navigation(SEC)).to_bytes()).kovaNavigation
   guidance = guidance_from_navigation(reader)
-  assert (guidance.side, guidance.distance_m, guidance.road_limit_kph) == (RIGHT, 400.0, 100.0)
-  blinker = NavBlinker()
-  car = SimpleNamespace(leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0)
-  blinker.receive(guidance, SEC)
-  assert blinker.request(SEC, car) is None  # 400 m > 350 m start distance at 100 km/h
+  assert (guidance.side, guidance.distance_m, guidance.turn_type) == (RIGHT, 400.0, 101)
+  assert guidance.distance_m > TURN_START_DISTANCE_M
   for tick in range(11):  # 60 m driven in 2 s since the report
     nav.update_speed(SEC + tick * SEC // 5, 30.0)
   nav.step(3 * SEC)
   closer = guidance_from_navigation(messaging.log_from_bytes(navigation_message(nav.navigation(3 * SEC)).to_bytes()).kovaNavigation)
-  assert closer.distance_m == 340.0 <= start_distance(100)
-  blinker.receive(closer, 3 * SEC)
-  assert blinker.request(3 * SEC, car) == RIGHT
-  # an intersection turn, the old app, no guide point or off route: no request
-  for state in ({"source": "carrotV2", "current": {"valid": True, "turnType": 12, "distanceM": 100.0}},
-                {"source": "carrotLegacy"}, {"source": "carrotV2"},
+  assert closer.distance_m == 340.0
+  # intersection turns light the turn signal too (janpoo 2026-11-30); the old app, no guide point or off route: nothing
+  turn = {"source": "carrotV2", "current": {"valid": True, "turnType": 12, "distanceM": 100.0}}
+  assert guidance_from_navigation(messaging.log_from_bytes(navigation_message(turn).to_bytes()).kovaNavigation).side == LEFT
+  for state in ({"source": "carrotLegacy"}, {"source": "carrotV2"},
+                {"source": "carrotV2", "current": {"valid": True, "turnType": 14, "distanceM": 100.0}},  # U-turn
                 {"source": "carrotV2", "offRoute": True, "current": {"valid": True, "turnType": 101, "distanceM": 100.0}}):
     assert guidance_from_navigation(messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation) is None
   assert guidance_from_navigation(None) is None
+
+
+def test_v2_lane_current_feeds_the_lane_position():
+  # lane_current count / current_lane go to kovaNavigation while fresh (2 s); 1 is the leftmost lane
+  nav = NavCamera(None, session="s")
+  app = App(nav)
+  app.send("guidance_current", {"distance_m": 400, "turn_type": 101}, SEC)
+  app.send("lane_current", {"count": 3, "current_lane": 1, "road_category": 0}, SEC)
+  nav.step(SEC)
+  state = nav.navigation(SEC)
+  assert (state["laneValid"], state["laneCount"], state["currentLane"]) == (True, 3, 1)
+  reader = messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation
+  assert (reader.laneValid, reader.laneCount, reader.currentLane) == (True, 3, 1)
+  # 2 s without a new lane_current: dropped (the guidance item stays fresh for 4 s)
+  nav.step(SEC + 2 * SEC)
+  assert nav.navigation(SEC + 2 * SEC)["laneValid"] is True
+  app.send("guidance_current", {"distance_m": 380, "turn_type": 101}, SEC + 2 * SEC)  # the app is still there
+  nav.step(SEC + 2 * SEC + 1)
+  state = nav.navigation(SEC + 2 * SEC + 1)
+  assert "laneValid" not in state and state["current"]["valid"]
+  reader = messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation
+  assert (reader.laneValid, reader.laneCount, reader.currentLane) == (False, 0, 0)
+  # a new report brings it back; impossible values are not a lane position
+  for index, (value, expected) in enumerate((({"count": 4, "current_lane": 4}, (4, 4)), ({"count": 3, "current_lane": 0}, None),
+                          ({"count": 3, "current_lane": 5}, None), ({"count": 3, "current_lane": -1}, None),
+                          ({"count": 0, "current_lane": 0}, None), ({"count": 17, "current_lane": 1}, None),
+                          ({"current_lane": 1}, None), ({"count": "3", "current_lane": True}, None))):
+    t = 4 * SEC + index * SEC // 10
+    app.send("guidance_current", {"distance_m": 300, "turn_type": 101}, t)
+    app.send("lane_current", value, t)
+    nav.step(t)
+    state = nav.navigation(t)
+    got = (state["laneCount"], state["currentLane"]) if state.get("laneValid") else None
+    assert got == expected, value

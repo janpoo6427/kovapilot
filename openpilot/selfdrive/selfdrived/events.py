@@ -272,6 +272,14 @@ def auto_lane_change_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.Su
       AlertStatus.userPrompt, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1)
   side = "Left" if meta.laneChangeDirection == log.LaneChangeDirection.left else "Right"
+  if meta.kovaAutoLaneChange == log.KovaAutoLaneChange.edgeLane:
+    # the navigation reports the outermost lane: no automatic lane change that way (UI shows it translated)
+    text = "Leftmost Lane: No Auto Lane Change" if side == "Left" else "Rightmost Lane: No Auto Lane Change"
+    return Alert(
+      text,
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, .1)
   if meta.kovaAutoLaneChange == log.KovaAutoLaneChange.waiting:
     text = f"Waiting for {side} Lane to Clear"
   else:

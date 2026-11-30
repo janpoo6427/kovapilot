@@ -21,6 +21,7 @@ from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_cl
                                                         read_stock_hands_off_clear, read_stock_hda_road)
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
+from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
@@ -143,6 +144,8 @@ class Car:
     apply_stock_hda_road(self.CP, read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or
                          keep_camera_hda_road(self.CP))
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
+    apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
 
     if self.CP.secOcRequired:
       # Copy user key if available

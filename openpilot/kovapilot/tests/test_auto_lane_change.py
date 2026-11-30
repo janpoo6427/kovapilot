@@ -1,4 +1,5 @@
-"""KOVA lane change mode (steering.lane_change_mode) and navigation turn signal (navigation.auto_blinker)."""
+"""KOVA lane change mode (steering.lane_change_mode); the automatic turn signal (steering.auto_blinker) is in
+test_auto_blinker.py."""
 import json
 import random
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from openpilot.kovapilot.lateral.auto_lane_change import (AUTO_LANE_CHANGE_MIN_S
                                                          MODE_AUTO, MODE_NUDGE, MODE_OFF, AutoLaneChange, AutoState, BlindSpotSource,
                                                          ModelLaneSource, RadarTrackSource, SideReport, lane_centre_offset,
                                                          return_curvature, side_lane_clear)
-from openpilot.kovapilot.navigation.nav_blinker import LEFT, RIGHT, NavBlinker, nav_blinker_output_supported, parse_guidance, start_distance
+from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_output_supported
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 
 LCS = log.LaneChangeState
@@ -571,6 +572,10 @@ def test_gateway_conditions():
     conditions = vehicle_dependency_conditions(Params(CP.to_bytes()))
     assert conditions["blindSpotMonitor"] == ("met" if bsm else "unsupported")
     assert conditions["blinkerOutput"] == "unsupported"
+    # the parking ECU's SPAS frames and the stalk frame on the car bus: openpilot can light the turn signal (spas_blinker.py)
+    fingerprint[0].update({0x165: 24, 0x16A: 32, 0x3C1: 8})
+    CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, fingerprint, helper._ioniq9_fw(), False, False, False)
+    assert vehicle_dependency_conditions(Params(CP.to_bytes()))["blinkerOutput"] == "met"
   conditions = vehicle_dependency_conditions(Params(None))
   assert conditions["blindSpotMonitor"] == conditions["blinkerOutput"] == "unknown"
 
@@ -580,66 +585,21 @@ def test_catalog_entries():
   settings = {s["key"]: s for s in catalog["settings"]}
   for key, group, condition, options, default, control in (
       ("steering.lane_change_mode", "steering", "blindSpotMonitor", [0, 1, 2], 1, None),
-      ("navigation.auto_blinker", "navigation", "blinkerOutput", [0, 1], 0, "switch")):
+      ("steering.auto_blinker", "steering", "blinkerOutput", [0, 1, 2], 0, None)):
     s = settings[key]
     assert (s["groupId"], s["options"], s["defaultValue"], s.get("control")) == (group, options, default, control)
     assert [d["condition"] for d in s["dependencies"]] == [condition]
   assert "steering.auto_lane_change" not in settings
+  assert "navigation.auto_blinker" not in settings  # renamed to steering.auto_blinker (janpoo 2026-11-30)
   titles = settings["steering.lane_change_mode"]["optionTitles"]
   assert [titles[str(i)]["ko"] for i in range(3)] == ["끔", "조향 개입 시", "자동"]
 
 
-def packet(**fields):
-  return json.dumps({"nRoadLimitSpeed": 100, **fields}).encode()
-
-
-def test_guidance_parsing():
-  g = parse_guidance(packet(nTBTTurnType=101, nTBTDist=300))
-  assert g is not None and g.side == RIGHT and g.distance_m == 300
-  assert parse_guidance(packet(nTBTTurnType=7, nTBTDist=150)).side == LEFT
-  assert parse_guidance(packet(nTBTTurnType=12, nTBTDist=100)) is None  # an intersection turn is not a lane change
-  assert parse_guidance(packet(nTBTTurnType=101, nTBTDist=0)) is None
-  assert parse_guidance(json.dumps({"nTBTTurnType": 101, "nTBTDist": 300}).encode()) is None
-  assert parse_guidance(b"\xff") is None
-  assert parse_guidance(packet(nTBTTurnType=True, nTBTDist=300)) is None
-  assert start_distance(100) == 350 and start_distance(30) == 160
-
-
-def test_no_vehicle_has_blinker_output():
+def test_blinker_output_needs_spas_frames():
+  # opendbc marks the cars whose turn signal openpilot can light (CarParams.kovaSpasBlinker, spas_blinker.py)
   assert not nav_blinker_output_supported(car_params(True))
-
-
-def test_guidance_to_turn_signal_to_lane_change():
-  # a vehicle that could light the lamp (none yet): guidance -> request -> lamp -> the automatic lane change conditions
-  nav = NavBlinker()
-  d = Drive()
-  now = 0
-  nav.receive(parse_guidance(packet(nTBTTurnType=101, nTBTDist=500)), now)
-  assert nav.request(now, d.cs) is None  # 500 m: farther than 350 m at 100 km/h
-  for dist in range(340, 0, -1):
-    now += int(DT_MDL * 1e9)
-    nav.receive(parse_guidance(packet(nTBTTurnType=101, nTBTDist=dist)), now)
-    d.blinker(nav.request(now, d.cs))
-    d.step()
-    if d.dh.lane_change_state == LCS.laneChangeStarting:
-      break
-  assert d.dh.lane_change_state == LCS.laneChangeStarting and d.dh.lane_change_direction == LCD.right
-  assert (340 - dist) * DT_MDL == pytest.approx(1.0, abs=2 * DT_MDL)
-
-
-def test_guidance_canceled_by_driver_and_timeout():
-  nav = NavBlinker()
-  cs = SimpleNamespace(leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0)
-  nav.receive(parse_guidance(packet(nTBTTurnType=7, nTBTDist=100)), 0)
-  assert nav.request(0, cs) == LEFT
-  cs.steeringPressed, cs.steeringTorque = True, -1.0
-  assert nav.request(1, cs) is None
-  cs.steeringPressed = False
-  nav.receive(parse_guidance(packet(nTBTTurnType=7, nTBTDist=90)), 2)
-  assert nav.request(2, cs) is None  # stays canceled for this guidance
-  nav.receive(parse_guidance(packet(nTBTTurnType=6, nTBTDist=90)), 3)
-  assert nav.request(3, cs) == RIGHT
-  assert nav.request(3 + 2_000_000_001, cs) is None  # app went quiet
+  assert nav_blinker_output_supported(SimpleNamespace(kovaSpasBlinker=True))
+  assert not nav_blinker_output_supported(SimpleNamespace(kovaSpasBlinker=False))
 
 
 def test_return_curvature_has_the_openpilot_sign():

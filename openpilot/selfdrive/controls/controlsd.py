@@ -118,6 +118,10 @@ class Controls:
     if model_v2.meta.laneChangeState != LaneChangeState.off:
       CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
+    # KOVA steering.auto_blinker: the turn signal openpilot lights (kovapilot/navigation/nav_blinker.py), only from a live modeld
+    if self.sm.alive['modelV2']:
+      CC.kovaLeftTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.left
+      CC.kovaRightTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.right
 
     if not CC.latActive:
       self.LaC.reset()
