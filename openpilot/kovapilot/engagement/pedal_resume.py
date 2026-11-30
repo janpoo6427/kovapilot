@@ -7,12 +7,13 @@ Panda safety (ALT_EXP_PEDAL_RESUME) allows controls only on those same moments, 
 
 The accelerator press and release use carrot's accelerator-release conditions without its
 AutoGasCancelSpeed floor (janpoo 11/28: no 30 km/h minimum): a lead too close for the speed starts
-only when stopped, and with a blinker it does not start. carrot's tap start (press shorter than 0.4 s)
+only when stopped, and with a blinker it does not start (accelerator_start_allowed; the first start of
+engagement/auto_engage.py uses the same, janpoo 11/30 09:01). carrot's tap start (press shorter than 0.4 s)
 is covered by the press and the release. The accelerator never starts when it disengages
 (DisengageOnAccelerator).
-carrot's 20 s wait after entering Drive keeps automatic starts out of parking maneuvers; once openpilot was engaged
-in this Drive (the departure start, a button) the wait is over (11/29 drive: brake releases after such a start waited
-for the 20 s).
+carrot waits 20 s after entering Drive; here the start waits only for comma to be ready after ignition (the end of
+the "Getting Ready" alert, bridges/auto_engage_runtime.py CommaStartUp; janpoo 11/30 09:01 "D 넣고 20초 지나기 전은
+준비중 메시지가 끝날 때부터는 켜지는것으로"). Drive is still needed.
 Starts that carrot makes without a driver pedal moment (soft hold, forward collision distance,
 desired speed, traffic light) are not made here.
 """
@@ -21,7 +22,6 @@ from dataclasses import dataclass
 
 GAS_TOK_NS = 400_000_000              # carrot _gas_tok_timer: accelerator held longer than 0.4 s
 AUTO_GAS_TOK_SPEED_KPH = 0            # carrot AutoGasTokSpeed default
-DRIVE_WAIT_NS = 20_000_000_000        # carrot autoCruiseControl_cancel_timer: 20 s after entering Drive
 GAS_WHILE_BRAKING_NS = 5_000_000_000  # carrot "Cruise off (gas pressed while braking)" timer
 MAX_STEERING_ANGLE_DEG = 70.0         # carrot AUTO_CRUISE_MAX_STEERING_ANGLE
 LOW_SPEED_STEERING_ANGLE_DEG = 20.0   # carrot brake release below AutoGasTokSpeed
@@ -49,12 +49,29 @@ class PedalResumeInputs:
   disengage_on_accelerator: bool
   authority: bool                 # panda controls allowed
   entry_ok: bool                  # no NO_ENTRY and the existing entry checks pass
+  comma_ready: bool = True        # comma is ready after ignition (the runtime passes CommaStartUp.ready)
+
+
+def steering_blocks(steering_angle_deg: float) -> bool:
+  """carrot AUTO_CRUISE_MAX_STEERING_ANGLE: no automatic start with the wheel turned this far (both starts)."""
+  return abs(steering_angle_deg) >= MAX_STEERING_ANGLE_DEG
+
+
+def accelerator_start_allowed(*, v_ego: float, v_ego_cluster: float, lead_distance: float, blinker: bool) -> bool:
+  """carrot's accelerator start conditions, at the accelerator moment (pedal resume and the first start).
+
+  A lead too close for the speed (closer than 0.8 s) starts only below 1 m/s; this comes before the blinker, as in
+  carrot (then it starts with a blinker on). With a blinker it does not start. lead_distance 0: no lead."""
+  if 0 < lead_distance < v_ego * 0.8:
+    return v_ego < 1.0
+  if blinker:
+    return False
+  return int(v_ego_cluster * 3.6 + 0.5) >= AUTO_GAS_TOK_SPEED_KPH
 
 
 class PedalResume:
   def __init__(self):
     self.cancel_state = False
-    self.drive_since: int | None = None
     self.blocked_until = 0
     self.brake_prev = False
     self.gas_prev = False
@@ -66,13 +83,6 @@ class PedalResume:
       self.cancel_state = True
     if i.set_resume_released:
       self.cancel_state = False
-      self.drive_since = None if not i.driving else i.now_ns - DRIVE_WAIT_NS
-    if not i.driving:
-      self.drive_since = None
-    elif self.drive_since is None:
-      self.drive_since = i.now_ns
-    if i.enabled and self.drive_since is not None:
-      self.drive_since = min(self.drive_since, i.now_ns - DRIVE_WAIT_NS)
 
     brake_released = self.brake_prev and not i.brake_pressed
     gas_pressed = i.gas_pressed and not self.gas_prev
@@ -102,9 +112,8 @@ class PedalResume:
     return True
 
   def _blocked(self, i: PedalResumeInputs) -> bool:
-    return (not i.driving or not i.cruise_available or self.cancel_state or i.hold or
-            abs(i.steering_angle_deg) >= MAX_STEERING_ANGLE_DEG or i.now_ns < self.blocked_until or
-            self.drive_since is None or i.now_ns - self.drive_since < DRIVE_WAIT_NS)
+    return (not i.driving or not i.comma_ready or not i.cruise_available or self.cancel_state or i.hold or
+            steering_blocks(i.steering_angle_deg) or i.now_ns < self.blocked_until)
 
   @staticmethod
   def _starts(i: PedalResumeInputs, brake_released: bool, accelerator: bool) -> bool:
@@ -113,11 +122,8 @@ class PedalResume:
       # the accelerator press or release, at any speed (no AutoGasCancelSpeed floor, janpoo 11/28)
       if i.disengage_on_accelerator:
         return False
-      if 0 < i.lead_distance < i.v_ego * 0.8:
-        return i.v_ego < 1.0
-      if i.blinker:
-        return False
-      return v_kph >= AUTO_GAS_TOK_SPEED_KPH
+      return accelerator_start_allowed(v_ego=i.v_ego, v_ego_cluster=i.v_ego_cluster, lead_distance=i.lead_distance,
+                                       blinker=i.blinker)
     if brake_released and not i.blinker:
       if v_kph > AUTO_GAS_TOK_SPEED_KPH:
         return True

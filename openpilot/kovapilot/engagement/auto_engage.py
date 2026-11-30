@@ -12,6 +12,11 @@ accelerator is held. The accelerator release is a start moment too, like pedal r
 decision 2), so a press that missed its start (not ready, entry blocked in its window) starts at the release.
 The 20 s wait after Drive of pedal resume does not apply to this first start.
 
+The first start uses pedal resume's conditions (janpoo 11/30 09:01 "앞차, 깜빡이, 핸들조건은 첫 출발에도 적용하자"):
+at the start moment (press, ready while held, release) a lead too close for the speed starts only when stopped and a
+blinker blocks it (pedal_resume.accelerator_start_allowed); a wheel turned 70 degrees or more blocks it at every step
+(pedal_resume.steering_blocks). The brake-release 20 degree and 20 m lead rule is for pedal resume's brake release only.
+
 From ignition on the start waits (gray cruise display) and is made on the first press in Drive, also when
 pulling away from a stop (janpoo 11/27 23:12). Park must have been seen in this session; reversing or Neutral
 before Drive keeps it waiting. Braking before or while stopped in Drive is normal driving and does not lock it;
@@ -22,8 +27,9 @@ started, the others waited 20.5 to 21.9 s for pedal resume): the car standing st
 this session, ends the previous departure, also when it engaged or its engagement ended. The driver turning
 cruise off on purpose (or a restarted process) stays locked until the car stands still in Park.
 
-Driver monitoring is not an input (janpoo 11/28 00:23), and steering does not block the start. The system
-conditions must hold for 1 s before the start in any gear, so a press right after shifting into Drive starts.
+Driver monitoring is not an input (janpoo 11/28 00:23); the driver steering does not block the start, a large wheel
+angle does (above). The system conditions must hold for 1 s before the start in any gear, so a press right after
+shifting into Drive starts.
 """
 
 from dataclasses import dataclass
@@ -53,6 +59,8 @@ class AutoEngageInputs:
   manual_engage: bool = False
   hard_stop: bool = False
   enabled: bool = False
+  accelerator_start_ok: bool = True   # pedal_resume.accelerator_start_allowed (lead, blinker) at this moment
+  steering_ok: bool = True            # not pedal_resume.steering_blocks (wheel angle) at this moment
 
 
 class AutoEngage:
@@ -113,21 +121,23 @@ class AutoEngage:
       self.pending_until = None
       return False
     stable = inputs.now_ns - self.ready_since >= READY_NS
+    # pedal resume's conditions at the start moment (janpoo 11/30 09:01)
+    moment_ok = inputs.accelerator_start_ok and inputs.steering_ok
     if gas_release:
       # the press window ends at the release; the release itself is a start moment (decision 2)
-      self.pending_until = inputs.now_ns + RELEASE_WINDOW_NS if stable else None
+      self.pending_until = inputs.now_ns + RELEASE_WINDOW_NS if stable and moment_ok else None
       self.pending_release = True
     if inputs.gas_pressed and stable and not self.hold_tried:
       # the press itself, or the system becoming ready while the pedal is held (decision 1): once per hold
       self.hold_tried = True
-      self.pending_until = inputs.now_ns + LAUNCH_WINDOW_NS
+      self.pending_until = inputs.now_ns + LAUNCH_WINDOW_NS if moment_ok else None
       self.pending_release = False
     if self.pending_until is None:
       return False
     if inputs.now_ns > self.pending_until or (inputs.gas_pressed == self.pending_release):
       self.pending_until = None
       return False
-    if not (inputs.authority and inputs.entry_ok):
+    if not (inputs.authority and inputs.entry_ok and inputs.steering_ok):
       return False
     self.pending_until = None
     self.used = True

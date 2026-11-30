@@ -7,7 +7,8 @@ from openpilot.common.constants import CV
 from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
 from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
-from openpilot.kovapilot.engagement.pedal_resume import PedalResume, PedalResumeInputs
+from openpilot.kovapilot.engagement.pedal_resume import (PedalResume, PedalResumeInputs, accelerator_start_allowed,
+                                                         steering_blocks)
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
 from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
@@ -53,6 +54,15 @@ def without_brake_sounds(alerts):
       alert.audible_alert = AudibleAlert.none
     quiet.append(alert)
   return quiet
+
+
+def lead_distance(sm, now_ns: int) -> float:
+  """radarState leadOne distance, 0 without a current lead (pedal resume and the first start)."""
+  try:
+    lead = sm["radarState"].leadOne
+    return lead.dRel if lead.present and fresh_message(sm, now_ns, "radarState") else 0.0
+  except KeyError:
+    return 0.0
 
 
 def stopped_off_drive(cs) -> bool:
@@ -233,11 +243,6 @@ class AutoEngageRuntime:
     return request
 
   def _update_pedal(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
-    try:
-      lead = sm["radarState"].leadOne
-      lead_distance = lead.dRel if lead.present and fresh_message(sm, now_ns, "radarState") else 0.0
-    except KeyError:
-      lead_distance = 0.0
     authority = fresh_message(sm, now_ns, "pandaStates") and has_control_authority(self.cp, sm["pandaStates"])
     entry_ok = initialized and cs.canValid and not any(events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
     return self.pedal.update(PedalResumeInputs(
@@ -247,8 +252,10 @@ class AutoEngageRuntime:
       blinker=cs.leftBlinker or cs.rightBlinker, hold=cs.brakeHoldActive or cs.parkingBrake,
       cancel_pressed=any(button.type == ButtonType.cancel for button in cs.buttonEvents),
       set_resume_released=any(button.type in SET_RESUME_BUTTONS and not button.pressed for button in cs.buttonEvents),
-      lead_distance=lead_distance, disengage_on_accelerator=self.disengage_on_accelerator,
+      lead_distance=lead_distance(sm, now_ns), disengage_on_accelerator=self.disengage_on_accelerator,
       authority=authority, entry_ok=entry_ok,
+      # instead of carrot's 20 s after Drive: from the end of "Getting Ready" on (janpoo 11/30 09:01)
+      comma_ready=self.startup.ready,
     ))
 
   def _update_supported(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int,
@@ -290,8 +297,9 @@ class AutoEngageRuntime:
     )
     # moment conditions at the start itself, shortly after the press: a brake released just before the press
     # does not block it, and neither does the stopping plan of a car still at standstill once it rolls.
-    # The driver steering (also a large angle) does not block it either (janpoo 11/28 00:23): the start goes into
-    # the override state like the accelerator, and the set speed starts at the current speed.
+    # The driver steering does not block it either (janpoo 11/28 00:23): the start goes into the override state
+    # like the accelerator, and the set speed starts at the current speed. A wheel turned 70 degrees or more, a
+    # blinker and a lead too close for the speed (unless stopped) do, as for pedal resume (janpoo 11/30 09:01).
     entry_ok = (
       speed_ok
       and not (cs.brakePressed or cs.regenBraking or cs.brakeHoldActive or cs.parkingBrake)
@@ -307,6 +315,10 @@ class AutoEngageRuntime:
       driving=driving and cs.canValid, ready=ready, entry_ok=entry_ok,
       authority=authority,
       gas_pressed=cs.gasPressed, manual_engage=events.contains(ET.ENABLE), hard_stop=hard_stop, enabled=enabled,
+      accelerator_start_ok=accelerator_start_allowed(v_ego=cs.vEgo, v_ego_cluster=cs.vEgoCluster,
+                                                     lead_distance=lead_distance(sm, now_ns),
+                                                     blinker=cs.leftBlinker or cs.rightBlinker),
+      steering_ok=not steering_blocks(cs.steeringAngleDeg),
     ))
     status = (("manualRequired", "manualRequired") if hard_stop else
               self.policy.statuses(enabled=enabled, lateral_active=fresh and controls.latActive, longitudinal_active=fresh and controls.longActive))

@@ -4,14 +4,13 @@ Of 5 shifts into Drive (P to D after ignition, R-N-D, R-N-D, P-D, N-D) only the 
 the others waited 20.5 to 21.9 s for pedal resume (the start was once per session, pedal resume waits 20 s after Drive).
 Now standing still in P, R or N (Park seen in this session) arms the start again. Standing still in Drive (traffic)
 does not; the driver turning cruise off on purpose stays locked until the car stands still in Park.
-Pedal resume keeps carrot's 20 s wait after entering Drive (cruise.py autoCruiseControl_cancel_timer), but an
-engagement in this Drive ends it.
+Pedal resume no longer waits 20 s after entering Drive (carrot cruise.py autoCruiseControl_cancel_timer): it starts
+right after Drive once comma is ready (janpoo 11/30 09:01).
 
 모든 출발마다 자동 시작: P·R·N에서 멈췄다가 D로 가면 다시 걸림. D에서 멈춤(신호 대기)은 아님.
-운전자가 일부러 끈 것은 P에서 멈출 때까지 잠김. 이 D에서 한 번 켜졌으면 페달 재개 20초 기다림 끝.
+운전자가 일부러 끈 것은 P에서 멈출 때까지 잠김. 페달 재개는 D 뒤 20초 기다림 없이 콤마 준비가 끝나면 켜짐(11/30 09:01).
 """
 from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
-from openpilot.kovapilot.engagement.pedal_resume import DRIVE_WAIT_NS
 from openpilot.kovapilot.tests.test_pedal_resume import Driver
 
 STEP_NS = 100_000_000
@@ -102,19 +101,25 @@ def test_restarted_process_waits_for_park():
   assert c.depart("P")
 
 
-def test_pedal_resume_drive_wait_ends_after_an_engagement_in_this_drive():
+def test_pedal_resume_after_an_engagement_in_this_drive():
   d = Driver()
   d.step(driving=False)               # leave Drive
-  d.step()                            # back in Drive: the 20 s wait starts
+  d.step()                            # back in Drive
   d.step(enabled=True)                # the departure start engaged
   assert not any(d.hold(50, brake_pressed=True))
-  assert d.step()                     # the brake release resumes well within 20 s
+  assert d.step()                     # the brake release resumes
 
 
-def test_pedal_resume_still_waits_20_s_without_an_engagement():
+def test_pedal_resume_no_20_s_wait_after_drive():
+  # Intent changed (janpoo 11/30 09:01): before, a brake release 0.5 s after Drive without an engagement did not
+  # resume (20 s wait); now it does once comma is ready, and it still does not while comma is getting ready.
   d = Driver()
   d.step(driving=False)
   d.step()
   assert not any(d.hold(50, brake_pressed=True))
+  assert d.step()
+  d = Driver(comma_ready=False)
+  d.step(driving=False)
+  d.step()
+  assert not any(d.hold(50, brake_pressed=True))
   assert not d.step()
-  assert DRIVE_WAIT_NS == 20_000_000_000
