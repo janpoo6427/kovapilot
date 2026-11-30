@@ -11,6 +11,7 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
+from openpilot.kovapilot.hud.lane_display import lane_change_available
 from openpilot.kovapilot.lateral import auto_lane_change as alc_mod
 from openpilot.kovapilot.lateral.auto_lane_change import (AUTO_LANE_CHANGE_MIN_SPEED, BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR,
                                                          MODE_AUTO, MODE_NUDGE, MODE_OFF, AutoLaneChange, AutoState, BlindSpotSource,
@@ -62,7 +63,8 @@ class Drive:
       self.alc.sources = sources
     self.dh = DesireHelper()
     self.cs = SimpleNamespace(vEgo=25.0, leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0,
-                              leftBlindspot=False, rightBlindspot=False, blindspotFresh=bsm, brakePressed=False)
+                              leftBlindspot=False, rightBlindspot=False, blindspotFresh=bsm, brakePressed=False,
+                              cruiseState=SimpleNamespace(available=True))
     self.cc = SimpleNamespace(enabled=True, latActive=True)
     self.dm = SimpleNamespace(disableReason=DM.DisableReason.none, alertLevel=DM.AlertLevel.none)
     self.offset = 0.0  # car position right of the current lane centre
@@ -165,6 +167,83 @@ def test_cruise_off_never_automatic():
   d.seconds(3.0)
   assert d.dh.lane_change_state == LCS.preLaneChange
   assert d.alc.block_reason(LCD.right) == "not_engaged"
+
+
+def main_off(d):
+  # the driver turns the cruise MAIN off: cruise unavailable, openpilot cruise disengages, always-on steering keeps latActive
+  d.cs.cruiseState.available = False
+  d.cc.enabled = False
+
+
+@pytest.mark.parametrize("mode", [MODE_NUDGE, MODE_AUTO])
+def test_main_off_no_lane_change(mode):
+  # janpoo 2026-12-01 00:43: lane changes only with the cruise MAIN on; with it off the turn signal and the nudge keep the lane
+  d = Drive(mode=mode)
+  main_off(d)
+  d.seconds(0.5)
+  d.blinker("left")
+  d.seconds(3.0)
+  assert d.dh.lane_change_state == LCS.off
+  d.cs.steeringPressed, d.cs.steeringTorque = True, 1.0  # the nudge to the left
+  d.seconds(0.5)
+  assert d.dh.lane_change_state == LCS.off and d.dh.desire == log.Desire.none
+  assert not lane_change_available(d.alc, d.cs, LCD.left) and not lane_change_available(d.alc, d.cs, LCD.right)
+
+
+def test_main_off_ends_a_pending_lane_change_and_on_again_needs_a_new_signal():
+  d = Drive(mode=MODE_NUDGE)
+  d.blinker("right")
+  d.seconds(1.0)
+  assert d.dh.lane_change_state == LCS.preLaneChange
+  main_off(d)
+  d.step()
+  assert d.dh.lane_change_state == LCS.off
+  d.cs.cruiseState.available = True  # the MAIN on again (ready), the stalk still held
+  d.seconds(1.0)
+  assert d.dh.lane_change_state == LCS.off
+  d.blinker(None)
+  d.step()
+  d.blinker("right")
+  d.step()
+  assert d.dh.lane_change_state == LCS.preLaneChange
+  d.cs.steeringPressed, d.cs.steeringTorque = True, -1.0  # the nudge to the right
+  d.step()
+  assert d.dh.lane_change_state == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize("mode", [MODE_NUDGE, MODE_AUTO])
+def test_main_off_during_a_lane_change_finishes_it(mode):
+  # janpoo 2026-12-01 00:52 decision 2 A: the MAIN off after the start is not a cancel, the lane change goes on to the new lane
+  d = Drive(mode=mode)
+  if mode == MODE_AUTO:
+    drive_into_change(d)
+  else:
+    d.blinker("left")
+    d.step()
+    d.cs.steeringPressed, d.cs.steeringTorque = True, 1.0
+    d.step()
+    d.cs.steeringPressed, d.cs.steeringTorque = False, 0.0
+    assert d.dh.lane_change_state == LCS.laneChangeStarting
+    d.lane_change_prob = 0.9
+  d.offset = -0.6
+  d.step()
+  main_off(d)
+  for offset in (-1.0, -1.4, -1.7):
+    d.offset = offset
+    d.step()
+    assert d.dh.lane_change_state == LCS.laneChangeStarting and not d.alc.returning, offset
+  d.offset = LANE_WIDTH - 1.9  # the model relabels the lines: crossed
+  d.step()
+  assert d.alc.crossed and d.dh.lane_change_state == LCS.laneChangeStarting
+  d.offset, d.lane_change_prob = 0.0, 0.0
+  d.seconds(1.0)
+  assert d.dh.lane_change_state == LCS.off and not d.alc.returning
+  # the next lane change waits for the MAIN
+  d.blinker(None)
+  d.step()
+  d.blinker("left")
+  d.seconds(2.0)
+  assert d.dh.lane_change_state == LCS.off
 
 
 @pytest.mark.parametrize("kph,starts", [(29, False), (31, True)])
@@ -417,7 +496,8 @@ def random_world(seed, frames=4000):
   rng = random.Random(seed)
   rows = []
   cs = {"vEgo": 20.0, "leftBlinker": False, "rightBlinker": False, "steeringPressed": False, "steeringTorque": 0.0,
-        "leftBlindspot": False, "rightBlindspot": False, "blindspotFresh": True, "brakePressed": False}
+        "leftBlindspot": False, "rightBlindspot": False, "blindspotFresh": True, "brakePressed": False,
+        "cruiseState": SimpleNamespace(available=True)}
   lat = True
   prob = 0.0
   for _ in range(frames):
@@ -479,6 +559,41 @@ def test_nudge_mode_starts_only_on_the_nudge(seed):
   for i in starts:
     cs = rows[i][0]
     assert cs.steeringPressed and (cs.steeringTorque > 0) == (out[i][1] == LCD.left)
+
+
+def test_lane_change_icon_matches_the_start():
+  # one state for the cluster icon and the lane change (janpoo 11/30 14:13, rule 8): a lane change starts only in a frame where
+  # the icon of that side shows it (lane_change_available after DesireHelper.update, as in modeld), never with the MAIN off
+  starts = {MODE_NUDGE: 0, MODE_AUTO: 0}
+  main_off_signal = 0
+  for seed in range(5):
+    rng = random.Random(100 + seed)
+    main, mains = True, []
+    for _ in range(4000):
+      if rng.random() < 0.005:
+        main = not main
+      mains.append(main)
+    rows = [(SimpleNamespace(**{**vars(cs), "cruiseState": SimpleNamespace(available=m)}), lat, prob, engaged and m, offset)
+            for (cs, lat, prob, engaged, offset), m in zip(random_world(seed), mains, strict=True)]
+    for mode in (MODE_NUDGE, MODE_AUTO):
+      alc, dh = AutoLaneChange(car_params(True), mode=mode), DesireHelper()
+      prev = LCS.off
+      for cs, lat, prob, engaged, offset in rows:
+        sm = {"carState": cs, "carControl": SimpleNamespace(enabled=engaged, latActive=lat),
+              "driverMonitoringState": SimpleNamespace(disableReason=DM.DisableReason.none, alertLevel=DM.AlertLevel.none)}
+        alc.update(sm, model(offset), dh.lane_change_state, prob)
+        dh.update(cs, lat, prob, alc)
+        icon = {side: lane_change_available(alc, cs, side) for side in (LCD.left, LCD.right)}
+        main_on = cs.cruiseState.available
+        if not main_on:
+          assert not any(icon.values())
+          if lat and cs.leftBlinker != cs.rightBlinker:
+            main_off_signal += 1
+        if dh.lane_change_state == LCS.laneChangeStarting and prev != LCS.laneChangeStarting:
+          starts[mode] += 1
+          assert main_on and icon[dh.lane_change_direction], (seed, mode)
+        prev = dh.lane_change_state
+  assert all(starts.values()) and main_off_signal, (starts, main_off_signal)
 
 
 @pytest.mark.parametrize("seed", range(3))

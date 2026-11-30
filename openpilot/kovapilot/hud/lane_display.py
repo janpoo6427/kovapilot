@@ -2,14 +2,17 @@
 
 opendbc draws them on the CAN-FD CCNC cluster while openpilot steers (hyundaicanfd.py CCNC_LANE_LINE_*, janpoo 11/29
 17:44): a lane line the model does not see gray, a seen one white, and green with the lane change icon when a lane change
-to that side would be allowed now.
+to that side would be allowed now. The LCA icon (CCNC_LCA_ICON_*, janpoo 12/01): gray line not seen, white seen but no lane
+change now, green lane change allowed now.
 
 Seen: modelV2.laneLineProbs of the line next to the car (index 1 left, 2 right) from LANE_SHOW_PROB, hidden again below
 LANE_HIDE_PROB. 0.5 is the threshold openpilot used for hudControl.left/rightLaneVisible (controlsd, lateralPlan lProb /
 rProb > 0.5) before it set them always true; the lower hide threshold keeps a line near 0.5 from blinking.
 
 Lane change allowed: the same checks as the nudge in DesireHelper.update with the KOVA lane change mode
-(steering.lane_change_mode, kovapilot/lateral/auto_lane_change.py): the mode is not off, the speed is at least the lane
+(steering.lane_change_mode, kovapilot/lateral/auto_lane_change.py): the mode is not off and the cruise MAIN is on
+(AutoLaneChange.lane_change_disabled, janpoo 2026-12-01: no lane change with the MAIN off, so the cluster LCA icon is white
+or gray then), the speed is at least the lane
 change speed, the car blind-spot monitor, the side radar and the stock rear cell see nothing on that side, and in modes 1
 and 2 the side lane is clear by every side-lane source (AutoLaneChange.side_reason). Published in modelV2.meta by modeld.
 """

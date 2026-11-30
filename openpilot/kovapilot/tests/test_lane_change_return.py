@@ -150,7 +150,8 @@ def run_return(v, y0, heading0, curvature0, width=LANE_WIDTH, rear=None, seconds
   alc = AutoLaneChange(car_params(radar=False), mode=MODE_AUTO)
   alc.vm = vm
   cs = SimpleNamespace(vEgo=v, leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0,
-                       leftBlindspot=False, rightBlindspot=False, blindspotFresh=True, brakePressed=False)
+                       leftBlindspot=False, rightBlindspot=False, blindspotFresh=True, brakePressed=False,
+                       cruiseState=SimpleNamespace(available=True))
   cc = SimpleNamespace(enabled=True, latActive=True)
   dm = SimpleNamespace(disableReason=0, alertLevel=0)
   y, psi, k_act, last = y0, heading0, curvature0, curvature0

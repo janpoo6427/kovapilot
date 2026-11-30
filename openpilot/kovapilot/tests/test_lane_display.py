@@ -105,6 +105,23 @@ def test_real_lane_change_mode_off():
   assert not lane_change_available(d.alc, d.cs, LCD.right)
 
 
+def test_real_lane_change_main_off():
+  # janpoo 2026-12-01 00:43: no lane change with the cruise MAIN off, so the icons show none (white or gray in the cluster)
+  for mode in (MODE_NUDGE, MODE_AUTO):
+    d = Drive(mode=mode)
+    d.seconds(3.0)
+    assert lane_change_available(d.alc, d.cs, LCD.left), mode
+    d.cs.cruiseState.available = False
+    d.cc.enabled = False
+    d.step()
+    assert not lane_change_available(d.alc, d.cs, LCD.left), mode
+    assert not lane_change_available(d.alc, d.cs, LCD.right), mode
+    d.cs.cruiseState.available = True  # on again (ready, not engaged)
+    d.step()
+    assert lane_change_available(d.alc, d.cs, LCD.left), mode
+    assert lane_change_available(d.alc, d.cs, LCD.right), mode
+
+
 def test_main_off_is_not_a_lateral_reason():
   # the driver MAIN off makes cruise unavailable (wrongCarMode); the LFA button still turns always-on lateral on
   assert EventName.wrongCarMode in NOT_LATERAL_EVENTS

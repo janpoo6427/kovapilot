@@ -3,6 +3,12 @@
 0 (off): openpilot does not change lanes: a turn signal does not start the stock lane change, the car
 keeps its lane and the driver changes lanes by hand.
 
+The cruise MAIN off (carState.cruiseState.available false: the driver turned the openpilot MAIN off, or the car does not
+offer cruise; janpoo 2026-12-01 00:43, 00:52) works like 0 in every mode: always-on steering keeps the car in its lane, a
+turn signal (the driver's or the nudge) starts no lane change, a pending one (preLaneChange) ends, and the cluster lane
+change icon shows no lane change (kovapilot/hud/lane_display.py reads the same lane_change_disabled). A lane change that
+has already started when the MAIN goes off is finished (decision 2 A): turning the MAIN off then is not a cancel.
+
 1 (on steering input) and 2 (automatic) start a lane change only when the side lane is clear by every side-lane source
 (side_lane_clear): the car blind-spot monitor is present, its frame is fresh and that side has been clear for
 BLINDSPOT_CLEAR_TIME (BLINDSPOT_CLEAR_TIME_NO_RADAR without radar data), the model has seen a lane there for
@@ -26,7 +32,7 @@ follow the personality) when
 
 Vehicles without a blind-spot monitor keep the stock nudge in 1 and 2 (a radar object still blocks it, below). Before the
 car has crossed into the new lane, a blind-spot warning or a radar object on the target side, braking, steering the other
-way, disengaging or a stale blind-spot frame cancels an automatic lane change and steers back to the centre of the original
+way, disengaging (not by the cruise MAIN off, above) or a stale blind-spot frame cancels an automatic lane change and steers back to the centre of the original
 lane (ReturnPath, below); once it has crossed (more than half: the car centre CROSSED_PAST past the line, or the model
 relabels the lines), the lane change is left to finish in the new lane, also when the turn signal goes off then (a turn
 signal going off never cancels a lane change, before or after crossing; janpoo 2026-11-30 21:13). A lane change the driver
@@ -740,6 +746,7 @@ class AutoLaneChange:
     self.sources = (self.blindspot, self.model_lane, self.radar, self.rear_cells)
     self.CS = None
     self.engaged = False
+    self.main_on = False  # carState.cruiseState.available (lane_change_disabled)
     self.dm_ok = False
     self.v_ego = 0.0
     self.blinker_frames = 0
@@ -797,6 +804,7 @@ class AutoLaneChange:
     self.nav_lane = self.read_nav_lane(sm, now_ns)
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
     self.engaged = bool(sm["carControl"].enabled)
+    self.main_on = bool(CS.cruiseState.available)
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, current_personality(sm))
     dm = sm["driverMonitoringState"]
     self.dm_ok = dm.disableReason != DmDisableReason.none or dm.alertLevel == log.DriverMonitoringState.AlertLevel.none
@@ -853,8 +861,9 @@ class AutoLaneChange:
 
   # ---- DesireHelper hooks
   def lane_change_disabled(self) -> bool:
-    """0 off: DesireHelper does not start the stock lane change, the car keeps its lane."""
-    return self.mode == MODE_OFF
+    """0 off or the cruise MAIN off: DesireHelper does not start the stock lane change, the car keeps its lane. One state for
+    the lane change and the cluster icon (lane_display.lane_change_available)."""
+    return self.mode == MODE_OFF or not self.main_on
 
   def judged(self) -> bool:
     """1 and 2 on cars with a blind-spot monitor: every start, the nudge included, needs side_lane_clear."""
@@ -943,7 +952,9 @@ class AutoLaneChange:
       return ""
     CS = self.CS
     if self.active_auto:
-      if not self.engaged:
+      # disengaging cancels it, except by the cruise MAIN off: a lane change already started then is finished (janpoo
+      # 2026-12-01 00:52, decision 2 A)
+      if not self.engaged and self.main_on:
         return "not_engaged"
       if CS.brakePressed:
         return "brake"

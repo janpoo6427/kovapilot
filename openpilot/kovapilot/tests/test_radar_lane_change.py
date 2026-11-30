@@ -47,7 +47,8 @@ class RadarDrive:
     self.alc = AutoLaneChange(radar_car(bsm, radar), enabled=enabled, mode=mode)
     self.dh = DesireHelper()
     self.cs = SimpleNamespace(vEgo=25.0, leftBlinker=False, rightBlinker=False, steeringPressed=False, steeringTorque=0.0,
-                              leftBlindspot=False, rightBlindspot=False, blindspotFresh=bsm, brakePressed=False)
+                              leftBlindspot=False, rightBlindspot=False, blindspotFresh=bsm, brakePressed=False,
+                              cruiseState=SimpleNamespace(available=True))
     self.cc = SimpleNamespace(enabled=True, latActive=True)
     self.dm = SimpleNamespace(disableReason=DM.DisableReason.none, alertLevel=DM.AlertLevel.none)
     self.points = []
