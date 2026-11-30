@@ -13,6 +13,9 @@ radar lane change block (kovapilot/lateral/auto_lane_change.py) and the radar cu
 Coordinates as the app frame: distanceMeters = radar dRel (front bumper to the vehicle rear), leftMeters = radar yRel
 (left positive), relativeSpeedMps = radar vRel.
 
+Confirmed non-lead crossings can be displayed outside the lane filter. Their optional motion fields describe estimated
+ground heading and speed for the renderer, while the lane field keeps the legacy values.
+
 On cars that send the stock rear cells (carState.sideCells, Hyundai CAN-FD CCNC_0x162) a car in the left or right rear
 cell is added while the cells are trusted (side_cells_trusted: stock HDA on, frames fresh; janpoo 2026-11-28 "4. 응").
 The cell distance is approximate (no speed, ends at 25.0 m), so these are marked approximate and placed simply: one
@@ -37,6 +40,7 @@ import math
 import numpy as np
 
 from openpilot.kovapilot.config.parked_setting import fresh_message
+from openpilot.kovapilot.gateway.cross_traffic import CrossTraffic
 from openpilot.kovapilot.lateral.auto_lane_change import (RADAR_HOLD_FRAMES, RADAR_TO_CAMERA, radar_object_stationary,
                                                           radar_points, rear_cell, side_cells_trusted, side_radar_objects)
 from openpilot.kovapilot.longitudinal.radar_cut_in import CUT_IN_MAX_DIST
@@ -140,9 +144,11 @@ def radar_lead_tracks(sm, now_ns) -> dict[int, bool]:
 class RadarObjects:
   def __init__(self):
     self.seen: dict[int, int] = {}  # trackId -> radarTracks messages in a row
+    self.cross_traffic = CrossTraffic()
 
   def reset(self) -> None:
     self.seen = {}
+    self.cross_traffic.reset()
 
   def __call__(self, sm, now_ns) -> list[dict] | None:
     """The `objects` list, or None to leave it out (no current, error free radar tracks, no rear cell car and no blind-spot
@@ -178,7 +184,13 @@ class RadarObjects:
 
     model = sm["modelV2"] if fresh_message(sm, now_ns, "modelV2") else None
     leads = radar_lead_tracks(sm, now_ns)
-    v_ego = sm["carState"].vEgo
+    car = sm["carState"]
+    v_ego = car.vEgo
+    yaw_rate = getattr(car, "yawRate", math.nan)
+    # A missing yaw measurement on a curve is not evidence of cross traffic.
+    if yaw_rate == 0 and abs(getattr(car, "steeringAngleDeg", 0)) > 5 and abs(v_ego) > 1:
+      yaw_rate = math.nan
+    crossings = self.cross_traffic.update(points, sm.logMonoTime["radarTracks"], v_ego, yaw_rate)
     objects = []
     for point in points:
       track_id = int(point.trackId)
@@ -186,8 +198,12 @@ class RadarObjects:
       if not (math.isfinite(d_rel) and math.isfinite(y_rel) and math.isfinite(v_rel)):
         continue
       moving = not radar_object_stationary(v_rel, v_ego)
+      crossing = crossings.get(track_id) if track_id not in leads and 0 <= d_rel <= CUT_IN_MAX_DIST and abs(y_rel) <= 18 else None
       if track_id in leads:
         lane, is_lead = LANE_EGO, leads[track_id]
+      elif crossing is not None:
+        lane = point_lane(point, model) or (LANE_LEFT if y_rel >= 0 else LANE_RIGHT)
+        is_lead, moving = False, True
       else:
         if self.seen.get(track_id, 0) < RADAR_HOLD_FRAMES or d_rel > CUT_IN_MAX_DIST or not moving:
           continue
@@ -196,5 +212,8 @@ class RadarObjects:
           continue
       objects.append({"id": track_id, "kind": "vehicle", "distanceMeters": round(d_rel, 2), "leftMeters": round(y_rel, 2),
                       "relativeSpeedMps": round(v_rel, 2), "lane": lane, "moving": moving, "isLead": is_lead})
+      if crossing is not None:
+        heading, speed = crossing
+        objects[-1].update(motionHeadingRadians=round(heading, 3), motionSpeedMps=round(speed, 2))
     objects.sort(key=lambda o: o["distanceMeters"])
     return objects
