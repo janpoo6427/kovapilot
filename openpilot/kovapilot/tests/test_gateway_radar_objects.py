@@ -3,6 +3,8 @@
 import math
 from types import SimpleNamespace
 
+import pytest
+
 from openpilot.kovapilot.gateway.radar_objects import LANE_EGO, LANE_LEFT, LANE_RIGHT, RadarObjects, point_lane
 from openpilot.kovapilot.gateway.telemetry import road_scene
 from openpilot.kovapilot.lateral.auto_lane_change import RADAR_HOLD_FRAMES, RADAR_STATIONARY_SPEED
@@ -110,6 +112,35 @@ def test_objects_on_a_lane_line_or_beyond_the_side_lane_are_not_sent():
   sm = _sm([_point(1, 15., 2.0), _point(2, 15., -1.7 - 3.5 - 1.2)])
   assert point_lane(_point(1, 15., 2.0), _model()) is None
   assert _run(RadarObjects(), sm)["objects"] == []
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_stable_crossing_is_sent_outside_lane_with_ground_heading(direction):
+  tracker = RadarObjects()
+  for frame in range(4):
+    stamp = NOW + frame * 50_000_000
+    point = _point(5, 21.0 - frame * 0.25, direction * (8.0 + frame * 0.4), -5.0)
+    sm = _sm([point], model=_model(lines=False), v_ego=5.0)
+    sm["carState"].yawRate = 0.0
+    sm.logMonoTime = dict.fromkeys(sm.logMonoTime, stamp)
+    objects = road_scene(sm, stamp, None, tracker)["objects"]
+    if frame < 3:
+      assert not objects
+  assert len(objects) == 1
+  assert objects[0]["lane"] == (LANE_LEFT if direction > 0 else LANE_RIGHT)
+  assert objects[0]["motionHeadingRadians"] == pytest.approx(direction * math.pi / 2, abs=0.001)
+  assert objects[0]["motionSpeedMps"] == pytest.approx(8.0)
+  assert not objects[0]["isLead"]
+
+
+def test_ego_rotation_does_not_turn_stationary_radar_return_into_crossing():
+  from openpilot.kovapilot.gateway.cross_traffic import CrossTraffic
+
+  tracker = CrossTraffic()
+  for frame in range(5):
+    angle = frame * 0.05 * 0.3
+    point = _point(1, 20 * math.cos(angle), -20 * math.sin(angle))
+    assert tracker.update([point], NOW + frame * 50_000_000, 0.0, 0.3) == {}
 
 
 def test_radard_leads_are_sent_at_once_marked_and_also_when_standing_or_far():
