@@ -104,12 +104,21 @@ Outermost lane (janpoo 2026-11-30): an automatic start (lane change mode 2) does
 
 ## Driving personality weights
 
-There is no separate setting for these. They follow `LongitudinalPersonality` (the comma Driving Personality, the distance button levels 1-4: aggressive, standard, relaxed, moreRelaxed); the table is `openpilot/kovapilot/config/personality_weights.py`, and standard is the behaviour before the weights existed.
+There is no separate setting for these. They follow `LongitudinalPersonality` (the comma Driving Personality, the distance button levels 1-4: aggressive, standard, relaxed, moreRelaxed); the table is `openpilot/kovapilot/config/personality_weights.py`, and standard is the behaviour before the weights existed (except the launch below, which janpoo set for every level).
 
 - Automatic lane change start delay after the turn signal: 0.7 / 1.0 / 1.3 / 1.5 s. The blind-spot clear time (1 s), the model lane check and the other start and cancel conditions do not change.
-- Following a stopped lead away (openpilot longitudinal only): aggressive and standard add nothing (the planner as it is). relaxed holds 0.3 s after the lead departure is confirmed and ramps acceleration at 0.75 m/s per s; moreRelaxed holds 0.65 s and ramps at 0.45 m/s per s. It follows the current level, also when it changes while driving.
+- Launch from a standstill (openpilot longitudinal only, janpoo 2026-11-30; `openpilot/kovapilot/longitudinal/launch_profile.py`, one state stopped, hold, ramp, done for every departure with or without a lead):
 
-The departure response requires the same continuously tracked, radar-matched lead to move away. It can hold a monitored stop or reduce positive acceleration after the normal planner permits movement. The normal stop decision, deceleration requests, driver inputs, and accelerator limits take priority. Stock ACC keeps its existing behavior.
+| Level | Start hold | Hold after a stopped lead leaves | Until the car moves | Acceleration rise | Acceleration cap (to 20 km/h) |
+|---|---|---|---|---|---|
+| 1 aggressive | 0 | none | no limit | no limit | 2.0 m/s² (as before) |
+| 2 standard | 0 | none | no limit | 1.6 m/s³ | 1.6 m/s² |
+| 3 relaxed | 0.3 s | 0.3 s | 0.4 m/s² | 1.0 m/s³ | 1.2 m/s² |
+| 4 moreRelaxed | 0.6 s | 0.65 s | 0.3 m/s² | 0.6 m/s³ | 0.9 m/s² |
+
+  The start hold counts from the moment the planner first wants to move; during the holds the stop request stays on, and while the car still stands it stays on until the command reaches the 'until the car moves' value (levels 3 and 4; levels 1 and 2 the planner's 0.1 m/s² stop line), so the car does not roll back. The car counts as moving from 0.3 m/s (the standstill flag may flicker while the wheels start to turn; that is not a new launch). A target at or under 0 for less than 0.5 s keeps the start hold running. The cap opens linearly to 2.0 m/s² between 20 and 40 km/h; the state ends at 40 km/h and starts again at the next standstill. It follows the current level, also when it changes while driving. Level 1 departs exactly as before.
+
+The launch only lowers the planner target (the minimum of the lead MPC, cruise, model and speed caps). The lead hold requires the same continuously tracked, radar-matched lead (20 m ahead, 1 m to the side) to stand still and then move away; a lost or replaced lead keeps the hold. The normal stop decision, deceleration requests, driver inputs (the pedals end it at once), and accelerator limits take priority. Stock ACC keeps its existing behavior. How the request is sent to the car (opendbc, panda, JerkUpperLimit 3.0) is unchanged.
 
 `cruise.lead_restart_response` (Off / Slow / Normal / Fast) was removed. A saved value is ignored and dropped the next time the settings are saved or initialized.
 

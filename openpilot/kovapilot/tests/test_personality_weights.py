@@ -1,5 +1,6 @@
 """Driving personality (LongitudinalPersonality, the distance button 1-4) weights: the automatic lane change start
-delay and the reaction when following a stopped lead away. Replaces the cruise.lead_restart_response setting."""
+delay and the launch from a standstill (which took over the reaction when following a stopped lead away, janpoo
+2026-11-30). Replaces the cruise.lead_restart_response setting."""
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,9 +11,10 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config import kova_params
 from openpilot.kovapilot.config.kova_params import KOVA_PARAMS_KEY, KovaParamsStore, load_bundled_catalog
-from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, LEAD_RESTART_REACTION, personality_value
+from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, LAUNCH_PROFILE, personality_value
 from openpilot.kovapilot.lateral import auto_lane_change as alc_mod
-from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation, LeadRestartResponse
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, LaunchReaction
+from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 from openpilot.kovapilot.tests.test_auto_lane_change import LCS, Drive
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.selfdrive.controls import plannerd
@@ -24,8 +26,9 @@ PERSONALITIES = (P.aggressive, P.standard, P.relaxed, P.moreRelaxed)
 
 def test_weight_tables():
   assert [LANE_CHANGE_START_DELAY_S[p] for p in PERSONALITIES] == [0.7, 1.0, 1.3, 1.5]
-  # standard is today default (no extra limit); relaxed and moreRelaxed take the old Normal / Slow reactions
-  assert [LEAD_RESTART_REACTION[p] for p in PERSONALITIES] == [None, None, (300_000_000, 0.75), (650_000_000, 0.45)]
+  # waiting on a stopped lead's departure: none for aggressive and standard, the old Normal / Slow holds for relaxed and
+  # moreRelaxed (their ramps are now the launch table, test_launch_profile.py)
+  assert [LAUNCH_PROFILE[p].lead_hold_ns for p in PERSONALITIES] == [None, None, 300_000_000, 650_000_000]
   # unknown or missing personality falls back to standard
   for value in (None, 7, -1, True, "relaxed"):
     assert personality_value(LANE_CHANGE_START_DELAY_S, value) == 1.0
@@ -110,12 +113,12 @@ def _lead(time_s, distance=6.0, speed=0.0, track_id=3):
 
 
 def _step(response, when, lead, *, allowed=True, should_stop=False, target=0.7):
-  return response.constrain(lead, allowed=allowed, standing=True, should_stop=should_stop,
+  return response.constrain(lead, allowed=allowed, standing=True, v_ego=0.0, should_stop=should_stop,
                             target_accel=target, previous_accel=0.0, now_ns=int(when * 1e9), dt=0.05)
 
 
 def test_lost_replaced_or_stale_lead_cannot_release_hold():
-  response = LeadRestartResponse((0, 1.15))
+  response = LaunchProfile(LaunchReaction(0, 0, None, 1.15, 2.0))
   _step(response, 1.0, _lead(1.0))
   assert _step(response, 1.55, _lead(1.55)) == (0.0, True)
   moving = _lead(2.0, distance=7, speed=1.0)
@@ -126,7 +129,7 @@ def test_lost_replaced_or_stale_lead_cannot_release_hold():
   assert _step(response, 3.0, _lead(3.0, distance=9, speed=1.0, track_id=4)) == (0.0, True)
   assert _step(response, 3.05, None, should_stop=True, target=-0.4) == (-0.4, True)
   assert _step(response, 3.1, None, allowed=False, should_stop=True, target=-0.3) == (-0.3, True)
-  assert not response.armed
+  assert not response.departure.armed
 
 
 def run_replay(monkeypatch, personality, *, native=True, intervention=None, change_to=None, change_at=30, stored=None):
@@ -177,8 +180,8 @@ def run_replay(monkeypatch, personality, *, native=True, intervention=None, chan
   planner_update = plannerd.LongitudinalPlanner.update
 
   def spy(self, sm, **kwargs):
-    runtime = kwargs.get("lead_restart")
-    restarts.append(None if runtime is None else (runtime.response.delay_ns, runtime.response.jerk))
+    runtime = kwargs.get("launch")
+    restarts.append(None if runtime is None else runtime.profile.reaction)
     return planner_update(self, sm, **kwargs)
 
   monkeypatch.setattr(plannerd, "Params", lambda: backend)
@@ -201,11 +204,9 @@ def launch(trace):
 
 def test_replay_personality_sets_lead_restart_reaction(monkeypatch):
   runs = {p: run_replay(monkeypatch, p) for p in PERSONALITIES}
-  # standard and aggressive: no lead restart limit at all (the planner as it is, the old default Off)
-  assert set(runs[P.standard][1]) == {None}
-  assert set(runs[P.aggressive][1]) == {None}
-  assert set(runs[P.relaxed][1]) == {(300_000_000, 0.75)}
-  assert set(runs[P.moreRelaxed][1]) == {(650_000_000, 0.45)}
+  # every level gets its launch reaction; aggressive and standard do not wait on the lead (the old default Off)
+  for p in PERSONALITIES:
+    assert set(runs[p][1]) == {LAUNCH_PROFILE[p]}
   launches = {p: launch(trace) for p, (trace, _) in runs.items()}
   assert launches[P.aggressive] <= launches[P.standard] < launches[P.relaxed] < launches[P.moreRelaxed]
 
@@ -219,15 +220,16 @@ def test_old_saved_setting_is_ignored(monkeypatch):
 def test_personality_change_while_stopped_follows_new_level(monkeypatch):
   # moreRelaxed then the distance button to standard before the lead leaves: departs like standard
   trace, restarts = run_replay(monkeypatch, P.moreRelaxed, change_to=P.standard, change_at=20)
-  assert restarts[-1] is None
+  assert restarts[-1] == LAUNCH_PROFILE[P.standard]
   assert launch(trace) == launch(run_replay(monkeypatch, P.standard)[0])
   # standard to moreRelaxed while stopped: the hold and ramp of moreRelaxed
   trace, restarts = run_replay(monkeypatch, P.standard, change_to=P.moreRelaxed, change_at=10)
-  assert restarts[-1] == (650_000_000, 0.45)
+  assert restarts[-1] == LAUNCH_PROFILE[P.moreRelaxed]
   assert launch(trace) == launch(run_replay(monkeypatch, P.moreRelaxed)[0])
-  # moreRelaxed held after the lead left, then standard: released at once, not later than staying on moreRelaxed
+  # moreRelaxed held after the lead left, then standard: released at once (frame 30 rises to 0.08 m/s^2 at the standard
+  # 1.6 m/s^3 with the stop request kept under the 0.1 m/s^2 stop line, the next frame goes), earlier than moreRelaxed
   trace, _ = run_replay(monkeypatch, P.moreRelaxed, change_to=P.standard, change_at=30)
-  assert launch(trace) == 30 < launch(run_replay(monkeypatch, P.moreRelaxed)[0])
+  assert launch(trace) == 31 < launch(run_replay(monkeypatch, P.moreRelaxed)[0])
 
 
 def test_stock_longitudinal_ignores_personality_weight(monkeypatch):

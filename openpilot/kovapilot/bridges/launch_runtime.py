@@ -1,25 +1,23 @@
 from math import isfinite
 
 from openpilot.kovapilot.config.parked_setting import fresh_message
-from openpilot.kovapilot.config.personality_weights import LEAD_RESTART_REACTION, personality_value
-from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation, LeadRestartResponse
+from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, personality_value
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile
+from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 
 
-class LeadRestartRuntime:
+class LaunchRuntime:
+  """The launch from a standstill (kovapilot/longitudinal/launch_profile.py) in plannerd: follows the driving
+  personality every frame, and is allowed only while openpilot longitudinal drives in Drive without driver pedals."""
   def __init__(self):
-    self.response: LeadRestartResponse | None = None
+    self.profile: LaunchProfile | None = None
 
-  def select(self, personality) -> bool:
-    """Follow the driving personality. False: no lead restart limit for it (the planner as it is); the departure
-    state starts over the next time a personality with a reaction is selected."""
-    reaction = personality_value(LEAD_RESTART_REACTION, personality)
-    if reaction is None:
-      self.response = None
-    elif self.response is None:
-      self.response = LeadRestartResponse(reaction)
+  def select(self, personality) -> None:
+    reaction = personality_value(LAUNCH_PROFILE, personality)
+    if self.profile is None:
+      self.profile = LaunchProfile(reaction)
     else:
-      self.response.set_reaction(reaction)
-    return self.response is not None
+      self.profile.set_reaction(reaction)
 
   @staticmethod
   def _observation(sm, now_ns: int) -> LeadObservation | None:
@@ -37,6 +35,8 @@ class LeadRestartRuntime:
 
   def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
                 previous_accel: float, dt: float) -> tuple[float, bool]:
+    if self.profile is None:
+      self.select(sm["selfdriveState"].personality)
     state, control = sm["carState"], sm["carControl"]
     manual_resume = any(button.pressed and str(button.type) in ("accelCruise", "resumeCruise", "setCruise") for button in state.buttonEvents)
     allowed = (
@@ -46,7 +46,7 @@ class LeadRestartRuntime:
       and not (state.brakePressed or state.regenBraking or state.parkingBrake or state.brakeHoldActive or state.gasPressed or state.accFaulted or manual_resume)
     )
     standing = state.standstill and abs(state.vEgo) < 0.1
-    return self.response.constrain(
-      self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing,
+    return self.profile.constrain(
+      self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
     )

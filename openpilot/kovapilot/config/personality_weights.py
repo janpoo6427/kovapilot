@@ -4,6 +4,7 @@ standard is the behaviour before these weights existed. Safety conditions (the b
 lane check, panda limits) do not follow the personality and are not here."""
 from openpilot.cereal import log
 from openpilot.kovapilot.config.longitudinal_personality import DEFAULT_PERSONALITY, VALID_PERSONALITIES
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchReaction
 
 P = log.LongitudinalPersonality
 
@@ -15,16 +16,17 @@ LANE_CHANGE_START_DELAY_S = {
   P.moreRelaxed: 1.5,
 }
 
-# Following a stopped lead away (openpilot longitudinal): (hold after the departure is confirmed, ns; acceleration
-# ramp, m/s^3), see kovapilot/longitudinal/lead_restart.py. None adds no limit: the planner as it is, which was the
-# default of the removed cruise.lead_restart_response (Off). The limit can only make a departure later and softer,
-# so aggressive stays on the planner as it is (its shorter following time already departs earlier). relaxed and
-# moreRelaxed use the old Normal (2) and Slow (1) reactions.
-LEAD_RESTART_REACTION = {
-  P.aggressive: None,
-  P.standard: None,
-  P.relaxed: (300_000_000, 0.75),
-  P.moreRelaxed: (650_000_000, 0.45),
+# Launch from a standstill (openpilot longitudinal, janpoo 2026-11-30 "1 departs at once, 4 slowly"), see
+# kovapilot/longitudinal/launch_profile.py: (start hold after the planner wants to move, ns; hold after a stopped
+# lead's confirmed departure, ns or None; acceleration until the car moves, m/s^2 or None; acceleration rise, m/s^3 or
+# None; acceleration cap below 20 km/h, m/s^2, opened to ACCEL_MAX at 40 km/h). It only lowers the planner target, so
+# aggressive (no limits, cap ACCEL_MAX) departs exactly as before. The lead holds are those of the former lead restart
+# response (relaxed 0.3 s, moreRelaxed 0.65 s; aggressive and standard none).
+LAUNCH_PROFILE = {
+  P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0),
+  P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.6, accel_cap=1.6),
+  P.relaxed: LaunchReaction(start_hold_ns=300_000_000, lead_hold_ns=300_000_000, creep_accel=0.4, jerk=1.0, accel_cap=1.2),
+  P.moreRelaxed: LaunchReaction(start_hold_ns=600_000_000, lead_hold_ns=650_000_000, creep_accel=0.3, jerk=0.6, accel_cap=0.9),
 }
 
 

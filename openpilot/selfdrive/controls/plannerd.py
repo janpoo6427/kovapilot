@@ -11,7 +11,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_
                                                       ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, camera_cruise_speed,
                                                       read_profiles)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
-from openpilot.kovapilot.bridges.lead_restart_runtime import LeadRestartRuntime
+from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
@@ -72,9 +72,9 @@ def main():
   _report_curve_setting(False, curve_supported, NAV_TURN_SLOWDOWN_KEY)
   curve_limits = CurveLimits(decel_mps2=-A_CRUISE_MIN, jerk_mps3=min(J_CRUISE_VALS), response_s=CRUISE_ACCEL_RESPONSE_TIME + delay,
                              min_turn_speed_mps=MIN_MOVING_SPEED_MPS)
-  restart_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
-  # Following a stopped lead away follows the driving personality (kovapilot/config/personality_weights.py).
-  lead_restart_runtime = LeadRestartRuntime() if restart_supported else None
+  launch_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
+  # The launch from a standstill (with or without a lead) follows the driving personality (kovapilot/config/personality_weights.py).
+  launch_runtime = LaunchRuntime() if launch_supported else None
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
@@ -83,8 +83,8 @@ def main():
     sm.update()
     if sm.updated['modelV2']:
       now_ns = time.monotonic_ns()
-      lead_restart = (lead_restart_runtime if lead_restart_runtime is not None and
-                      lead_restart_runtime.select(sm["selfdriveState"].personality) else None)
+      if launch_runtime is not None:
+        launch_runtime.select(sm["selfdriveState"].personality)
       if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns)) is not None:
         curve = CurveRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True)
@@ -142,7 +142,7 @@ def main():
         else:
           curve.invalidate()
       longitudinal_planner.update(sm, camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,
-                                  curve_speed_cap=curve_cap, curve_eligible=curve_eligible, lead_restart=lead_restart, now_ns=now_ns,
+                                  curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,
                                   camera_decel_mps2=camera.cap_decel_mps2 if camera is not None else None,
                                   road_limit_speed_cap=road_limit_cap,
                                   road_limit_eligible=road_limit is not None and cruise_speed is not None,
