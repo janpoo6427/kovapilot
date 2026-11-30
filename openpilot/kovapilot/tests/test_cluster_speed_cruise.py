@@ -9,6 +9,7 @@ import pytest
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.gateway.telemetry import road_scene
 from openpilot.kovapilot.longitudinal.cluster_speed import ClusterSpeedRatio, cluster_speed
 from openpilot.kovapilot.longitudinal.cruise_accelerator_sync import MIN_PRESS_SAMPLES
@@ -30,6 +31,7 @@ def make_car(monkeypatch, *, pcm=False):
   instance.CP = car.CarParams(openpilotLongitudinalControl=True, pcmCruise=pcm)
   instance.v_cruise_helper = VCruiseHelper(instance.CP)
   instance.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(instance.v_cruise_helper)
+  instance.resume_set_speed = ResumeSetSpeed()
   instance.cruise_sync_settings = (True, False, False)
   instance.is_metric = True
   instance.can_rcv_cum_timeout_counter = 0

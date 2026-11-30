@@ -12,6 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
@@ -181,6 +182,7 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(self.v_cruise_helper)
+    self.resume_set_speed = ResumeSetSpeed()
     self.kova_params = KovaParamsStore(ParamsKovaParamsBackend(self.params))
     self._read_cruise_sync_settings(starting=True)
     if not REPLAY:
@@ -223,8 +225,14 @@ class Car:
     self.v_cruise_helper.update_v_cruise(CS, CC.enabled, is_metric)
     if CC.enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
+      # KOVA: the set speed before this step (kept while disengaged) for resume_set_speed
+      kept_kph = self.v_cruise_helper.v_cruise_kph_last
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
-      self.cruise_accelerator_sync.initialize_on_accelerator(self.CS_prev, is_metric)
+      # KOVA: brake release, accelerator and RES set the speed like carrot (janpoo 11/30 19:09)
+      self.resume_set_speed.initialize(self.CS_prev, self.v_cruise_helper, kept_kph=kept_kph,
+                                       accelerator_alone=self.cruise_accelerator_sync.accelerator_alone(self.CS_prev),
+                                       is_metric=is_metric)
+    self.resume_set_speed.update(CS)
 
     self._update_cruise_accelerator_sync(CS, CC, can_rcv_valid, is_metric)
 

@@ -8,6 +8,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.kova_params import (
   CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, KOVA_PARAMS_KEY, KovaParamsStore, KovaParamsValidationError, ParamsKovaParamsBackend,
 )
@@ -23,6 +24,7 @@ def test_card_publishes_synced_setpoints_only_on_valid_release(monkeypatch, bloc
   instance.v_cruise_helper = VCruiseHelper(instance.CP)
   instance.v_cruise_helper.initialize_v_cruise(car.CarState(), 80)
   instance.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(instance.v_cruise_helper)
+  instance.resume_set_speed = ResumeSetSpeed()
   instance.cruise_sync_settings = (True, False, False)
   instance.is_metric = True
   instance.can_rcv_cum_timeout_counter = 0
@@ -126,6 +128,7 @@ def test_card_publishes_the_set_speed_while_the_pedal_is_held(monkeypatch):
   instance.v_cruise_helper = VCruiseHelper(instance.CP)
   instance.v_cruise_helper.initialize_v_cruise(car.CarState(), 60)
   instance.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(instance.v_cruise_helper)
+  instance.resume_set_speed = ResumeSetSpeed()
   instance.cruise_sync_settings = (True, False, False)
   instance.is_metric = True
   instance.can_rcv_cum_timeout_counter = 0

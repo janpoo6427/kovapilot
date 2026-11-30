@@ -8,6 +8,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config import auto_engage_settings
 from openpilot.kovapilot.longitudinal.cruise_accelerator_sync import MIN_PRESS_SAMPLES
 from openpilot.kovapilot.tests.test_auto_engage import _runtime
@@ -147,9 +148,10 @@ def test_lfa_turning_always_on_lateral_on_keeps_waiting_and_off_locks(monkeypatc
 
 
 def card_setup(*, is_metric=True):
-  # card order: update_v_cruise, initialize_v_cruise and initialize_on_accelerator on the engaging step, then the bridge
+  # card order: update_v_cruise, initialize_v_cruise and resume_set_speed on the engaging step, then the bridge
   helper = VCruiseHelper(car.CarParams(pcmCruise=False, openpilotLongitudinalControl=True))
   bridge = CruiseAcceleratorSyncBridge(helper)
+  resume = ResumeSetSpeed()
   state = {"enabled_prev": False, "cs_prev": None}
 
   def step(speed_kph, pressed, *, enabled=True, buttons=()):
@@ -159,8 +161,11 @@ def card_setup(*, is_metric=True):
     CC = car.CarControl.new_message(enabled=enabled, longActive=enabled and not pressed)
     helper.update_v_cruise(CS, CC.enabled, is_metric=is_metric)
     if enabled and not state["enabled_prev"]:
+      kept_kph = helper.v_cruise_kph_last
       helper.initialize_v_cruise(state["cs_prev"], V_CRUISE_INITIAL)
-      bridge.initialize_on_accelerator(state["cs_prev"], is_metric)
+      resume.initialize(state["cs_prev"], helper, kept_kph=kept_kph, accelerator_alone=bridge.accelerator_alone(state["cs_prev"]),
+                        is_metric=is_metric)
+    resume.update(CS)
     bridge.update(CS, CC, inputs_valid=True, cruise_engaged=enabled and state["enabled_prev"], enabled=True,
                   stock_shadow=False, disengage_on_accelerator=False, is_metric=is_metric)
     state["enabled_prev"] = enabled

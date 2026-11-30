@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.selfdrive.car import card
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 
@@ -14,6 +15,7 @@ def test_card_set_speed_follows_the_press_that_engaged(monkeypatch):
   instance.CP = car.CarParams(openpilotLongitudinalControl=True)
   instance.v_cruise_helper = VCruiseHelper(instance.CP)
   instance.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(instance.v_cruise_helper)
+  instance.resume_set_speed = ResumeSetSpeed()
   instance.cruise_sync_settings = (True, False, False)
   instance.is_metric = True
   instance.initial_cruise_speed = 40
