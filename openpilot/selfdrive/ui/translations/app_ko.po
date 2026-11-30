@@ -93,8 +93,8 @@ msgid "Are you sure you want to uninstall?"
 msgstr "정말 제거하시겠습니까?"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
-msgid "Auto Cruise Getting Ready"
-msgstr "자동 크루즈 준비 중"
+msgid "Getting Ready"
+msgstr "준비 중"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 #: openpilot/system/ui/widgets/network.py

@@ -579,6 +579,7 @@ class SelfdriveD:
       ss.alwaysOnLateralEngaged = self.always_lateral.engaged
       ss.alwaysOnLateralActive = self.always_lateral.active
       ss.alwaysOnLateralDriverOff = self.always_lateral.driver_off
+    ss.kovaPreparing = self.auto_engage is not None and self.auto_engage.preparing
 
     ss.alertText1 = self.AM.current_alert.alert_text_1
     ss.alertText2 = self.AM.current_alert.alert_text_2
@@ -609,9 +610,9 @@ class SelfdriveD:
       lateral_engaged=self.always_lateral is not None and self.always_lateral.engaged,
     ):
       self.events.add(EventName.buttonEnable)
-    # KOVA: the automatic cruise waits for comma to finish starting up (janpoo 11/30 07:52)
+    # KOVA: comma is getting ready after ignition until it can engage (janpoo 11/30 08:45)
     if self.auto_engage is not None and self.auto_engage.preparing:
-      self.events.add(EventName.autoCruisePreparing)
+      self.events.add(EventName.commaPreparing)
     was_enabled = self.enabled
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)

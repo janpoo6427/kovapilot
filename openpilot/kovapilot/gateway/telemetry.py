@@ -79,6 +79,10 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
     scene["setSpeedMps"] = car.vCruiseCluster / 3.6
   if fresh_message(sm, now_ns, "selfdriveState"):
     scene["engaged"] = sm["selfdriveState"].enabled
+    # comma is getting ready after ignition until it can engage (janpoo 11/30 08:45); kovalink shows "준비 중".
+    # Sent only while true: the app reads a missing field as not preparing (also from older kovapilot).
+    if getattr(sm["selfdriveState"], "kovaPreparing", False):
+      scene["preparing"] = True
   if fresh_message(sm, now_ns, "modelV2"):
     scene.update(_model_fields(sm["modelV2"]))
   if _fresh(sm, now_ns, "kovaNavigation", NAVIGATION_FRESH_NS):

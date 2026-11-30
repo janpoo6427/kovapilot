@@ -134,7 +134,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     alwaysLateralDisengaged @107;
     alwaysLateralUnavailable @108;
     autoLaneChange @109;
-    autoCruisePreparing @110;
+    commaPreparing @110;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -849,6 +849,9 @@ struct SelfdriveState {
   # KOVA: the driver turned the steering off with the LFA button, also while cruise is engaged (cruise then drives without
   # steering), until the next LFA press (janpoo 11/29 22:06)
   alwaysOnLateralDriverOff @17 :Bool;
+  # KOVA: comma is getting ready after ignition, until it can engage (kovapilot bridges/auto_engage_runtime.py
+  # CommaStartUp, janpoo 11/30 08:45); the link shows it
+  kovaPreparing @18 :Bool;
 
   # KOVA distance button levels: 3, or 4 once the car reported its own cruise gap level 4 (carState.pcmCruiseGap)
   personalityLevels @16 :UInt8;

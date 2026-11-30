@@ -31,7 +31,7 @@ ALERT_HEIGHTS = {
 SELFDRIVE_STATE_TIMEOUT = 5  # Seconds
 # KOVA: selfdrived alerts shown in the UI language (the texts are in translations/app_*.po)
 TRANSLATED_ALERT_EVENTS = {
-  "autoCruisePreparing": (tr_noop("Auto Cruise Getting Ready"),),
+  "commaPreparing": (tr_noop("Getting Ready"),),
 }
 SELFDRIVE_UNRESPONSIVE_TIMEOUT = 10  # Seconds
 

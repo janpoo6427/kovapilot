@@ -4,7 +4,8 @@ Decision 1: a press before the system is ready starts the moment it is, with the
 Decision 2: the accelerator release starts too, like pedal resume (no 20 s wait after Drive for this first start).
 While the waiting start cannot come because comma is still starting up after ignition (selfdrived not initialized,
 panda safety not set, services the start needs not fresh yet, plus the 1 s the start needs), the status is "preparing"
-and selfdrived shows autoCruisePreparing: small, no sound, gone once the start-up is over or openpilot engages.
+and selfdrived shows commaPreparing: small, no sound, gone once the start-up is over or openpilot engages. Since
+janpoo 11/30 08:45 the alert is comma-wide (test_comma_preparing.py); the "preparing" status stays the start's.
 7b4 (11/30): D 2.85 s, first press 3.86 s, panda safety 8.45 s, plan valid 14.0 s, pedal held 14.41 to 21.91 s.
 """
 from openpilot.cereal import log
@@ -19,7 +20,7 @@ GAS = EN.gasPressedOverride
 
 
 def _preparing(runtime):
-  return EN.autoCruisePreparing in runtime.sd.events.names
+  return EN.commaPreparing in runtime.sd.events.names
 
 
 def _ignition_in_drive(runtime, *, booting_steps=30):
@@ -153,11 +154,14 @@ def test_release_start_keeps_the_entry_blocks(monkeypatch, tmp_path):
       assert not runtime.step(), block
 
 
-def test_no_preparing_when_off_locked_or_engaged(monkeypatch, tmp_path):
+def test_preparing_also_when_off_locked_or_stock(monkeypatch, tmp_path):
+  # Intent changed (janpoo 11/30 08:45 "준비중 표시는 꼭 자동 크루즈만이 아니라 콤마 자체가 기능을 제공하기 전까지"):
+  # before, the alert came only for a waiting automatic start; now comma shows it until it can engage, whatever the
+  # automatic cruise. The start's own status still says what the start does (off, manualRequired).
   (tmp_path / "off").mkdir()
   runtime = _runtime(monkeypatch, tmp_path / "off", requested=False)
   _ignition_in_drive(runtime)
-  assert not _preparing(runtime)
+  assert _preparing(runtime)
   assert _status() == ("off", "off")
 
   (tmp_path / "cancel").mkdir()
@@ -168,20 +172,20 @@ def test_no_preparing_when_off_locked_or_engaged(monkeypatch, tmp_path):
   runtime.cs.buttonEvents = []
   for _ in range(5):
     assert not runtime.step()
-    assert not _preparing(runtime)
+    assert _preparing(runtime)
   assert _status() == ("manualRequired", "manualRequired")
 
   (tmp_path / "stock").mkdir()
   runtime = _runtime(monkeypatch, tmp_path / "stock", stock=True)
   _ignition_in_drive(runtime)
-  assert not _preparing(runtime)
+  assert _preparing(runtime)
 
 
 def test_preparing_alert_is_quiet_small_and_lowest():
-  alert = EVENTS[EN.autoCruisePreparing][ET.PERMANENT]
+  alert = EVENTS[EN.commaPreparing][ET.PERMANENT]
   assert alert.audible_alert == AudibleAlert.none
   assert alert.alert_size == log.SelfdriveState.AlertSize.small
   assert alert.priority == Priority.LOWEST
-  assert alert.alert_text_1 == "Auto Cruise Getting Ready"
+  assert alert.alert_text_1 == "Getting Ready"
   assert alert.duration <= int(0.2 / DT_CTRL)
-  assert set(EVENTS[EN.autoCruisePreparing]) == {ET.PERMANENT}
+  assert set(EVENTS[EN.commaPreparing]) == {ET.PERMANENT}
