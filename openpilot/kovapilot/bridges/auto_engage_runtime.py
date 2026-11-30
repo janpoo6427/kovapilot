@@ -7,10 +7,12 @@ from openpilot.common.constants import CV
 from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
 from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
+from openpilot.kovapilot.engagement.main_cruise import MainCruiseInputs, MainCruiseStart
 from openpilot.kovapilot.engagement.pedal_resume import (PedalResume, PedalResumeInputs, accelerator_start_allowed,
                                                          steering_blocks)
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
 from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
+from opendbc.car.hyundai.stock_hda_sync import driver_main_off_supported
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.selfdrived.events import ET, EVENT_NAME, EVENTS, AudibleAlert
 
@@ -21,6 +23,8 @@ ButtonType = car.CarState.ButtonEvent.Type
 # always-on lateral off. LFA turning always-on lateral on keeps the start waiting (janpoo 11/27 23:12).
 MANUAL_SELECTION_BUTTONS = (ButtonType.cancel, ButtonType.mainCruise)
 SET_RESUME_BUTTONS = (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise)
+# another button in a MAIN press: the press is not a plain MAIN start
+MAIN_START_OTHER_BUTTONS = SET_RESUME_BUTTONS + (ButtonType.cancel, ButtonType.gapAdjustCruise, ButtonType.lkas)
 ENTRY_BLOCKING_EVENTS = (ET.NO_ENTRY, ET.SOFT_DISABLE, ET.IMMEDIATE_DISABLE, ET.USER_DISABLE)
 # the automatic start is made at the accelerator press, so the press itself does not block it
 ACCELERATOR_OVERRIDE = log.OnroadEvent.EventName.gasPressedOverride
@@ -157,6 +161,9 @@ class AutoEngageRuntime:
     self.next_preference_read = 0
     # pedal resume: re-engage on the driver's brake release or accelerator press (panda ALT_EXP_PEDAL_RESUME)
     self.pedal = PedalResume() if self.supported and pedal_resume_enabled(cp) else None
+    # MAIN start (janpoo 11/29 19:50): the driver MAIN press turns openpilot cruise on, on the cars where carstate tells a
+    # MAIN off press (driver_main_off) and panda allows the driver MAIN press with the same flag (angle steering)
+    self.main = MainCruiseStart() if self.pedal is not None and driver_main_off_supported(cp) else None
     self.disengage_on_accelerator = False
     # panda ran the safety of these CarParams with valid rx checks in this session (see _update_supported)
     self.panda_ready = False
@@ -216,6 +223,7 @@ class AutoEngageRuntime:
 
     request = False
     pedal_request = self.pedal is not None and self._update_pedal(cs, sm, events, initialized, enabled, now_ns)
+    main_request = self.main is not None and self._update_main(cs, sm, events, initialized, enabled, now_ns)
     if self.stock:
       controls = sm["carControl"]
       fresh = fresh_message(sm, now_ns, "carControl")
@@ -227,7 +235,7 @@ class AutoEngageRuntime:
       status = ("off", "off")
     else:
       request, status = self._update_supported(cs, sm, events, initialized, enabled, now_ns, lateral_engaged)
-      request = request or pedal_request
+      request = request or pedal_request or main_request
       if self.pedal is not None and not enabled and status == ("manualRequired", "manualRequired") and self.pedal.waiting():
         status = ("waiting", "waiting")
     # comma-wide, also with the automatic cruise off, locked or unsupported (janpoo 11/30 08:45); gone at the engagement
@@ -258,11 +266,26 @@ class AutoEngageRuntime:
       comma_ready=self.startup.ready,
     ))
 
+  def _update_main(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
+    authority = fresh_message(sm, now_ns, "pandaStates") and has_control_authority(self.cp, sm["pandaStates"])
+    entry_ok = initialized and cs.canValid and not any(events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
+    return self.main.update(MainCruiseInputs(
+      now_ns=now_ns, enabled=enabled, driving=cs.gearShifter == car.CarState.GearShifter.drive and cs.canValid,
+      cruise_available=cs.cruiseState.available, brake_pressed=cs.brakePressed, hold=cs.brakeHoldActive or cs.parkingBrake,
+      main_pressed=any(button.type == ButtonType.mainCruise and button.pressed for button in cs.buttonEvents),
+      main_released=any(button.type == ButtonType.mainCruise and not button.pressed for button in cs.buttonEvents),
+      other_button=any(button.type in MAIN_START_OTHER_BUTTONS and button.pressed for button in cs.buttonEvents),
+      authority=authority, entry_ok=entry_ok, comma_ready=self.startup.ready,
+    ))
+
   def _update_supported(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int,
                         lateral_engaged: bool) -> tuple[bool, tuple[str, str]]:
     driving = cs.gearShifter == car.CarState.GearShifter.drive
     # lateral_engaged: always-on lateral before this step, so an LFA press now turns it off
-    manual_selection = any(button.type in MANUAL_SELECTION_BUTTONS or (button.type == ButtonType.lkas and lateral_engaged)
+    # a MAIN press that turns the cruise on (MAIN start) is not the driver turning it off
+    main_on = self.main is not None and self.main.on_event
+    manual_selection = any((button.type in MANUAL_SELECTION_BUTTONS and not (main_on and button.type == ButtonType.mainCruise)) or
+                           (button.type == ButtonType.lkas and lateral_engaged)
                            for button in cs.buttonEvents)
     # driver monitoring is not looked at (janpoo 11/28 00:23): neither its state nor its messages; what selfdrived
     # itself raises from it (tooDistracted NO_ENTRY when monitoring is on) still blocks like a manual start
