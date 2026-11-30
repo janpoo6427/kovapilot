@@ -99,7 +99,7 @@ def main() -> None:
                       # Any vehicle state (janpoo6427 2026-11-30); the app asks
                       # to restart only in Park or offroad.
                       apply_allowed=link_updater_idle, parked=parked_or_offroad,
-                      enqueue=partial(link_switch.spawn, BASEDIR)),
+                      enqueue=partial(link_switch.spawn, BASEDIR), pin=partial(link_switch.read_pin, BASEDIR)),
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),

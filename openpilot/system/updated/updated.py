@@ -29,6 +29,20 @@ FINALIZED = os.path.join(STAGING_ROOT, "finalized")
 
 OVERLAY_INIT = Path(os.path.join(BASEDIR, ".overlay_init"))
 
+
+def kova_link_pin():
+  """(commit, branch) KovaLink pinned the folder to, or None (janpoo6427 2026-11-30, decision B).
+
+  A commit picked from KovaLink that is not the head of its branch stays until
+  KovaLink picks the head again: nothing is downloaded or swapped in meanwhile.
+  """
+  try:
+    from openpilot.kovapilot.gateway.link_switch import read_pin
+    return read_pin(BASEDIR)
+  except Exception:
+    cloudlog.exception("could not read the KovaLink pin")
+    return None
+
 # do not allow to engage after this many hours onroad and this many routes
 HOURS_NO_CONNECTIVITY_MAX = 27
 ROUTES_NO_CONNECTIVITY_MAX = 84
@@ -198,6 +212,10 @@ def finalize_update() -> None:
   except subprocess.CalledProcessError:
     cloudlog.exception(f"Failed git cleanup, took {time.monotonic() - t:.3f} s")
 
+  if kova_link_pin() is not None:
+    # KovaLink pinned an older commit while this was downloading.
+    cloudlog.info("pinned by KovaLink, not marking the overlay update ready")
+    return
   set_consistent_flag(True)
   cloudlog.info("done finalizing overlay")
 
@@ -276,7 +294,7 @@ class Updater:
     self.params.put("UpdateFailedCount", failed_count, block=True)
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
+    self.params.put_bool("UpdaterFetchAvailable", self.update_available and kova_link_pin() is None, block=True)
     if len(self.branches):
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 
@@ -466,21 +484,27 @@ def main() -> None:
 
         update_failed_count += 1
 
-        # check for update
-        params.put("UpdaterState", "checking...", block=True)
-        updater.check_for_update()
-
-        # download update
-        last_fetch = params.get("UpdaterLastFetchTime")
-        timed_out = last_fetch is None or (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - last_fetch > datetime.timedelta(days=3))
-        user_requested_fetch = wait_helper.user_request == UserRequest.FETCH
-        if params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
-          cloudlog.info("skipping fetch, connection metered")
-        elif wait_helper.user_request == UserRequest.CHECK:
-          cloudlog.info("skipping fetch, only checking")
+        pin = kova_link_pin()
+        if pin is not None:
+          # janpoo6427 2026-11-30 (decision B): no download and no swap while pinned.
+          cloudlog.info(f"skipping update, pinned by KovaLink to {pin[1]} ({pin[0][:9]})")
+          set_consistent_flag(False)
         else:
-          updater.fetch_update()
-          write_time_to_param(params, "UpdaterLastFetchTime")
+          # check for update
+          params.put("UpdaterState", "checking...", block=True)
+          updater.check_for_update()
+
+          # download update
+          last_fetch = params.get("UpdaterLastFetchTime")
+          timed_out = last_fetch is None or (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - last_fetch > datetime.timedelta(days=3))
+          user_requested_fetch = wait_helper.user_request == UserRequest.FETCH
+          if params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
+            cloudlog.info("skipping fetch, connection metered")
+          elif wait_helper.user_request == UserRequest.CHECK:
+            cloudlog.info("skipping fetch, only checking")
+          else:
+            updater.fetch_update()
+            write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
       except subprocess.CalledProcessError as e:
         cloudlog.event(

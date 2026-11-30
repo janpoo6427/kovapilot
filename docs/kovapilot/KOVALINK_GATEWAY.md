@@ -226,6 +226,21 @@ gateway restarts. There is no download beside the checkout and no backup:
 4. set `UpdaterTargetBranch` so the overlay updater does not stage the previous
    branch before the restart.
 
+Pin (janpoo6427 2026-11-30, decision B): a commit that is not the head of its
+origin branch when it is picked (`reset` to an older commit; `switch` and the
+head are never pinned) is written to `<git dir>/kova_link/pinned`
+(`<commit> <branch>`). While the folder runs that commit the overlay updater
+neither checks nor downloads (`skipping update, pinned by KovaLink`), does not
+mark a download that finished meanwhile ready, and the launch script does not
+swap in `finalized` (`kova_link_pin`). Picking the head of a branch removes the
+pin; a change by hand (another HEAD) ends it too. Every change, pinned or not,
+first drops an overlay update downloaded before it (removes
+`finalized/.overlay_consistent`, `UpdateAvailable` false). The pin before the
+first change is kept with `previous` (`previous_pin`, `-` = none) and a
+rollback restores it. The status reports `pinned` (`{commit, branch}` or
+null); plans report `pins` and `pinHonored` (false: that commit's own updater
+and launch script do not know the pin, so it is updated as before).
+
 The status `maintenance` reports `queued` (changing now), `staged` (changed;
 the comma runs it after a restart), `verifying` (started after a change),
 `installed`, `failed` with `reason`, or `rolledBack` with `reason`

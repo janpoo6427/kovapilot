@@ -25,6 +25,9 @@ DIRTY_NAMES = 20
 # The launch script of a commit that goes back by itself when it does not
 # build or come up after a change.
 GUARD_MARK = "kova_link_guard"
+# The launch script of a commit that keeps a pin from KovaLink (an older commit
+# is not replaced by the overlay update, janpoo6427 2026-11-30 decision B).
+PIN_MARK = "kova_link_pin"
 
 
 class GitFetchError(OSError):
@@ -45,10 +48,12 @@ class GitMutationDisabled(GitApplyBlocked):
 
 class GitRepository:
   def __init__(self, path, updater_state=lambda: None, *, maintenance_state=lambda: None,
-               apply_allowed=lambda: False, parked=lambda: False, enqueue=None):
+               apply_allowed=lambda: False, parked=lambda: False, enqueue=None, pin=lambda: None):
     self.path = path
     self.updater_state = updater_state
     self.maintenance_state = maintenance_state
+    # (commit, branch) the folder is pinned to, or None (link_switch.read_pin).
+    self.pin = pin
     # Updater idle and updates on; no vehicle condition (janpoo6427 2026-11-30).
     self.apply_allowed = apply_allowed
     # Stopped in Park with openpilot released, or offroad: the app asks to
@@ -101,6 +106,7 @@ class GitRepository:
   def status(self, authorized=False):
     pending = describe_request(self.maintenance_state())
     enabled = self.can_apply(authorized)
+    pin = self.pin()
     return {
       **self._head(self.run),
       "upstream": self.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False).strip() or None,
@@ -111,6 +117,8 @@ class GitRepository:
       "pullEnabled": enabled,
       "inPlace": True,
       "parked": bool(self.parked()),
+      # An older commit picked from KovaLink: no automatic update until the head is picked again.
+      "pinned": {"commit": pin[0], "branch": pin[1]} if pin else None,
       "maintenance": pending,
       **({"dirty": True, "dirtyKnown": False} if self.pending() else self._worktree(self.run)),
     }
@@ -179,6 +187,11 @@ class GitRepository:
             # False: that commit does not go back by itself when it does not
             # come up, and has no in-place change from KovaLink.
             "guarded": GUARD_MARK in launcher,
+            # True: not the head of the branch, so the automatic update stops
+            # until the head is picked again; pinHonored false: that commit's
+            # own updater does not know the pin and updates it.
+            "pins": not switch and commit != branch_head,
+            "pinHonored": PIN_MARK in launcher,
             **({"dirty": True, "dirtyKnown": False} if self.pending() else self._worktree(run))}
     plan["changedFileCount"] = changed.count("\0")
     plan["planDigest"] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()

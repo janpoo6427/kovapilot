@@ -36,6 +36,16 @@ function launch {
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
 
+  local kova_link_dir kova_link_pin="" kova_link_pin_commit=""
+  kova_link_dir="$(git -C "$DIR" rev-parse --absolute-git-dir 2>/dev/null)/kova_link"
+  # kova_link_pin: KovaLink picked a commit that is not the head of its branch
+  # (janpoo6427 2026-11-30, decision B). While the folder runs that commit no
+  # overlay update is swapped in, until KovaLink picks the head again.
+  if [ -f "$kova_link_dir/pinned" ]; then
+    read -r kova_link_pin_commit _ < "$kova_link_dir/pinned"
+    [ -n "$kova_link_pin_commit" ] && [ "$kova_link_pin_commit" = "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" ] && kova_link_pin=1
+  fi
+
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
   #
@@ -50,7 +60,9 @@ function launch {
     if [ $? -eq 0 ]; then
       echo "${DIR} has been modified, skipping overlay update installation"
     else
-      if [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
+      if [ -n "$kova_link_pin" ]; then
+        echo "Pinned by KovaLink to ${kova_link_pin_commit}, not installing the overlay update"
+      elif [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
         if [ ! -d /data/safe_staging/old_openpilot ]; then
           echo "Valid overlay update found, installing"
           LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
@@ -104,8 +116,6 @@ function launch {
   # not build or is not up within three minutes, go back to the commit written
   # before the change and start again.
   local kova_link_guard=""
-  local kova_link_dir
-  kova_link_dir="$(git -C "$DIR" rev-parse --absolute-git-dir 2>/dev/null)/kova_link"
   if [ -f "$kova_link_dir/previous" ]; then
     kova_link_guard="$kova_link_dir/guard.py"
     [ -f "$kova_link_guard" ] || kova_link_guard="$DIR/openpilot/kovapilot/gateway/link_switch.py"

@@ -15,6 +15,12 @@ at any vehicle state; the comma runs the new files after its next restart.
   builds the new commit and watches openpilot come up; when the build fails or
   openpilot is not up within three minutes it goes back to that commit
   (``rollback``) and starts again.
+- A commit that is not the head of its origin branch is pinned
+  (``<git dir>/kova_link/pinned``, janpoo6427 2026-11-30 decision B): the
+  overlay updater neither downloads nor swaps in another version until
+  KovaLink picks the head again. A change also drops an overlay update that
+  was already downloaded, pinned or not. Going back restores the pin as it was
+  before the change (``previous_pin``).
 
 Standard library only: the launch script runs ``rollback`` before anything is
 built, and a switch keeps running while the files under it change.
@@ -48,6 +54,8 @@ DRIVING = ("selfdrive.modeld.modeld", "selfdrive.car.card", "selfdrive.controls.
 # checkout's own client fetches its LFS files afterwards (as the updater did).
 NOLFS = ("-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "-c", "core.hooksPath=/dev/null")
 SHA = re.compile(r"[0-9a-f]{40}")
+PIN = "pinned"
+PREVIOUS_PIN = "previous_pin"
 
 
 class SwitchFailed(RuntimeError):
@@ -90,15 +98,60 @@ def write_state(repo, state) -> None:
   _write(state_dir(repo) / "state.json", json.dumps({**state, "time": int(time.time())}, sort_keys=True))  # noqa: TID251
 
 
-def read_previous(repo):
-  """(commit, branch or None) written before the last change, or None."""
+def _read_line(path: Path):
+  """(commit, branch or None) of a ``<commit> <branch or ->`` line, or None."""
   try:
-    fields = (state_dir(repo) / "previous").read_text(encoding="utf-8").split()
-  except (OSError, subprocess.SubprocessError):
+    fields = path.read_text(encoding="utf-8").split()
+  except OSError:
     return None
   if not fields or not SHA.fullmatch(fields[0]):
     return None
   return fields[0], (fields[1] if len(fields) > 1 and fields[1] != "-" else None)
+
+
+def _line(pin) -> str:
+  return f"{pin[0]} {pin[1] or '-'}\n" if pin else "-\n"
+
+
+def read_previous(repo):
+  """(commit, branch or None) written before the last change, or None."""
+  try:
+    return _read_line(state_dir(repo) / "previous")
+  except subprocess.SubprocessError:
+    return None
+
+
+def read_pin(repo):
+  """(commit, branch) KovaLink pinned the folder to, or None.
+
+  Only while the folder runs that commit: a change by hand (SSH) ends the pin.
+  """
+  try:
+    pin = _read_line(state_dir(repo) / PIN)
+    if pin is None:
+      return None
+    head = git(repo, "rev-parse", "HEAD", check=False).strip()
+  except (OSError, subprocess.SubprocessError):
+    return None
+  return pin if head == pin[0] else None
+
+
+def _put_pin(directory: Path, pin) -> None:
+  if pin:
+    _write(directory / PIN, _line(pin))
+  else:
+    (directory / PIN).unlink(missing_ok=True)
+
+
+def drop_staged_update(params=None) -> None:
+  """An overlay update downloaded before a change from KovaLink is not swapped in at the next start."""
+  root = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
+  with contextlib.suppress(OSError):
+    Path(root, "finalized", ".overlay_consistent").unlink(missing_ok=True)
+    os.sync()
+  if params is not None:
+    with contextlib.suppress(Exception):
+      params.put_bool("UpdateAvailable", False, block=True)
 
 
 def checkout(repo):
@@ -227,25 +280,33 @@ def switch(repo, job, *, params=None, guard_source=__file__) -> dict:
         raise SwitchFailed("targetMissing")
       prefetch_submodules(repo, commit)
       before = checkout(repo)
+      before_pin = read_pin(repo)
+      # Not the head of its branch: pinned until KovaLink picks the head again (decision B).
+      pin = None if job.get("operation") == "switch" or commit in (head, job.get("branchHead")) else (commit, branch)
       if not (directory / "previous").is_file():
         # The commit that ran before the first change since the last good start.
         if Path(guard_source).is_file():
           shutil.copyfile(guard_source, directory / "guard.py")
-        _write(directory / "previous", f"{before[0]} {before[1] or '-'}\n")
+        _write(directory / PREVIOUS_PIN, _line(before_pin))
+        _write(directory / "previous", _line(before))
         wrote_previous = True
+      drop_staged_update(params)
+      _put_pin(directory, pin)
       try:
         move_to(repo, commit, branch)
       except (SwitchFailed, subprocess.SubprocessError, OSError) as exc:
         reason = exc.reason if isinstance(exc, SwitchFailed) else "switchFailed"
+        _put_pin(directory, before_pin)
         try:
           move_to(repo, *before)
         except (SwitchFailed, subprocess.SubprocessError, OSError):
           raise SwitchFailed("restoreFailed") from exc
         if wrote_previous:
           (directory / "previous").unlink(missing_ok=True)
+          (directory / PREVIOUS_PIN).unlink(missing_ok=True)
         raise SwitchFailed(reason) from exc
       _set_target_branch(params, branch)
-      state = {**keep, "phase": "staged"}
+      state = {**keep, "phase": "staged", "pinned": pin is not None}
     except SwitchFailed as exc:
       state = {**keep, "phase": "failed", "reason": exc.reason}
     except (subprocess.SubprocessError, OSError, ValueError):
@@ -261,16 +322,23 @@ def rollback(repo, reason, *, params=None) -> bool:
     return False
   state = read_state(repo) or {}
   failed = checkout(repo)
+  directory = state_dir(repo)
+  # The pin as it was before the change (no line: none, as before pins existed).
+  before_pin = _read_line(directory / PREVIOUS_PIN)
+  drop_staged_update(params)
+  _put_pin(directory, before_pin)
   try:
     move_to(repo, *previous)
   except (SwitchFailed, subprocess.SubprocessError, OSError):
     write_state(repo, {**state, "phase": "failed", "reason": "rollbackFailed", "failedReason": reason})
     return False
-  (state_dir(repo) / "previous").unlink(missing_ok=True)
+  (directory / "previous").unlink(missing_ok=True)
+  (directory / PREVIOUS_PIN).unlink(missing_ok=True)
   _set_target_branch(params, previous[1])
   write_state(repo, {**{k: v for k, v in state.items() if k not in ("pid", "reason", "detail")},
                      "phase": "rolledBack", "reason": reason, "rolledBackFrom": failed[0],
-                     "commit": previous[0], "branch": previous[1] or state.get("branch")})
+                     "commit": previous[0], "branch": previous[1] or state.get("branch"),
+                     "pinned": before_pin is not None})
   return True
 
 
@@ -282,6 +350,7 @@ def mark(repo, phase) -> None:
 def installed(repo) -> None:
   mark(repo, "installed")
   (state_dir(repo) / "previous").unlink(missing_ok=True)
+  (state_dir(repo) / PREVIOUS_PIN).unlink(missing_ok=True)
 
 
 def unhealthy(processes):
@@ -368,11 +437,13 @@ def _params():
 
 def main(argv) -> int:
   if len(argv) < 3:
-    print("usage: link_switch.py switch|rollback|mark|watch|pending REPO [ARG]", file=sys.stderr)
+    print("usage: link_switch.py switch|rollback|mark|watch|pending|pinned REPO [ARG]", file=sys.stderr)
     return 2
   command, repo = argv[1], argv[2]
   if command == "pending":
     return 0 if read_previous(repo) is not None else 1
+  if command == "pinned":
+    return 0 if read_pin(repo) is not None else 1
   if command == "switch":
     params = _params()  # loaded before the files under it change
     return 0 if switch(repo, json.loads(argv[3]), params=params)["phase"] == "staged" else 1
