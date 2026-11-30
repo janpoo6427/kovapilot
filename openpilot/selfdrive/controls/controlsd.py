@@ -19,7 +19,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
-from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
+from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, angle_steer_limited, get_angle_command_filter
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
@@ -59,6 +59,8 @@ class Controls:
     self.LoC = LongControl(self.CP)
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
+    # KOVA: the angle request after the carcontroller's own low speed smoothing (None: the car does not smooth it)
+    self.angle_command_filter = get_angle_command_filter(self.CP, DT_CTRL)
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.LaC = LatControlAngle(self.CP, self.CI, DT_CTRL)
     elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
@@ -200,11 +202,17 @@ class Controls:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
 
+    # KOVA kova_takectlfix_1201: the Hyundai angle carcontroller smooths the request at low speed before its limits, so
+    # the sent angle is compared with the smoothed request; the smoothing delay alone is not limited by safety (7bf
+    # segment 4, 'take control' turning at 36 km/h). Lateral accel, rate and 175 degree limits still count.
+    angle_command = CC.actuators.steeringAngleDeg
+    if self.angle_command_filter is not None:
+      angle_command = self.angle_command_filter.update(CC.latActive, CS.vEgo, CS.steeringAngleDeg, angle_command)
+
     if self.sm['selfdriveState'].active or self.sm['selfdriveState'].alwaysOnLateralActive:
       CO = self.sm['carOutput']
       if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
-        self.steer_limited_by_safety = abs(CC.actuators.steeringAngleDeg - CO.actuatorsOutput.steeringAngleDeg) > \
-                                              STEER_ANGLE_SATURATION_THRESHOLD
+        self.steer_limited_by_safety = angle_steer_limited(angle_command, CO.actuatorsOutput.steeringAngleDeg)
       else:
         self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
 
