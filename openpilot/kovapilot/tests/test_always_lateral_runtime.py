@@ -119,6 +119,8 @@ def test_panda_blocking_our_steering_while_braking_turns_it_off():
   d.cs.brakePressed = True
   d.panda(100)
   d.panda(100 + 2 * TX_BLOCKED_LIMIT + 10)
+  assert d.rt.engaged  # one interval can be the copy count read a little later (000007b0)
+  d.panda(100 + 4 * TX_BLOCKED_LIMIT + 20)
   assert not d.rt.engaged
 
 
@@ -136,15 +138,17 @@ def test_driver_steering_pauses_until_released():
 
 
 @pytest.mark.parametrize("gear", ["park", "reverse"])
-def test_park_or_reverse_turns_it_off(gear):
+def test_park_or_reverse_pauses(gear):
+  # janpoo 11/29 (vault 10-Rules/FEATURE_DEFINITIONS.md): N, P or R pauses always-on steering, back in Drive it steers
+  # again without a new request, whatever the automatic cruise setting (before: turned it off)
   d = Drive()
   d.cruise_engage_then_cancel()
   d.cs.gearShifter = gear
-  assert d.step() == [EventName.alwaysLateralDisengaged]
-  assert not d.rt.engaged
+  assert d.step() == []
+  assert d.rt.engaged and not d.rt.active
   d.cs.gearShifter = "drive"
   d.step(n=10)
-  assert not d.rt.engaged  # a new request is needed
+  assert d.rt.engaged and d.rt.active
 
 
 def test_lfa_button_toggles_on_canfd():
@@ -227,6 +231,26 @@ def test_panda_blocking_our_steering_turns_it_off():
   d.panda(100 + TX_BLOCKED_LIMIT - 1)  # a few frames can race a brake press
   assert d.rt.engaged
   d.panda(100 + 2 * TX_BLOCKED_LIMIT + 10)
+  assert d.rt.engaged  # one interval can be the copy count read a little later (000007b0)
+  d.panda(100 + 4 * TX_BLOCKED_LIMIT + 20)
+  assert not d.rt.engaged
+
+
+def test_copy_count_read_late_keeps_it():
+  # 000007b0: pandaStates and the returned rejected copies are read at different moments, blocked minus copies ran from
+  # -6 to +6 per interval, every +5 or +6 right after a -5 or -6, never 5 or more twice in a row
+  # 000007b0: 막힘-사본이 한 칸에 -6~+6으로 흔들렸다. 두 칸 잇따라가 아니면 끄지 않는다.
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  blocked = 100
+  d.panda(blocked)
+  for excess in (-6, 6, 0, -5, 5, 0, 1, -1, -5, 5, 0) * 5:
+    blocked += 10
+    d.cs.copyTxRejected += 10 - excess
+    d.panda(blocked)
+    assert d.rt.engaged, excess
+  d.panda(blocked + 6)
+  d.panda(blocked + 12)  # 5 or more in two intervals in a row: panda refuses our steering
   assert not d.rt.engaged
 
 

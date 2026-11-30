@@ -134,6 +134,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     alwaysLateralDisengaged @107;
     alwaysLateralUnavailable @108;
     autoLaneChange @109;
+    commaPreparing @110;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -845,6 +846,12 @@ struct SelfdriveState {
   # KOVA always-on lateral (steering.always_on): engaged once requested, active while it may steer
   alwaysOnLateralEngaged @14 :Bool;
   alwaysOnLateralActive @15 :Bool;
+  # KOVA: the driver turned the steering off with the LFA button, also while cruise is engaged (cruise then drives without
+  # steering), until the next LFA press (janpoo 11/29 22:06)
+  alwaysOnLateralDriverOff @17 :Bool;
+  # KOVA: comma is getting ready after ignition, until it can engage (kovapilot bridges/auto_engage_runtime.py
+  # CommaStartUp, janpoo 11/30 08:45); the link shows it
+  kovaPreparing @18 :Bool;
 
   # KOVA distance button levels: 3, or 4 once the car reported its own cruise gap level 4 (carState.pcmCruiseGap)
   personalityLevels @16 :UInt8;
@@ -1148,6 +1155,10 @@ struct ModelDataV2 {
     laneChangeState @8 :LaneChangeState;
     laneChangeDirection @9 :LaneChangeDirection;
     kovaAutoLaneChange @10 :KovaAutoLaneChange;
+    kovaLaneChangeBlocked @11 :Bool;  # KOVA: the side radar blocks this lane change (preLaneChange), laneChangeBlocked alert
+    # KOVA: a lane change to that side would be allowed now (cluster lane line and lane change icon, kovapilot/hud/lane_display.py)
+    kovaLaneChangeAvailableLeft @12 :Bool;
+    kovaLaneChangeAvailableRight @13 :Bool;
 
 
     deprecated :group {

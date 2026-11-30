@@ -3,8 +3,9 @@
 - The first start (accelerator press in Drive) and what follows do not look at driver monitoring at all:
   disabled for the session or by the build, alerts, lockout flags, or no driverMonitoringState at all.
   Events that selfdrived itself raises (for example tooDistracted, NO_ENTRY) still block like a manual start.
-- It also starts while the driver turns the wheel (steeringPressed, steerOverride, a large angle); the start goes
-  into the override state as with the accelerator.
+- It also starts while the driver turns the wheel (steeringPressed, steerOverride); the start goes into the override
+  state as with the accelerator. A wheel angle of 70 degrees or more blocks it (janpoo 11/30 09:01, pedal resume's
+  condition; test_first_start_pedal_conditions.py).
 - The system conditions only need to hold for 1 s before the press, in any gear after Park, so a press right
   after shifting into Drive (79e: P, R, N, D at 23.5 s, press at 24.1 s) starts.
 """
@@ -79,7 +80,9 @@ def test_selfdrived_entry_blocks_from_driver_monitoring_still_block(monkeypatch,
     assert not runtime.step(EN.tooDistracted)
 
 
-@pytest.mark.parametrize("angle", [0.0, -532.0, 90.0])
+# Intent changed (janpoo 11/30 09:01 "앞차, 깜빡이, 핸들조건은 첫 출발에도 적용하자"): -532 and 90 degrees started
+# before; now 70 degrees or more blocks the first start (test_first_start_pedal_conditions.py), below it still starts.
+@pytest.mark.parametrize("angle", [0.0, -69.0, 45.0])
 def test_starts_while_the_driver_steers(monkeypatch, tmp_path, angle):
   runtime = _runtime(monkeypatch, tmp_path)
   _steer_events(runtime)
@@ -112,7 +115,8 @@ def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
   assert runtime.step(GAS)
 
 
-def test_system_conditions_still_need_one_second_before_the_press(monkeypatch, tmp_path):
+def test_system_conditions_still_need_one_second_before_the_start(monkeypatch, tmp_path):
+  # KOVA 11/30 (janpoo 07:52, decision 1): with the pedal held, the start comes once they held 1 s (was: never in this hold)
   runtime = _runtime(monkeypatch, tmp_path)
   runtime.cs.cruiseState.available = False
   for _ in range(12):
@@ -122,5 +126,6 @@ def test_system_conditions_still_need_one_second_before_the_press(monkeypatch, t
   for _ in range(5):
     assert not runtime.step()
   runtime.cs.gasPressed = True
-  for _ in range(20):
+  for _ in range(5):
     assert not runtime.step(GAS)
+  assert runtime.step(GAS)

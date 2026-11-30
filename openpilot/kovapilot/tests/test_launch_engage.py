@@ -99,6 +99,8 @@ def test_drive_without_park_in_this_session_does_not_start(monkeypatch, tmp_path
 
 
 def test_a_tap_released_before_the_start_does_not_engage_later(monkeypatch, tmp_path):
+  # KOVA 11/30 (janpoo 07:52, decision 2): the release itself may start (test_auto_engage_press.py), but not later
+  # than its 0.5 s window
   runtime = _runtime(monkeypatch, tmp_path)
   panda = runtime.sd.sm["pandaStates"][0]
   panda.controlsAllowed = False
@@ -106,6 +108,8 @@ def test_a_tap_released_before_the_start_does_not_engage_later(monkeypatch, tmp_
   runtime.cs.gasPressed = True
   assert not runtime.step(GAS)
   runtime.cs.gasPressed = False
+  for _ in range(6):
+    assert not runtime.step()
   panda.controlsAllowed = True
   for _ in range(20):
     assert not runtime.step()

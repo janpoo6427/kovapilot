@@ -15,8 +15,8 @@ from openpilot.kovapilot.bridges.lead_restart_runtime import LeadRestartRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
-from openpilot.kovapilot.config.lead_restart_settings import LeadRestartPreference, publish_applied_lead_restart
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
+from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
@@ -31,13 +31,6 @@ def _report_curve_setting(enabled: bool, supported: bool, key: str = CURVE_SLOWD
     publish_applied_curve_slowdown(enabled, supported=supported, key=key)
   except OSError:
     cloudlog.exception("failed to publish applied curve slowdown setting")
-
-
-def _report_lead_restart(profile: int) -> None:
-  try:
-    publish_applied_lead_restart(profile)
-  except OSError:
-    cloudlog.exception("failed to publish applied lead restart response")
 
 
 def main():
@@ -80,18 +73,18 @@ def main():
   curve_limits = CurveLimits(decel_mps2=-A_CRUISE_MIN, jerk_mps3=min(J_CRUISE_VALS), response_s=CRUISE_ACCEL_RESPONSE_TIME + delay,
                              min_turn_speed_mps=MIN_MOVING_SPEED_MPS)
   restart_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
-  restart_preference = LeadRestartPreference(params) if restart_supported else None
-  lead_restart = None
-  if restart_supported:
-    _report_lead_restart(0)
+  # Following a stopped lead away follows the driving personality (kovapilot/config/personality_weights.py).
+  lead_restart_runtime = LeadRestartRuntime() if restart_supported else None
+  # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
+  lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
+  radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
 
   while True:
     sm.update()
     if sm.updated['modelV2']:
       now_ns = time.monotonic_ns()
-      if restart_preference is not None and (restart_profile := restart_preference.poll(sm, now_ns)) is not None:
-        lead_restart = LeadRestartRuntime(restart_profile) if restart_profile else None
-        _report_lead_restart(restart_profile)
+      lead_restart = (lead_restart_runtime if lead_restart_runtime is not None and
+                      lead_restart_runtime.select(sm["selfdriveState"].personality) else None)
       if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns)) is not None:
         curve = CurveRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True)
@@ -106,6 +99,13 @@ def main():
         except KjException:
           if nav_turn is not None:
             nav_turn.invalidate()
+      if radar_tracks_sock is not None:
+        try:
+          tracks = messaging.recv_one_or_none(radar_tracks_sock)
+          if tracks is not None:
+            lane_change_speed.receive_radar(tracks.radarTracks, tracks.logMonoTime)
+        except KjException:
+          lane_change_speed.receive_radar(None, 0)
       if speed_runtimes:
         for _ in range(CAMERA_BATCH_LIMIT):
           try:
@@ -148,7 +148,8 @@ def main():
                                   road_limit_eligible=road_limit is not None and cruise_speed is not None,
                                   road_limit_decel_mps2=road_limit.cap_decel_mps2 if road_limit is not None else None,
                                   bump_speed_cap=bump_cap, bump_eligible=bump is not None and cruise_speed is not None,
-                                  nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible)
+                                  nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible,
+                                  lane_change_speed=lane_change_speed)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])

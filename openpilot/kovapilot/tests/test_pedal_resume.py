@@ -13,8 +13,8 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 from openpilot.cereal import log
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
-from openpilot.kovapilot.engagement.pedal_resume import DRIVE_WAIT_NS, PedalResume, PedalResumeInputs
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
+from openpilot.kovapilot.engagement.pedal_resume import PedalResume, PedalResumeInputs
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume, pedal_resume_enabled
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS, AudibleAlert
@@ -22,6 +22,8 @@ from openpilot.selfdrive.selfdrived.state import State
 
 ButtonType = car.CarState.ButtonEvent.Type
 FRAME_NS = 10_000_000
+# the tests below start well after the start-up (before janpoo 11/30 09:01 pedal resume waited 20 s after Drive)
+SETTLE_NS = 20_000_000_000
 
 
 class Driver:
@@ -34,7 +36,7 @@ class Driver:
                        "disengage_on_accelerator": False, "authority": True, "entry_ok": True}
     self.values.update(kwargs)
     self.step()
-    self.now += DRIVE_WAIT_NS
+    self.now += SETTLE_NS
 
   def step(self, **kwargs):
     self.now += FRAME_NS
@@ -110,22 +112,32 @@ def test_blocks(block):
   assert not Driver(**block, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6).gas_release()
 
 
-def test_not_in_drive_and_20_seconds_after_entering_drive():
+def test_not_in_drive_and_not_before_comma_is_ready():
+  # Intent changed (janpoo 11/30 09:01 "D 넣고 20초 지나기 전은 준비중 메시지가 끝날 때부터는 켜지는것으로"): before,
+  # nothing started for 20 s after entering Drive; now right after Drive once comma is ready, never before it.
   driver = Driver(driving=False)
   assert not driver.brake_tap()
+  assert not driver.gas_release(frames=20)
   driver.values["driving"] = True
+  driver.values["comma_ready"] = False
   driver.step()
   assert not driver.brake_tap()
-  driver.hold(int(DRIVE_WAIT_NS / FRAME_NS))
+  assert not driver.gas_release(frames=20)
+  assert not driver.gas_press()
+  driver.step()
+  driver.values["comma_ready"] = True
   assert driver.brake_tap()
 
 
-def test_set_resume_release_ends_the_drive_wait():
+def test_right_after_entering_drive_once_comma_is_ready():
   driver = Driver(driving=False)
   driver.values["driving"] = True
   driver.step()
-  driver.step(set_resume_released=True)
   assert driver.brake_tap()
+  driver = Driver(driving=False, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6)
+  driver.values["driving"] = True
+  driver.step()
+  assert driver.gas_press()
 
 
 def test_cancel_blocks_until_set_or_resume():
@@ -197,7 +209,7 @@ def _canfd_runtime(monkeypatch, tmp_path, *, pedal=True):
   alt = ALTERNATIVE_EXPERIENCE.PEDAL_RESUME if pedal else 0
   cp = _cp(alternativeExperience=alt)
   params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-    "schemaVersion": 1, "revision": 0, "values": {AUTO_ENGAGE_KEY: 1},
+    "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: 1},
   })
   sm = Inputs(
     deviceState=log.DeviceState.new_message(started=True, startedMonoTime=1_000_000_000),
@@ -217,7 +229,7 @@ def _canfd_runtime(monkeypatch, tmp_path, *, pedal=True):
   runtime.cs.gearShifter = "drive"
   runtime.cs.standstill = False
   runtime.cs.vEgo = runtime.cs.vEgoCluster = 20.0
-  for _ in range(int(DRIVE_WAIT_NS / 100_000_000) + 1):
+  for _ in range(int(SETTLE_NS / 100_000_000) + 1):
     assert not runtime.step()
   return runtime
 

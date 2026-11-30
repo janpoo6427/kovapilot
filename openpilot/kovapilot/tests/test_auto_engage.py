@@ -7,7 +7,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime
 from openpilot.kovapilot.config import auto_engage_settings
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.selfdrive.selfdrived import selfdrived
 from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.selfdrive.selfdrived.state import StateMachine
@@ -22,7 +22,7 @@ def _runtime(monkeypatch, tmp_path, *, requested=True, stock=False):
   cp = car.CarParams.new_message(pcmCruise=stock, openpilotLongitudinalControl=not stock,
                                 safetyConfigs=[{"safetyModel": "hyundai", "safetyParam": 1}])
   params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
-    "schemaVersion": 1, "revision": 0, "values": {AUTO_ENGAGE_KEY: int(requested)},
+    "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: int(requested)},
   })
   sm = Inputs(
     deviceState=log.DeviceState.new_message(started=True, startedMonoTime=1_000_000_000),
@@ -160,3 +160,50 @@ def test_disabled_preference_and_stock_acc_preserve_existing_entry(monkeypatch, 
     for _ in range(15):
       assert not runtime.step()
     assert runtime.step(log.OnroadEvent.EventName.buttonEnable)
+
+
+def _panda_starting(runtime):
+  # pandad sets the panda safety some seconds after card; its rx checks are invalid at first (7b4 11/30)
+  panda = runtime.sd.sm["pandaStates"][0]
+  panda.safetyModel, panda.safetyParam, panda.controlsAllowed = "elm327", 1, False
+
+
+def test_start_up_mismatch_in_drive_does_not_lock_the_departure(monkeypatch, tmp_path):
+  # 7b4 11/30 (Ioniq 9): Drive 2.85 s and the accelerator at 3.86 s after ignition, panda safety 8.45 s, rx checks
+  # valid 9.36 s; the controlsMismatch meanwhile locked the start and pedal resume engaged only at 28.86 s.
+  # 시동 직후 판다 안전 켜지는 동안의 controlsMismatch로 첫 출발이 잠기지 않음.
+  runtime = _runtime(monkeypatch, tmp_path)
+  _panda_starting(runtime)
+  runtime.sd.initialized = False
+  runtime.depart(speed=2.0)
+  assert not runtime.step(log.OnroadEvent.EventName.selfdriveInitializing)  # the press before the system is up
+  runtime.cs.gasPressed = False
+  runtime.sd.initialized = True
+  panda = runtime.sd.sm["pandaStates"][0]
+  panda.safetyModel, panda.safetyParam, panda.safetyRxChecksInvalid = "hyundai", 1, True
+  for _ in range(9):
+    assert not runtime.step(log.OnroadEvent.EventName.controlsMismatch)
+  panda.safetyRxChecksInvalid = False
+  panda.controlsAllowed = True
+  for _ in range(11):
+    assert not runtime.step()
+  runtime.cs.gasPressed = True
+  assert runtime.step()
+
+
+def test_mismatch_after_panda_ready_still_locks_the_departure(monkeypatch, tmp_path):
+  # once panda ran this safety with valid rx checks, a mismatch in Drive is a fault and locks as before
+  # 판다가 한 번 준비된 뒤의 controlsMismatch는 고장이라 그대로 잠김.
+  runtime = _runtime(monkeypatch, tmp_path)
+  runtime.depart()
+  runtime.cs.gasPressed = False
+  panda = runtime.sd.sm["pandaStates"][0]
+  panda.safetyRxChecksInvalid = True
+  assert not runtime.step(log.OnroadEvent.EventName.controlsMismatch)
+  panda.safetyRxChecksInvalid = False
+  for _ in range(11):
+    assert not runtime.step()
+  runtime.cs.gasPressed = True
+  for _ in range(15):
+    assert not runtime.step()
+  assert auto_engage_settings.read_auto_engage_status()["longitudinal"] == "manualRequired"

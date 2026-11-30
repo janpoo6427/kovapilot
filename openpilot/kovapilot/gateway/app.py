@@ -12,10 +12,9 @@ from typing import Any, Protocol
 from aiohttp import ClientError, web
 
 from openpilot.kovapilot.config.kova_params import (
-  AUTO_ENGAGE_KEY,
+  AUTO_CRUISE_KEY,
   CRUISE_SYNC_KEY,
   CURVE_SLOWDOWN_KEY,
-  LEAD_RESTART_KEY,
   NAV_TURN_SLOWDOWN_KEY,
   KovaParamsApplyPolicyError,
   KovaParamsReadOnlyError,
@@ -25,7 +24,7 @@ from openpilot.kovapilot.config.kova_params import (
 )
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
-from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitPlanChanged, GitRepository
+from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitMutationDisabled, GitPlanChanged, GitRepository
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
@@ -43,7 +42,6 @@ APPLIED_CURVE_PROVIDER_KEY = web.AppKey("applied_curve_provider", Callable[[], i
 APPLIED_NAV_TURN_PROVIDER_KEY = web.AppKey("applied_nav_turn_provider", Callable[[], int | str | None])
 # The two switches of the curve slowdown item, applied the same way by plannerd.
 CURVE_PROVIDER_KEYS = {CURVE_SLOWDOWN_KEY: APPLIED_CURVE_PROVIDER_KEY, NAV_TURN_SLOWDOWN_KEY: APPLIED_NAV_TURN_PROVIDER_KEY}
-APPLIED_LEAD_RESTART_PROVIDER_KEY = web.AppKey("applied_lead_restart_provider", Callable[[], int | None])
 APPLIED_AUTO_ENGAGE_PROVIDER_KEY = web.AppKey("applied_auto_engage_provider", Callable[[], dict | None])
 DEPENDENCY_CONDITIONS_KEY = web.AppKey("dependency_conditions", Callable[[], dict[str, str]])
 TELEMETRY_KEY = web.AppKey("telemetry", Callable)
@@ -129,11 +127,7 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
         else:
           setting["appliedValue"] = applied
           setting["applyState"] = "applied" if applied == setting["value"] else "pendingParked"
-    elif setting["key"] == LEAD_RESTART_KEY:
-      provider = request.app.get(APPLIED_LEAD_RESTART_PROVIDER_KEY)
-      if provider is None:
-        setting["applyState"] = "awaitingStart"
-    elif setting["key"] == AUTO_ENGAGE_KEY:
+    elif setting["key"] == AUTO_CRUISE_KEY:
       auto_engage_provider = request.app.get(APPLIED_AUTO_ENGAGE_PROVIDER_KEY)
       auto_engage = auto_engage_provider() if auto_engage_provider is not None else None
       if auto_engage is None:
@@ -453,7 +447,9 @@ async def git_api(request):
 
 async def git_apply(request):
   repo = request.app.get(GIT_KEY)
-  if repo is None or not repo.can_apply(_git_authorized(request)):
+  # A pull (newest commit of the installed branch) is taken at any vehicle
+  # state; repo.apply checks Park or offroad for a branch switch or a reset.
+  if repo is None or not repo.can_apply(_git_authorized(request), pull=True):
     return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
   lock = request.app[GIT_LOCK_KEY]
   if lock.locked():
@@ -467,6 +463,8 @@ async def git_apply(request):
       result = await asyncio.to_thread(repo.apply, body.get("operation"), body.get("branch"), body.get("commit"), body["planDigest"])
   except GitPlanChanged:
     return _error(409, "git_plan_changed", "refresh the preview before applying")
+  except GitMutationDisabled:
+    return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
   except GitApplyBlocked:
     return _error(403, "git_apply_blocked", "the updater is busy or the working tree is not known and clean")
   except (ValueError, TypeError):
@@ -493,7 +491,6 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_cruise_provider: Callable[[], int | None] | None = None,
                applied_curve_provider: Callable[[], int | str | None] | None = None,
                applied_nav_turn_provider: Callable[[], int | str | None] | None = None,
-               applied_lead_restart_provider: Callable[[], int | None] | None = None,
                applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
@@ -509,8 +506,6 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[APPLIED_CURVE_PROVIDER_KEY] = applied_curve_provider
   if applied_nav_turn_provider is not None:
     app[APPLIED_NAV_TURN_PROVIDER_KEY] = applied_nav_turn_provider
-  if applied_lead_restart_provider is not None:
-    app[APPLIED_LEAD_RESTART_PROVIDER_KEY] = applied_lead_restart_provider
   if applied_auto_engage_provider is not None:
     app[APPLIED_AUTO_ENGAGE_PROVIDER_KEY] = applied_auto_engage_provider
   if dependency_conditions is not None:

@@ -4,11 +4,13 @@ from math import isfinite
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.constants import CV
-from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_engage, read_auto_engage_status
+from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
-from openpilot.kovapilot.engagement.auto_engage import AutoEngage, AutoEngageInputs
-from openpilot.kovapilot.engagement.pedal_resume import PedalResume, PedalResumeInputs
+from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
+from openpilot.kovapilot.engagement.pedal_resume import (PedalResume, PedalResumeInputs, accelerator_start_allowed,
+                                                         steering_blocks)
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
+from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.selfdrived.events import ET, EVENT_NAME, EVENTS, AudibleAlert
 
@@ -24,6 +26,10 @@ ENTRY_BLOCKING_EVENTS = (ET.NO_ENTRY, ET.SOFT_DISABLE, ET.IMMEDIATE_DISABLE, ET.
 ACCELERATOR_OVERRIDE = log.OnroadEvent.EventName.gasPressedOverride
 # braking (also regen) before the start is normal driving: it does not lock the start
 PEDAL_PRESSED = log.OnroadEvent.EventName.pedalPressed
+# The start-up of the system ends when panda has run the safety of these CarParams with valid rx checks this long
+PANDA_READY_NS = 500_000_000
+# The services comma needs before it can engage (steering or cruise); the automatic start uses the same ones
+READY_SERVICES = ("pandaStates", "longitudinalPlan", "carControl", "modelV2")
 # The saved preference is re-read while driving. Turning it off stops any later
 # automatic start at once; turning it on only arms the next departure from Park.
 PREFERENCE_POLL_NS = 1_000_000_000
@@ -50,7 +56,22 @@ def without_brake_sounds(alerts):
   return quiet
 
 
-def has_control_authority(cp, pandas) -> bool:
+def lead_distance(sm, now_ns: int) -> float:
+  """radarState leadOne distance, 0 without a current lead (pedal resume and the first start)."""
+  try:
+    lead = sm["radarState"].leadOne
+    return lead.dRel if lead.present and fresh_message(sm, now_ns, "radarState") else 0.0
+  except KeyError:
+    return 0.0
+
+
+def stopped_off_drive(cs) -> bool:
+  # standing still in Park, Reverse or Neutral: the next shift into Drive is a new departure
+  return bool(cs.canValid and cs.standstill and abs(cs.vEgo) < 0.1 and
+              cs.gearShifter in (car.CarState.GearShifter.park, car.CarState.GearShifter.reverse, car.CarState.GearShifter.neutral))
+
+
+def has_control_authority(cp, pandas, *, need_controls_allowed: bool = True) -> bool:
   configs = cp.safetyConfigs
   if not configs or len(pandas) < len(configs):
     return False
@@ -68,14 +89,64 @@ def has_control_authority(cp, pandas) -> bool:
       return False
     if panda.safetyModel not in IGNORED_MODES:
       active_pandas += 1
-      if not panda.controlsAllowed:
+      if need_controls_allowed and not panda.controlsAllowed:
         return False
   return active_pandas > 0
+
+
+def panda_safety_ready(cp, pandas) -> bool:
+  # panda runs the safety of these CarParams with every rx check valid (controls allowed or not)
+  return has_control_authority(cp, pandas, need_controls_allowed=False)
+
+
+def system_ready(cs, sm, *, initialized: bool, now_ns: int) -> bool:
+  """The system part of every start: selfdrived initialized, CAN valid, the services comma needs fresh."""
+  return bool(initialized and cs.canValid and all(fresh_message(sm, now_ns, service) for service in READY_SERVICES))
+
+
+class CommaStartUp:
+  """Comma is getting ready after ignition until it can give its functions (janpoo 11/30 08:45: not only the
+  automatic cruise; steering, cruise and always-on lateral alike).
+
+  Ready = system_ready and panda runs the safety of these CarParams with valid rx checks, all for READY_NS (the 1 s
+  the automatic start needs too), or openpilot engaged. Latched for the ignition session: a later loss of these is a
+  fault with its own alerts, not the start-up. The driver's part (brake, gear, doors, belt, speed, MAIN, the buttons)
+  is not looked at, and neither is the automatic cruise preference or the longitudinal mode. Dashcam, passive and
+  not-a-car CarParams never engage: nothing to get ready for."""
+
+  def __init__(self, cp):
+    self.cp = cp
+    self.engages = not (cp.passive or cp.dashcamOnly or cp.notCar)
+    self.reset()
+
+  def reset(self) -> None:
+    self.ready = False
+    self.since: int | None = None
+
+  def update(self, cs, sm, *, initialized: bool, enabled: bool, now_ns: int) -> None:
+    if self.ready:
+      return
+    if enabled:
+      self.ready = True
+      return
+    if system_ready(cs, sm, initialized=initialized, now_ns=now_ns) and panda_safety_ready(self.cp, sm["pandaStates"]):
+      if self.since is None:
+        self.since = now_ns
+      self.ready = now_ns - self.since >= READY_NS
+    else:
+      self.since = None
+
+  @property
+  def preparing(self) -> bool:
+    return self.engages and not self.ready
 
 
 class AutoEngageRuntime:
   def __init__(self, cp, params):
     self.supported = cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar)
+    # automatic cruise with stock longitudinal (engagement.auto_cruise, janpoo 11/29): the car controller presses SET towards
+    # the camera (opendbc stock_auto_cruise.py) and openpilot engages on the stock cruise as usual; here only the status
+    self.stock = not self.supported and stock_auto_cruise_flag(cp)
     self.cp = cp
     self.params = params
     self.requested = False
@@ -87,6 +158,13 @@ class AutoEngageRuntime:
     # pedal resume: re-engage on the driver's brake release or accelerator press (panda ALT_EXP_PEDAL_RESUME)
     self.pedal = PedalResume() if self.supported and pedal_resume_enabled(cp) else None
     self.disengage_on_accelerator = False
+    # panda ran the safety of these CarParams with valid rx checks in this session (see _update_supported)
+    self.panda_ready = False
+    self.panda_ready_since: int | None = None
+    # comma is getting ready after ignition (CommaStartUp); a waiting automatic start is "preparing" meanwhile
+    self.startup = CommaStartUp(cp)
+    # comma is getting ready and not engaged: selfdrived shows commaPreparing (whatever the automatic cruise)
+    self.preparing = False
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -105,7 +183,7 @@ class AutoEngageRuntime:
 
   def _start_session(self, session: int, now_ns: int) -> None:
     self.session = session
-    self.requested = read_auto_engage(self.params)
+    self.requested = read_auto_cruise(self.params)
     self.next_preference_read = now_ns + PREFERENCE_POLL_NS
     try:
       prior = read_auto_engage_status()
@@ -116,8 +194,12 @@ class AutoEngageRuntime:
     except (OSError, TypeError, ValueError):
       self.policy = AutoEngage(seen_session=True)
     self.last_status = None
+    self.panda_ready = False
+    self.panda_ready_since = None
+    self.startup.reset()
 
   def update(self, cs, sm, events, *, initialized: bool, enabled: bool, now_ns: int, lateral_engaged: bool = False) -> bool:
+    self.preparing = False
     device = sm["deviceState"]
     if (not sm.valid["deviceState"] or not sm.alive["deviceState"] or
         not 0 <= now_ns - sm.logMonoTime["deviceState"] <= 1_500_000_000 or
@@ -128,12 +210,18 @@ class AutoEngageRuntime:
     if device.startedMonoTime != self.session:
       self._start_session(device.startedMonoTime, now_ns)
     elif now_ns >= self.next_preference_read:
-      self.requested = read_auto_engage(self.params)
+      self.requested = read_auto_cruise(self.params)
       self.next_preference_read = now_ns + PREFERENCE_POLL_NS
+    self.startup.update(cs, sm, initialized=initialized, enabled=enabled, now_ns=now_ns)
 
     request = False
     pedal_request = self.pedal is not None and self._update_pedal(cs, sm, events, initialized, enabled, now_ns)
-    if not self.supported:
+    if self.stock:
+      controls = sm["carControl"]
+      fresh = fresh_message(sm, now_ns, "carControl")
+      status = (("off", "off") if not self.requested else
+                ("active" if fresh and controls.latActive else "paused", "active") if enabled else ("waiting", "waiting"))
+    elif not self.supported:
       status = ("unsupported", "unsupported")
     elif not self.requested:
       status = ("off", "off")
@@ -142,6 +230,8 @@ class AutoEngageRuntime:
       request = request or pedal_request
       if self.pedal is not None and not enabled and status == ("manualRequired", "manualRequired") and self.pedal.waiting():
         status = ("waiting", "waiting")
+    # comma-wide, also with the automatic cruise off, locked or unsupported (janpoo 11/30 08:45); gone at the engagement
+    self.preparing = self.startup.preparing and not (enabled or request)
     if status != self.last_status or now_ns - self.last_publish >= 1_000_000_000:
       try:
         publish_auto_engage_status(self.session, now_ns, self.requested, *status)
@@ -153,11 +243,6 @@ class AutoEngageRuntime:
     return request
 
   def _update_pedal(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
-    try:
-      lead = sm["radarState"].leadOne
-      lead_distance = lead.dRel if lead.present and fresh_message(sm, now_ns, "radarState") else 0.0
-    except KeyError:
-      lead_distance = 0.0
     authority = fresh_message(sm, now_ns, "pandaStates") and has_control_authority(self.cp, sm["pandaStates"])
     entry_ok = initialized and cs.canValid and not any(events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
     return self.pedal.update(PedalResumeInputs(
@@ -167,8 +252,10 @@ class AutoEngageRuntime:
       blinker=cs.leftBlinker or cs.rightBlinker, hold=cs.brakeHoldActive or cs.parkingBrake,
       cancel_pressed=any(button.type == ButtonType.cancel for button in cs.buttonEvents),
       set_resume_released=any(button.type in SET_RESUME_BUTTONS and not button.pressed for button in cs.buttonEvents),
-      lead_distance=lead_distance, disengage_on_accelerator=self.disengage_on_accelerator,
+      lead_distance=lead_distance(sm, now_ns), disengage_on_accelerator=self.disengage_on_accelerator,
       authority=authority, entry_ok=entry_ok,
+      # instead of carrot's 20 s after Drive: from the end of "Getting Ready" on (janpoo 11/30 09:01)
+      comma_ready=self.startup.ready,
     ))
 
   def _update_supported(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int,
@@ -179,25 +266,40 @@ class AutoEngageRuntime:
                            for button in cs.buttonEvents)
     # driver monitoring is not looked at (janpoo 11/28 00:23): neither its state nor its messages; what selfdrived
     # itself raises from it (tooDistracted NO_ENTRY when monitoring is on) still blocks like a manual start
-    services = ("pandaStates", "longitudinalPlan", "carControl", "modelV2")
-    fresh = all(fresh_message(sm, now_ns, service) for service in services)
+    fresh = all(fresh_message(sm, now_ns, service) for service in READY_SERVICES)
     authority = fresh and has_control_authority(self.cp, sm["pandaStates"])
     # a brake press disables an engaged openpilot as before; before the start it does not lock
     user_disable = events.contains(ET.USER_DISABLE) if enabled else contains_except(events, ET.USER_DISABLE, PEDAL_PRESSED)
-    hard_stop = (manual_selection or (driving and (user_disable or events.contains(ET.IMMEDIATE_DISABLE))) or
+    # The start-up of the system is not a fault: after ignition pandad sets the panda safety only some seconds after
+    # card (7b4 11/30: CarParams 2.16 s, panda safety 8.45 s, its rx checks valid 9.36 s) and selfdrived raises
+    # controlsMismatch (IMMEDIATE_DISABLE) meanwhile. A driver already in Drive then had the start locked until Park,
+    # and only pedal resume engaged, 20 s after Drive (28.86 s, first press 3.86 s). Until selfdrived is initialized
+    # and panda has run this safety with valid rx checks for PANDA_READY_NS, such events only block the entry (ready,
+    # entry_ok, authority); from then on a fault locks as before.
+    if not self.panda_ready:
+      if initialized and fresh_message(sm, now_ns, "pandaStates") and panda_safety_ready(self.cp, sm["pandaStates"]):
+        if self.panda_ready_since is None:
+          self.panda_ready_since = now_ns
+        self.panda_ready = now_ns - self.panda_ready_since >= PANDA_READY_NS
+      else:
+        self.panda_ready_since = None
+    fault = events.contains(ET.IMMEDIATE_DISABLE) and self.panda_ready
+    hard_stop = (manual_selection or (driving and (user_disable or fault)) or
                  (enabled and not authority))
     # any speed from a stop on (no 40 km/h floor, also at standstill, janpoo 11/27 23:12); the car minimum stays
     speed_ok = isfinite(cs.vEgo) and self.cp.minEnableSpeed <= cs.vEgo <= V_CRUISE_MAX * CV.KPH_TO_MS
     controls = sm["carControl"]
-    # system conditions, stable for 1 s before the press (in any gear after Park)
+    # system conditions, stable for 1 s before the press (in any gear after Park): the system part is the one of the
+    # comma start-up (system_ready; panda comes in through authority at the start), plus cruise available, no faults
     ready = (
-      initialized and fresh and cs.canValid and cs.cruiseState.available
+      system_ready(cs, sm, initialized=initialized, now_ns=now_ns) and cs.cruiseState.available
       and not (cs.accFaulted or cs.steerFaultTemporary or cs.steerFaultPermanent)
     )
     # moment conditions at the start itself, shortly after the press: a brake released just before the press
     # does not block it, and neither does the stopping plan of a car still at standstill once it rolls.
-    # The driver steering (also a large angle) does not block it either (janpoo 11/28 00:23): the start goes into
-    # the override state like the accelerator, and the set speed starts at the current speed.
+    # The driver steering does not block it either (janpoo 11/28 00:23): the start goes into the override state
+    # like the accelerator, and the set speed starts at the current speed. A wheel turned 70 degrees or more, a
+    # blinker and a lead too close for the speed (unless stopped) do, as for pedal resume (janpoo 11/30 09:01).
     entry_ok = (
       speed_ok
       and not (cs.brakePressed or cs.regenBraking or cs.brakeHoldActive or cs.parkingBrake)
@@ -209,12 +311,19 @@ class AutoEngageRuntime:
       and not contains_except(events, ET.OVERRIDE_LONGITUDINAL, ACCELERATOR_OVERRIDE)
     )
     request = self.policy.request(AutoEngageInputs(
-      now_ns=now_ns, parked=stopped_in_park(cs), driving=driving and cs.canValid, ready=ready, entry_ok=entry_ok,
+      now_ns=now_ns, parked=stopped_in_park(cs), stopped_off_drive=stopped_off_drive(cs),
+      driving=driving and cs.canValid, ready=ready, entry_ok=entry_ok,
       authority=authority,
       gas_pressed=cs.gasPressed, manual_engage=events.contains(ET.ENABLE), hard_stop=hard_stop, enabled=enabled,
+      accelerator_start_ok=accelerator_start_allowed(v_ego=cs.vEgo, v_ego_cluster=cs.vEgoCluster,
+                                                     lead_distance=lead_distance(sm, now_ns),
+                                                     blinker=cs.leftBlinker or cs.rightBlinker),
+      steering_ok=not steering_blocks(cs.steeringAngleDeg),
     ))
     status = (("manualRequired", "manualRequired") if hard_stop else
               self.policy.statuses(enabled=enabled, lateral_active=fresh and controls.latActive, longitudinal_active=fresh and controls.longActive))
-    if status == ("waiting", "waiting") and self.policy.driver_departed and not authority:
+    if status == ("waiting", "waiting") and self.startup.preparing:
+      status = ("preparing", "preparing")
+    elif status == ("waiting", "waiting") and self.policy.driver_departed and not authority:
       status = ("awaitingAuthority", "awaitingAuthority")
     return request, status

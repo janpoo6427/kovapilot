@@ -10,7 +10,9 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, DT_CTRL, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
+from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requested
 from openpilot.kovapilot.hud.navigation import navigation_active
+from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
@@ -45,6 +47,7 @@ class Controls:
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation'],
                                   poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
+    self.lane_lines = LaneLineDisplay()
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
@@ -101,8 +104,10 @@ class Controls:
     # Check which actuators can be enabled
     standstill = abs(CS.vEgo) <= max(self.CP.minSteerSpeed, 0.3) or CS.standstill
     ss = self.sm['selfdriveState']
-    # KOVA always-on lateral steers without openpilot engaged, never at standstill
-    CC.latActive = (ss.active or ss.alwaysOnLateralActive) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
+    # KOVA always-on lateral steers without openpilot engaged, never at standstill. Steering turned off with the LFA button
+    # (alwaysOnLateralDriverOff) stays off while cruise is engaged: cruise drives without steering (janpoo 11/29 22:06)
+    CC.latActive = steering_requested(ss) and \
+                   not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or (self.CP.steerAtStandstill and ss.active))
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
 
@@ -173,6 +178,8 @@ class Controls:
     hudControl.lanesVisible = CC.enabled
     hudControl.leadVisible = self.sm['longitudinalPlan'].hasLead
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
+    # KOVA: the cluster LFA icon is hidden while the driver keeps the steering off with the LFA button
+    hudControl.lateralOff = self.sm['selfdriveState'].alwaysOnLateralDriverOff
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
     # KOVA: cluster NAV icon (green with openpilot longitudinal engaged, see kovapilot/hud/navigation.py)
     hudControl.navigationActive = navigation_active(self.sm['kovaNavigation'], self.sm.logMonoTime['kovaNavigation'],
@@ -180,6 +187,11 @@ class Controls:
 
     hudControl.rightLaneVisible = True
     hudControl.leftLaneVisible = True
+    # KOVA: cluster lane lines and lane change icons (kovapilot/hud/lane_display.py)
+    model = self.sm['modelV2']
+    hudControl.leftLaneLineSeen, hudControl.rightLaneLineSeen = self.lane_lines.update(model.laneLineProbs)
+    hudControl.leftLaneChangeAvailable = model.meta.kovaLaneChangeAvailableLeft
+    hudControl.rightLaneChangeAvailable = model.meta.kovaLaneChangeAvailableRight
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture

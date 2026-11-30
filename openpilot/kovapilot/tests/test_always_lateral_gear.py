@@ -1,9 +1,11 @@
 """Always-on lateral turned off by a gear change (janpoo 11/28, 79f segment 99).
 
 D to N (39488.238 s) to R (39488.269 s): in N the car events add wrongGear (SOFT_DISABLE), which turned
-always-on lateral off with "TAKE CONTROL" and warningSoft. A gear change out of Drive (N, P or R) alone now
-gives the small "Always-on Steering Off" with the short disengage sound. A real fault at the same moment
-(another SOFT_DISABLE or IMMEDIATE_DISABLE, panda refusing our steering, driver monitoring) still warns.
+always-on lateral off with "TAKE CONTROL" and warningSoft. A gear change out of Drive (N, P or R) alone gave the
+small "Always-on Steering Off" with the short disengage sound (janpoo 11/28); since janpoo 11/29 (vault
+10-Rules/FEATURE_DEFINITIONS.md) it is always a pause that resumes back in Drive, whatever the automatic cruise
+setting (test_always_lateral_gear_resume.py). A real fault at the same moment (another SOFT_DISABLE or
+IMMEDIATE_DISABLE, panda refusing our steering, driver monitoring) still warns.
 """
 import pytest
 
@@ -20,25 +22,27 @@ def _gear(d, gear, *events):
   return d.step(EventName.wrongGear, *events)
 
 
-def test_79f_99_drive_neutral_reverse_is_a_small_alert():
+def test_79f_99_drive_neutral_reverse_pauses():
   d = Drive()
   d.cruise_engage_then_cancel()
   d.cs.steeringPressed = True
   d.cs.brakePressed = True
   d.step(EventName.pedalPressed, EventName.steerOverride, n=30)
   assert d.rt.engaged
-  assert _gear(d, "neutral", EventName.pedalPressed, EventName.steerOverride) == [EventName.alwaysLateralDisengaged]
-  assert not d.rt.engaged
+  assert _gear(d, "neutral", EventName.pedalPressed, EventName.steerOverride) == []
+  assert d.rt.engaged and not d.rt.active
   assert _gear(d, "reverse", EventName.reverseGear, EventName.pedalPressed, EventName.steerOverride) == []
   assert d.step(EventName.wrongGear, EventName.reverseGear, n=50) == []
+  assert d.rt.engaged and not d.rt.active
 
 
 @pytest.mark.parametrize("gear", GEARS)
-def test_gear_change_alone_is_a_small_alert(gear):
+def test_gear_change_alone_pauses(gear):
   d = Drive()
   d.cruise_engage_then_cancel()
-  assert _gear(d, gear) == [EventName.alwaysLateralDisengaged]
-  assert not d.rt.engaged
+  assert _gear(d, gear) == []
+  assert d.rt.engaged and not d.rt.active
+  # the LFA button still turns it off with the small alert
   alert = EVENTS[EventName.alwaysLateralDisengaged][ET.PERMANENT]
   assert alert.alert_size == log.SelfdriveState.AlertSize.small
   assert alert.audible_alert == log.SelfdriveState.AudibleAlert.disengage
@@ -67,7 +71,8 @@ def test_gear_change_while_panda_refuses_our_steering_warns(gear):
   d = Drive()
   d.cruise_engage_then_cancel()
   d.panda(100)
-  d.sm["pandaStates"][0].safetyTxBlocked = 200
+  d.panda(200)  # panda refused our steering in the interval before the gear change too
+  d.sm["pandaStates"][0].safetyTxBlocked = 300
   d.sm.updated["pandaStates"] = True
   assert _gear(d, gear) == [EventName.alwaysLateralUnavailable]
 

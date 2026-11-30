@@ -3,19 +3,20 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from openpilot.kovapilot.config.kova_params import AUTO_ENGAGE_KEY, KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY, KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend
 
 
-def read_auto_engage(params) -> bool:
+def read_auto_cruise(params) -> bool:
+  """engagement.auto_cruise (automatic cruise, formerly the automatic engagement)."""
   try:
-    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_ENGAGE_KEY] == 1
+    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_CRUISE_KEY] == 1
   except (KovaParamsError, RuntimeError, OSError):
     return False
 
 
 def status_path() -> Path:
   from openpilot.common.hardware.hw import Paths
-  return Path(Paths.shm_path()) / f"kova-auto-engage{os.getenv('OPENPILOT_PREFIX', '')}.json"
+  return Path(Paths.shm_path()) / f"kova-auto-cruise{os.getenv('OPENPILOT_PREFIX', '')}.json"
 
 
 def read_auto_engage_status() -> dict | None:
@@ -24,7 +25,7 @@ def read_auto_engage_status() -> dict | None:
   except FileNotFoundError:
     return None
   if not isinstance(value, dict) or type(value.get("session")) is not int:
-    raise ValueError("invalid auto-engage session")
+    raise ValueError("invalid auto-cruise session")
   return value
 
 
@@ -38,7 +39,7 @@ def applied_auto_engage(pid: int | None, now_ns: int) -> dict | None:
   if (status is None or status.get("pid") != pid or type(status.get("time")) is not int or
       not 0 <= now_ns - status["time"] <= 2_000_000_000 or type(status.get("value")) is not int or status["value"] not in (0, 1)):
     return None
-  allowed = ("waiting", "awaitingAuthority", "active", "paused", "manualRequired", "unsupported", "off")
+  allowed = ("preparing", "waiting", "awaitingAuthority", "active", "paused", "manualRequired", "unsupported", "off")
   if any(status.get(key) not in allowed for key in ("lateral", "longitudinal")):
     return None
   return {key: status[key] for key in ("value", "lateral", "longitudinal")}

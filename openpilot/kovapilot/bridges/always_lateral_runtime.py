@@ -6,12 +6,24 @@ This runtime owns the openpilot side, which must stay within that permission:
 
 - arm: a cruise engagement (openpilot enabled rising edge), or the LFA button where the
   safety mode reads it (Hyundai/Kia/Genesis CAN FD). Refused while an entry block is present.
-- disarm (needs a new request): LFA button again, P or R, a system or steering fault (as
+- LFA button while steering (always-on lateral or engaged cruise): steering off, also while cruise is engaged (cruise then
+  drives without steering, driver_off, selfdriveState.alwaysOnLateralDriverOff; the cluster hides the LFA icon), until
+  the next LFA press turns it on again (janpoo 11/29 22:06 "lfa를 눌렀을 때 없어지면 돼 ... 꺼진 상태에서 켜면 다시 녹색으로";
+  sunnypilot MADS: LFA with cruise engaged is manualSteeringRequired, lateral off and cruise on). A new cruise engagement
+  turns it on again, like any steering that is off (vault 10-Rules/FEATURE_DEFINITIONS.md: "크루즈가 켜질 때 조향이 꺼져
+  있으면 같이 켠다"). Before, with cruise engaged the press only disarmed always-on lateral and cruise kept steering.
+- disarm (needs a new request): LFA button again, a system or steering fault (as
   openpilot would soft or immediately disable), terminal driver monitoring alert or lockout,
-  or panda safety blocking our steering frames.
-- alert: turned off by the driver (LFA button, or a gear change to N, P or R) it shows the small
-  "Always-on Steering Off" with the short disengage sound; any other cause, also a real fault at the
-  same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
+  or panda safety blocking our steering frames in two pandaStates intervals in a row (copies of stock frames that panda
+  drops by design, counted in carState.copyTxRejected, are not our steering: in the 11/29 drive they alone turned it off
+  8 times; in 000007b0 the uncounted camera MDPS mirror copies 0xEA twice, opendbc now counts them).
+- alert: turned off by the driver (LFA button) it shows the small "Always-on Steering Off" with the short disengage
+  sound; any other cause, also a real fault at the same moment as a gear change, warns with "TAKE CONTROL" (janpoo 11/28).
+- a gear change to N, P or R alone pauses it silently and it resumes back in Drive, whatever the automatic cruise
+  setting (janpoo 11/29, vault 10-Rules/FEATURE_DEFINITIONS.md; before only with the automatic engagement on). sunnypilot
+  MADS pauses in wrongGear/reverseGear and resumes (mads.py:128-133, state.py paused); carrot steers whenever the gear is
+  a driving gear (controlsd.py lateral_control_allowed). panda keeps its lateral engagement over the gear change and
+  still needs the car moving.
 - pause (resumes by itself): regen braking, driver steering until released, and in controlsd
   standstill and steering faults that openpilot only warns about. The brake pedal ends cruise
   (longitudinal) only; steering continues while the driver brakes.
@@ -34,6 +46,9 @@ NOT_LATERAL_EVENTS = frozenset((
   EventName.accFaulted, EventName.radarFault, EventName.radarTempUnavailable, EventName.cruiseDisabled,
   EventName.speedTooLow, EventName.belowEngageSpeed, EventName.wrongCarMode, EventName.wrongCruiseMode,
   EventName.resumeBlocked, EventName.buttonCancel, EventName.pedalPressed,
+  # the cruise MAIN off (carState.cruiseState.available, the driver MAIN off with openpilot longitudinal on CAN-FD
+  # camera SCC cars): cruise only, the LFA button still turns always-on lateral on
+  EventName.wrongCarMode,
 ))
 # Gears the driver selects to leave Drive: their own SOFT_DISABLE (wrongGear) is the gear change, not a fault.
 GEAR_CHANGE_GEARS = (GearShifter.neutral, GearShifter.park, GearShifter.reverse)
@@ -41,8 +56,23 @@ GEAR_CHANGE_EVENTS = frozenset((EventName.wrongGear,))
 # The driver must release the wheel this long before steering resumes.
 DRIVER_RELEASE_FRAMES = int(0.5 / DT_CTRL)
 # Panda safety blocking this many frames between two pandaStates while we steer means it
-# does not allow our lateral control (a single frame can race a brake press).
+# does not allow our lateral control (a single frame can race a brake press). Rejected stock-frame
+# copies (carState.copyTxRejected) are left out, like sunnypilot MADS looks at panda's lateral
+# permission (controlsAllowedLateral) and not at frames panda drops for other reasons.
 TX_BLOCKED_LIMIT = 5
+# ... in this many pandaStates intervals in a row. pandaStates.safetyTxBlocked and the rejected copies (returned in the CAN
+# stream) are not read at the same moment, so a few copies fall into the neighboring interval: in the 11/29 drive 000007b0
+# (rlog pandaStates against the returned rejected copies) blocked minus copies per interval while always-on lateral steered
+# alone ran from -6 to +6 (1,547 of 1,615 intervals 0, both +5 and +6 right after a -5 and -6), never 5 or more in two
+# intervals in a row. Panda refusing our steering frames (100 Hz) blocks about 10 in every interval.
+# KOVA: 000007b0에서 '막힘-사본'은 읽는 때가 어긋나 한 칸에 -6~+6으로 흔들렸다(+5·+6 옆엔 항상 -5·-6). 두 칸 잇따라 5 이상일 때만 본다.
+TX_BLOCKED_INTERVALS = 2
+
+
+def steering_requested(ss) -> bool:
+  """controlsd: openpilot steers when engaged unless the driver turned the steering off with the LFA button
+  (selfdriveState.alwaysOnLateralDriverOff, cruise then drives without steering), or always-on lateral is active."""
+  return bool((ss.active and not ss.alwaysOnLateralDriverOff) or ss.alwaysOnLateralActive)
 
 
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
@@ -58,19 +88,29 @@ class AlwaysLateralRuntime:
     self.enabled_prev = False
     self.owner_prev = False  # always-on lateral was the only lateral owner
     self.tx_blocked_prev: int | None = None
+    self.tx_blocked_over = 0  # pandaStates intervals in a row with TX_BLOCKED_LIMIT or more of our frames blocked
+    self.copy_rejected_prev = 0
     self.output_prev = False
     self.active = False
+    self.gear_paused = False
+    self.driver_off = False  # the driver turned the steering off with the LFA button
 
   @property
   def engaged(self) -> bool:
     return self.state is not LateralState.DISABLED
 
-  def _safety_rejected(self, sm, steering_alone: bool) -> bool:
+  def _safety_rejected(self, sm, CS, steering_alone: bool) -> bool:
     if not sm.updated['pandaStates']:
       return False
-    blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates'])
-    rejected = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
-                blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)
+    if CS.copyTxRejected < self.copy_rejected_prev:
+      self.tx_blocked_prev = None  # a new card process counts from 0 again: start over
+      self.tx_blocked_over = 0
+    self.copy_rejected_prev = CS.copyTxRejected
+    blocked = sum(ps.safetyTxBlocked for ps in sm['pandaStates']) - CS.copyTxRejected
+    over = (self.tx_blocked_prev is not None and steering_alone and self.output_prev and
+            blocked - self.tx_blocked_prev >= TX_BLOCKED_LIMIT)
+    self.tx_blocked_over = self.tx_blocked_over + 1 if over else 0
+    rejected = self.tx_blocked_over >= TX_BLOCKED_INTERVALS
     self.tx_blocked_prev = blocked
     self.output_prev = steering_alone
     return rejected
@@ -87,15 +127,26 @@ class AlwaysLateralRuntime:
     dm = sm['driverMonitoringState']
     dm_terminal = not monitoring_is_disabled(sm) and (dm.lockout or dm.alertLevel == AlertLevel.three)
     park_or_reverse = CS.gearShifter in (GearShifter.park, GearShifter.reverse)
-    rejected = self._safety_rejected(sm, self.active and not enabled)
+    rejected = self._safety_rejected(sm, CS, self.active and not enabled)
     system_fault = has_event_type(events, ET.IMMEDIATE_DISABLE) or has_event_type(events, ET.SOFT_DISABLE)
     # a gear change out of Drive with nothing else wrong at that moment (janpoo 11/28)
     gear_change_only = (CS.gearShifter in GEAR_CHANGE_GEARS and not (dm_terminal or rejected) and
                         not has_event_type(events, ET.IMMEDIATE_DISABLE, GEAR_CHANGE_EVENTS) and
                         not has_event_type(events, ET.SOFT_DISABLE, GEAR_CHANGE_EVENTS))
 
-    toggle_off = lfa_pressed and self.engaged
-    request = cruise_engaged or (lfa_pressed and not self.engaged and not has_event_type(events, ET.NO_ENTRY))
+    # a gear change out of Drive alone: pause, resume back in Drive
+    if self.engaged and gear_change_only and not lfa_pressed:
+      self.gear_paused = True
+      self.active = False
+      self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
+      self.owner_prev = self.engaged and not enabled
+      return
+    self.gear_paused = False
+
+    # steering now: always-on lateral, or engaged cruise unless the driver turned the steering off
+    steering = self.engaged or (enabled and not self.driver_off)
+    toggle_off = lfa_pressed and steering
+    request = cruise_engaged or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
 
     self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
     was_engaged = self.engaged
@@ -108,12 +159,19 @@ class AlwaysLateralRuntime:
       driver_release_confirmed=self.released_frames >= DRIVER_RELEASE_FRAMES,
     ))
     self.active = self.state is LateralState.ACTIVE and not CS.regenBraking
+    if toggle_off:
+      self.driver_off = True
+    elif self.engaged:
+      self.driver_off = False  # on again: the LFA button or a new cruise engagement
 
     # alerts only matter while openpilot is not engaged, otherwise its own alerts apply
     owner = self.engaged and not enabled
     if owner and not self.owner_prev:
       events.add(EventName.alwaysLateralEngaged)
     elif was_engaged and not self.engaged and not enabled:
-      user_off = toggle_off or gear_change_only
-      events.add(EventName.alwaysLateralDisengaged if user_off else EventName.alwaysLateralUnavailable)
+      events.add(EventName.alwaysLateralDisengaged if toggle_off else EventName.alwaysLateralUnavailable)
+    elif enabled and toggle_off:
+      events.add(EventName.alwaysLateralDisengaged)  # cruise keeps driving without steering
+    elif enabled and lfa_pressed and self.engaged and not was_engaged:
+      events.add(EventName.alwaysLateralEngaged)  # steering on again with cruise engaged
     self.owner_prev = owner

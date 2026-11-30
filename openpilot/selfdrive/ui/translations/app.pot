@@ -785,6 +785,10 @@ msgid "Waiting to start"
 msgstr ""
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
+msgid "Getting Ready"
+msgstr ""
+
+#: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "TAKE CONTROL IMMEDIATELY"
 msgstr ""
 
