@@ -24,6 +24,10 @@ This runtime owns the openpilot side, which must stay within that permission:
   MADS pauses in wrongGear/reverseGear and resumes (mads.py:128-133, state.py paused); carrot steers whenever the gear is
   a driving gear (controlsd.py lateral_control_allowed). panda keeps its lateral engagement over the gear change and
   still needs the car moving.
+- the driver's belt or door is a driver condition, not a fault (janpoo 11/30, engagement/driver_condition.py): stopped
+  (P, R, N or standing still) it pauses silently like the gear change and resumes with the belt latched, the door closed
+  and Drive; driving it keeps steering, the car events only warn. Before (7391d8f1e, 11/28) any SOFT_DISABLE was a
+  fault, so unlatching the belt in Park turned it off with "TAKE CONTROL" (000007b5 4516.05 s, 000007b1, 000007b2).
 - pause (resumes by itself): regen braking, driver steering until released, and in controlsd
   standstill and steering faults that openpilot only warns about. The brake pedal ends cruise
   (longitudinal) only; steering continues while the driver brakes.
@@ -33,6 +37,7 @@ from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.engagement.always_lateral import LateralInputs, LateralState, next_lateral_state
+from openpilot.kovapilot.engagement.driver_condition import DRIVER_CONDITION_EVENTS, STOPPED_GEARS, stopped
 from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, lfa_button_engages
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
@@ -51,8 +56,10 @@ NOT_LATERAL_EVENTS = frozenset((
   EventName.wrongCarMode,
 ))
 # Gears the driver selects to leave Drive: their own SOFT_DISABLE (wrongGear) is the gear change, not a fault.
-GEAR_CHANGE_GEARS = (GearShifter.neutral, GearShifter.park, GearShifter.reverse)
+GEAR_CHANGE_GEARS = STOPPED_GEARS
 GEAR_CHANGE_EVENTS = frozenset((EventName.wrongGear,))
+# Pauses, not faults: the gear change and the driver's belt or door (disable types only while stopped)
+PAUSE_EVENTS = GEAR_CHANGE_EVENTS | DRIVER_CONDITION_EVENTS
 # The driver must release the wheel this long before steering resumes.
 DRIVER_RELEASE_FRAMES = int(0.5 / DT_CTRL)
 # Panda safety blocking this many frames between two pandaStates while we steer means it
@@ -92,7 +99,7 @@ class AlwaysLateralRuntime:
     self.copy_rejected_prev = 0
     self.output_prev = False
     self.active = False
-    self.gear_paused = False
+    self.paused = False  # a gear change out of Drive, or the driver's belt or door while stopped
     self.driver_off = False  # the driver turned the steering off with the LFA button
 
   @property
@@ -129,20 +136,23 @@ class AlwaysLateralRuntime:
     dm_terminal = not monitoring_is_disabled(sm) and (dm.lockout or dm.alertLevel == AlertLevel.three)
     park_or_reverse = CS.gearShifter in (GearShifter.park, GearShifter.reverse)
     rejected = self._safety_rejected(sm, CS, self.active and not enabled)
-    system_fault = has_event_type(events, ET.IMMEDIATE_DISABLE) or has_event_type(events, ET.SOFT_DISABLE)
-    # a gear change out of Drive with nothing else wrong at that moment (janpoo 11/28)
-    gear_change_only = (CS.gearShifter in GEAR_CHANGE_GEARS and not (dm_terminal or rejected) and
-                        not has_event_type(events, ET.IMMEDIATE_DISABLE, GEAR_CHANGE_EVENTS) and
-                        not has_event_type(events, ET.SOFT_DISABLE, GEAR_CHANGE_EVENTS))
+    system_fault = (has_event_type(events, ET.IMMEDIATE_DISABLE, DRIVER_CONDITION_EVENTS) or
+                    has_event_type(events, ET.SOFT_DISABLE, DRIVER_CONDITION_EVENTS))
+    # one pause for the gear change out of Drive (janpoo 11/28) and the driver's belt or door while stopped (janpoo 11/30),
+    # with nothing else wrong at that moment
+    other_fault = (dm_terminal or rejected or has_event_type(events, ET.IMMEDIATE_DISABLE, PAUSE_EVENTS) or
+                   has_event_type(events, ET.SOFT_DISABLE, PAUSE_EVENTS))
+    driver_condition = any(name in DRIVER_CONDITION_EVENTS for name in events.names)
+    pause_only = not other_fault and (CS.gearShifter in GEAR_CHANGE_GEARS or (driver_condition and stopped(CS)))
 
-    # a gear change out of Drive alone: pause, resume back in Drive
-    if self.engaged and gear_change_only and not lfa_pressed:
-      self.gear_paused = True
+    # paused: steering waits, resumes by itself
+    if self.engaged and pause_only and not lfa_pressed:
+      self.paused = True
       self.active = False
       self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
       self.owner_prev = self.engaged and not enabled
       return
-    self.gear_paused = False
+    self.paused = False
 
     # steering now: always-on lateral, or engaged cruise unless the driver turned the steering off
     steering = self.engaged or (enabled and not self.driver_off)

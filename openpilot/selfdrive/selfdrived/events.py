@@ -873,6 +873,28 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.NO_ENTRY: NoEntryAlert("Seatbelt Unlatched"),
   },
 
+  # KOVA: the driver's door or belt while driving with openpilot steering, cruise engaged or always-on lateral on
+  # (janpoo 11/30 15:06): steering and cruise go on, only this warning with a chime, and no new engagement. Stopped it is
+  # doorOpen or seatbeltNotLatched above (kovapilot/engagement/driver_condition.py). The UI shows it translated
+  # (onroad/alert_renderer.py TRANSLATED_ALERT_EVENTS).
+  EventName.doorOpenDriving: {
+    ET.PERMANENT: Alert(
+      "Door Open",
+      "Close the Door",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 1.),
+    ET.NO_ENTRY: NoEntryAlert("Door Open"),
+  },
+
+  EventName.seatbeltUnlatchedDriving: {
+    ET.PERMANENT: Alert(
+      "Seatbelt Unlatched",
+      "Fasten Your Seatbelt",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 1.),
+    ET.NO_ENTRY: NoEntryAlert("Seatbelt Unlatched"),
+  },
+
   EventName.espDisabled: {
     ET.SOFT_DISABLE: soft_disable_alert("Electronic Stability Control Disabled"),
     ET.NO_ENTRY: NoEntryAlert("Electronic Stability Control Disabled"),

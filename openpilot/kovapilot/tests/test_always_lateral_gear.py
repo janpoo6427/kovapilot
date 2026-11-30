@@ -49,8 +49,8 @@ def test_gear_change_alone_pauses(gear):
 
 
 @pytest.mark.parametrize("gear", GEARS)
-@pytest.mark.parametrize("fault", [EventName.controlsMismatch, EventName.canError, EventName.commIssue, EventName.steerUnavailable,
-                                   EventName.doorOpen, EventName.seatbeltNotLatched])
+# the driver's belt and door are no fault since janpoo 11/30: stopped they pause too (test_driver_condition.py)
+@pytest.mark.parametrize("fault", [EventName.controlsMismatch, EventName.canError, EventName.commIssue, EventName.steerUnavailable])
 def test_gear_change_with_a_real_fault_warns(gear, fault):
   d = Drive()
   d.cruise_engage_then_cancel()

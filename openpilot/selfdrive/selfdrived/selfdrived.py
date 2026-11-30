@@ -255,7 +255,9 @@ class SelfdriveD:
 
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
-      car_events = self.car_events.update(CS, self.CS_prev, self.sm['carControl']).to_msg()
+      # KOVA: the belt and door events depend on openpilot steering, cruise engaged or always-on lateral on (janpoo 11/30)
+      steering_engaged = self.enabled or (self.always_lateral is not None and self.always_lateral.engaged)
+      car_events = self.car_events.update(CS, self.CS_prev, self.sm['carControl'], steering_engaged).to_msg()
       self.events.add_from_msg(car_events)
 
       if self.CP.notCar:

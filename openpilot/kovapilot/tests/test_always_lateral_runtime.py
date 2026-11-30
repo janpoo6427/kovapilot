@@ -184,8 +184,9 @@ def test_lfa_while_openpilot_engaged_drops_it_after_cruise():
   assert not d.rt.engaged
 
 
+# the driver's door is no fault since janpoo 11/30: driving it keeps steering with a warning (test_driver_condition.py)
 @pytest.mark.parametrize("event", [EventName.controlsMismatch, EventName.canError, EventName.commIssue, EventName.steerUnavailable,
-                                   EventName.steerTempUnavailable, EventName.doorOpen, EventName.calibrationInvalid])
+                                   EventName.steerTempUnavailable, EventName.calibrationInvalid])
 def test_system_faults_turn_it_off_with_take_control(event):
   d = Drive()
   d.cruise_engage_then_cancel()

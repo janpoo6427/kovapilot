@@ -797,6 +797,22 @@ msgid "Rightmost Lane: No Auto Lane Change"
 msgstr ""
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
+msgid "Door Open"
+msgstr ""
+
+#: openpilot/selfdrive/ui/onroad/alert_renderer.py
+msgid "Close the Door"
+msgstr ""
+
+#: openpilot/selfdrive/ui/onroad/alert_renderer.py
+msgid "Seatbelt Unlatched"
+msgstr ""
+
+#: openpilot/selfdrive/ui/onroad/alert_renderer.py
+msgid "Fasten Your Seatbelt"
+msgstr ""
+
+#: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "TAKE CONTROL IMMEDIATELY"
 msgstr ""
 
