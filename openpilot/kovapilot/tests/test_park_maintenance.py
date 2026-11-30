@@ -1,18 +1,20 @@
-"""KovaLink changes in Park with the vehicle on, and a comma restart at any time (janpoo6427 2026-11-27)."""
+"""KovaLink settings in Park with the vehicle on, and a comma restart at any time (janpoo6427 2026-11-27).
+
+A branch/commit change from KovaLink has no vehicle condition since
+2026-11-30 (test_link_switch_in_place.py).
+"""
 
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from openpilot.kovapilot.config.git_update_request import KEY as GIT_UPDATE_KEY
 from openpilot.kovapilot.config.kova_params import KovaParamsApplyPolicyError, KovaParamsStore, load_bundled_catalog
 from openpilot.kovapilot.config.parked_setting import parked_and_disengaged
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, restart_allowed
 from openpilot.kovapilot.gateway.git_maintenance import GitRepository
 from openpilot.kovapilot.tests.test_kova_params import MemoryBackend
 from openpilot.system.manager import process_config
-from openpilot.system.updated import updated
 
 
 NOW = 1_010_000_000
@@ -77,7 +79,7 @@ def test_offroad_policy_setting_is_saved_in_park_but_not_while_driving():
   assert store.update("steering.always_on", 1, 0, is_offroad=False, is_parked=True)["revision"] == 1
 
 
-def test_git_status_names_park_as_the_blocking_condition(tmp_path):
+def test_git_status_names_the_blocking_condition(tmp_path):
   subprocess.check_call(["git", "init", "-q", "-b", "main"], cwd=tmp_path)
   subprocess.check_call(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                          "commit", "--allow-empty", "-qm", "fixture"], cwd=tmp_path)
@@ -85,7 +87,7 @@ def test_git_status_names_park_as_the_blocking_condition(tmp_path):
   repo = GitRepository(tmp_path, apply_allowed=lambda: state["allowed"], enqueue=lambda job: None)
   status = repo.status(True)
   assert status["mutationEnabled"] is False
-  assert status["mutationBlock"] == "parkedOrUpdaterBusy"
+  assert status["mutationBlock"] == "updaterBusy"
   assert repo.status(False)["mutationBlock"] == "authorization"
   state["allowed"] = True
   assert repo.status(True)["mutationBlock"] is None
@@ -101,54 +103,12 @@ class FakeParams:
   def get_bool(self, key):
     return bool(self.data.get(key))
 
-  def put(self, key, value, *, block):
-    self.data[key] = value
 
-  put_bool = put
-
-
-def updater_with(params, sm):
-  updater = object.__new__(updated.Updater)
-  updater.params = params
-  updater._parked_sm = sm
-  return updater
-
-
-def test_updater_maintenance_is_allowed_offroad_or_parked_and_disengaged(monkeypatch):
-  assert updater_with(FakeParams(IsOffroad=True), None).link_maintenance_allowed()
-  monkeypatch.setattr(updated.time, "monotonic_ns", lambda: NOW)
-  sm = parked_sample()
-  assert updater_with(FakeParams(IsOffroad=False), sm).link_maintenance_allowed()
-  assert sm.updates == 1
-  sm = parked_sample()
-  sm["carState"].gearShifter = "drive"
-  assert not updater_with(FakeParams(IsOffroad=False), sm).link_maintenance_allowed()
-  assert sm.updates == 10
-  sm = parked_sample()
-  sm["carControl"].latActive = True
-  assert not updater_with(FakeParams(IsOffroad=False), sm).link_maintenance_allowed()
-
-
-def test_updater_waits_while_driving_and_does_not_touch_the_checkout(monkeypatch):
-  # A switch to another branch (a pull of the installed branch no longer waits,
-  # janpoo6427 2026-11-28; test_link_pull_any_state).
-  job = {"operation": "switch", "branch": "next", "branchHead": "b" * 40, "commit": "b" * 40,
-         "beforeHead": "a" * 40, "beforeBranch": "main", "phase": "queued"}
-  params = FakeParams(IsOffroad=False, **{GIT_UPDATE_KEY: job})
-  updater = updater_with(params, None)
-  monkeypatch.setattr(updater, "get_commit_hash", lambda path: "a" * 40, raising=False)
-  monkeypatch.setattr(updater, "get_branch", lambda path: "main", raising=False)
-  monkeypatch.setattr(updater, "link_maintenance_allowed", lambda: False)
-  monkeypatch.setattr(updated, "init_overlay", lambda: pytest.fail("must wait for Park or offroad"))
-  updater.process_link_update(job)
-  assert params.get(GIT_UPDATE_KEY)["phase"] == "queued"
-
-
-def test_manager_runs_updated_onroad_only_for_a_link_version_change():
-  job = {"operation": "switch", "branch": "main", "branchHead": "b" * 40, "commit": "b" * 40,
-         "beforeHead": "a" * 40, "beforeBranch": "main"}
+def test_manager_runs_updated_only_offroad():
+  # The in-place change from KovaLink does not use the updater (janpoo6427 2026-11-30).
   should_run = next(p for p in process_config.procs if p.name == "updated").should_run
+  job = {"operation": "switch", "branch": "main", "branchHead": "b" * 40, "commit": "b" * 40,
+         "beforeHead": "a" * 40, "beforeBranch": "main", "phase": "queued"}
   assert should_run(False, FakeParams(), None)
   assert not should_run(True, FakeParams(), None)
-  for phase, running in (("queued", True), ("staged", True), ("installed", False), ("failed", False)):
-    assert should_run(True, FakeParams(**{GIT_UPDATE_KEY: {**job, "phase": phase}}), None) is running
+  assert not should_run(True, FakeParams(KovaGitUpdateRequest=job), None)

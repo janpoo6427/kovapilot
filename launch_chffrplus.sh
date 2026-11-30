@@ -51,22 +51,10 @@ function launch {
       echo "${DIR} has been modified, skipping overlay update installation"
     else
       if [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
-        local link_worktree_ok=true
-        local changes
-        if [ -f "${STAGING_ROOT}/finalized/.kova_link_update" ]; then
-          if ! changes="$(timeout 10s git -C "$DIR" --no-optional-locks --no-pager -c core.fsmonitor=false status --porcelain=v1 --untracked-files=normal --ignore-submodules=none)" ||
-             [ -n "$changes" ]; then
-            link_worktree_ok=false
-          fi
-        fi
-        if [ "$link_worktree_ok" = false ]; then
-          echo "Working tree changed or could not be checked, skipping Link update"
-          rm -f "${STAGING_ROOT}/finalized/.overlay_consistent"
-        elif [ ! -d /data/safe_staging/old_openpilot ]; then
+        if [ ! -d /data/safe_staging/old_openpilot ]; then
           echo "Valid overlay update found, installing"
           LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
 
-          rm -f "${STAGING_ROOT}/finalized/.kova_link_update"
           mv "$DIR" /data/safe_staging/old_openpilot
           mv "${STAGING_ROOT}/finalized" "$DIR"
           cd "$DIR"
@@ -111,10 +99,36 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # After a change from KovaLink (openpilot/kovapilot/gateway/link_switch.py,
+  # janpoo6427 2026-11-30): build it and watch openpilot come up; when it does
+  # not build or is not up within three minutes, go back to the commit written
+  # before the change and start again.
+  local kova_link_guard=""
+  local kova_link_dir
+  kova_link_dir="$(git -C "$DIR" rev-parse --absolute-git-dir 2>/dev/null)/kova_link"
+  if [ -f "$kova_link_dir/previous" ]; then
+    kova_link_guard="$kova_link_dir/guard.py"
+    [ -f "$kova_link_guard" ] || kova_link_guard="$DIR/openpilot/kovapilot/gateway/link_switch.py"
+    python3 "$kova_link_guard" mark "$DIR" verifying || echo "Could not mark the KovaLink change"
+  fi
+
   # start manager
   cd openpilot/system/manager
   if [ ! -f "$DIR/prebuilt" ]; then
-    ./build.py
+    if [ -n "$kova_link_guard" ]; then
+      if ! KOVA_LINK_BUILD_GUARD=1 ./build.py; then
+        echo "The KovaLink change did not build, going back to the previous commit"
+        if python3 "$kova_link_guard" rollback "$DIR" buildFailed; then
+          cd "$DIR" && exec "$DIR/launch_chffrplus.sh"
+        fi
+        ./build.py
+      fi
+    else
+      ./build.py
+    fi
+  fi
+  if [ -n "$kova_link_guard" ]; then
+    setsid python3 "$kova_link_guard" watch "$DIR" > /tmp/kova_link_watch.log 2>&1 < /dev/null &
   fi
   ./manager.py
 

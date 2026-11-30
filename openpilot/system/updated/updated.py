@@ -18,8 +18,6 @@ from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.common.hardware import AGNOS, HARDWARE
-from openpilot.kovapilot.config.git_update_request import KEY as LINK_GIT_UPDATE, active_request, is_pull
-from openpilot.kovapilot.config.parked_setting import PARKED_AND_DISENGAGED_SERVICES, parked_and_disengaged
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -61,13 +59,8 @@ class WaitTimeHelper:
     self.user_request = UserRequest.CHECK
     self.ready_event.set()
 
-  def sleep(self, t: float, params=None) -> None:
-    deadline = time.monotonic() + t
-    while (remaining := deadline - time.monotonic()) > 0:
-      if self.ready_event.wait(timeout=min(remaining, 5) if params is not None else remaining):
-        return
-      if params is not None and active_request(params) is not None:
-        return
+  def sleep(self, t: float) -> None:
+    self.ready_event.wait(timeout=t)
 
 def write_time_to_param(params, param) -> None:
   t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -179,7 +172,7 @@ def init_overlay() -> None:
   cloudlog.info(f"git diff output:\n{git_diff}")
 
 
-def finalize_update(*, link_requested=False) -> None:
+def finalize_update() -> None:
   """Take the current OverlayFS merged view and finalize a copy outside of
   OverlayFS, ready to be swapped-in at BASEDIR. Copy using shutil.copytree"""
 
@@ -205,8 +198,6 @@ def finalize_update(*, link_requested=False) -> None:
   except subprocess.CalledProcessError:
     cloudlog.exception(f"Failed git cleanup, took {time.monotonic() - t:.3f} s")
 
-  if link_requested:
-    Path(FINALIZED, ".kova_link_update").touch()
   set_consistent_flag(True)
   cloudlog.info("done finalizing overlay")
 
@@ -239,20 +230,6 @@ class Updater:
     self.params = Params()
     self.branches = defaultdict(str)
     self._has_internet: bool = False
-    self._parked_sm = None
-
-  def link_maintenance_allowed(self) -> bool:
-    """Offroad, or stopped in Park with openpilot disengaged (the KovaLink settings check)."""
-    if self.params.get_bool("IsOffroad"):
-      return True
-    if getattr(self, "_parked_sm", None) is None:
-      from openpilot.cereal.messaging import SubMaster
-      self._parked_sm = SubMaster(list(PARKED_AND_DISENGAGED_SERVICES))
-    for _ in range(10):
-      self._parked_sm.update(100)
-      if parked_and_disengaged(self._parked_sm, time.monotonic_ns()):
-        return True
-    return False
 
   @property
   def has_internet(self) -> bool:
@@ -390,7 +367,7 @@ class Updater:
     else:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
 
-  def fetch_update(self, link_request=None) -> None:
+  def fetch_update(self) -> None:
     cloudlog.info("attempting git fetch inside staging overlay")
 
     self.params.put("UpdaterState", "downloading...", block=True)
@@ -403,25 +380,15 @@ class Updater:
 
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
-    branch = self.target_branch if link_request is None else link_request["branch"]
+    branch = self.target_branch
     git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
-
-    target = "FETCH_HEAD"
-    if link_request is not None:
-      fetched = run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()
-      if fetched != link_request["branchHead"]:
-        raise ValueError("origin target moved")
-      target = link_request["commit"]
-      if link_request["operation"] == "switch" and target != fetched:
-        raise ValueError("invalid branch tip")
-      run(["git", "merge-base", "--is-ancestor", target, fetched], OVERLAY_MERGED)
 
     cloudlog.info("git reset in progress")
     # Check out without running the installed LFS client, the new checkout installs its own below
     nolfs = ["-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "-c", "core.hooksPath=/dev/null"]
     cmds = [
-      ["git", *nolfs, "checkout", "--force", "--no-recurse-submodules", "-B", branch, target],
+      ["git", *nolfs, "checkout", "--force", "--no-recurse-submodules", "-B", branch, "FETCH_HEAD"],
       ["git", "branch", "--set-upstream-to", f"origin/{branch}"],
       ["git", *nolfs, "reset", "--hard"],
       ["git", "clean", "-xdff"],
@@ -443,63 +410,8 @@ class Updater:
 
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...", block=True)
-    if link_request is not None and not is_pull(link_request) and not self.link_maintenance_allowed():
-      raise ValueError("Park or offroad maintenance ended")
-    finalize_update(link_requested=link_request is not None)
+    finalize_update()
     cloudlog.info("finalize success!")
-
-  def process_link_update(self, job) -> None:
-    def finish(phase, reason=None):
-      if phase == "failed":
-        self.params.put_bool("UpdateAvailable", False, block=True)
-      self.params.put(LINK_GIT_UPDATE, {**job, "phase": phase, **({"reason": reason} if reason else {})}, block=True)
-
-    def checkout(path):
-      branch = self.get_branch(path)
-      return self.get_commit_hash(path), None if branch == "HEAD" else branch
-
-    wanted = job["commit"], job["branch"]
-    previous = job["beforeHead"], job.get("beforeBranch")
-    try:
-      found = checkout(BASEDIR)
-      if found == wanted:
-        finish("installed")
-        return
-      if found != previous:
-        set_consistent_flag(False)
-        finish("failed", "checkoutChanged")
-        return
-      if job["phase"] == "staged":
-        if Path(FINALIZED, ".overlay_consistent").is_file() and checkout(FINALIZED) == wanted:
-          if not self.params.get_bool("UpdateAvailable"):
-            self.params.put_bool("UpdateAvailable", True, block=True)
-          return
-        set_consistent_flag(False)
-        finish("failed", "stagingMissing")
-        return
-      # A pull is staged at any vehicle state (janpoo6427 2026-11-28); it never
-      # touches the running checkout, the comma moves to it on its next start.
-      if not is_pull(job) and not self.link_maintenance_allowed():
-        return
-      changes = run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",
-                     "--untracked-files=normal", "--ignore-submodules=none"], BASEDIR)
-      if changes:
-        finish("failed", "workingTreeChanged")
-        return
-      run(["git", "check-ref-format", "--branch", job["branch"]], BASEDIR)
-      init_overlay()
-      self.fetch_update(job)
-      if checkout(FINALIZED) != wanted:
-        raise ValueError("staged checkout mismatch")
-      self.params.put("UpdaterTargetBranch", job["branch"], block=True)
-      self.params.put_bool("UpdateAvailable", True, block=True)
-      finish("staged")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-      set_consistent_flag(False)
-      finish("failed", "stagingFailed")
-    finally:
-      if self.params.get("UpdaterState") != "idle":
-        self.params.put("UpdaterState", "idle", block=True)
 
 
 def main() -> None:
@@ -527,8 +439,8 @@ def main() -> None:
     update_failed_count = 0 # TODO: Load from param?
     wait_helper = WaitTimeHelper()
 
-    if active_request(params) is None:
-      set_consistent_flag(False)
+    # invalidate old finalized update
+    set_consistent_flag(False)
 
     # set initial state
     params.put("UpdaterState", "idle", block=True)
@@ -537,12 +449,6 @@ def main() -> None:
     first_run = True
     while True:
       wait_helper.ready_event.clear()
-
-      if (job := active_request(params)) is not None:
-        if system_time_valid():
-          updater.process_link_update(job)
-        wait_helper.sleep(5)
-        continue
 
       # Attempt an update
       exception = None
@@ -555,7 +461,7 @@ def main() -> None:
 
         if not system_time_valid() or first_run:
           first_run = False
-          wait_helper.sleep(60, params)
+          wait_helper.sleep(60)
           continue
 
         update_failed_count += 1
@@ -599,7 +505,7 @@ def main() -> None:
 
       # infrequent attempts if we successfully updated recently
       wait_helper.user_request = UserRequest.NONE
-      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60, params)
+      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60)
 
 
 if __name__ == "__main__":

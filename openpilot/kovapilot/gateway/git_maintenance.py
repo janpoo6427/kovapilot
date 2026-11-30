@@ -1,4 +1,11 @@
-"""Refresh remote refs and preview changes to the device checkout."""
+"""Refresh remote refs, preview changes to the device checkout, and start a change.
+
+A change runs in place (janpoo6427 2026-11-30): gateway/link_switch.py fetches
+at low priority, resets the folder to the picked commit, puts the submodules
+and LFS files in place and removes local edits, at any vehicle state. The comma
+runs it after a restart; the launch script goes back to the previous commit
+when it does not build or come up.
+"""
 
 from functools import partial
 import hashlib
@@ -8,12 +15,16 @@ import re
 import subprocess
 from time import monotonic
 
-from openpilot.kovapilot.config.git_update_request import ACTIVE_PHASES, PLAN_FIELDS, describe_request, is_pull
+from openpilot.kovapilot.config.git_update_request import ACTIVE_PHASES, PLAN_FIELDS, describe_request
 
 
 # Leave headroom before the existing Link client's eight-second timeout.
 PREVIEW_TIMEOUT = 7.0
 FETCH_TIMEOUT = 4.5
+DIRTY_NAMES = 20
+# The launch script of a commit that goes back by itself when it does not
+# build or come up after a change.
+GUARD_MARK = "kova_link_guard"
 
 
 class GitFetchError(OSError):
@@ -29,29 +40,28 @@ class GitApplyBlocked(ValueError):
 
 
 class GitMutationDisabled(GitApplyBlocked):
-  """This change needs Park or offroad (or this client is not authorized)."""
+  """This client is not authorized, updates are off or the updater is busy."""
 
 
 class GitRepository:
   def __init__(self, path, updater_state=lambda: None, *, maintenance_state=lambda: None,
-               apply_allowed=lambda: False, pull_allowed=None, enqueue=None):
+               apply_allowed=lambda: False, parked=lambda: False, enqueue=None):
     self.path = path
     self.updater_state = updater_state
     self.maintenance_state = maintenance_state
+    # Updater idle and updates on; no vehicle condition (janpoo6427 2026-11-30).
     self.apply_allowed = apply_allowed
-    # A pull (newest commit of the installed branch) uses this rule instead of
-    # apply_allowed when given: the gateway passes the updater checks without
-    # the vehicle check (janpoo6427 2026-11-28). None keeps apply_allowed.
-    self.pull_allowed = pull_allowed
+    # Stopped in Park with openpilot released, or offroad: the app asks to
+    # restart only then (janpoo6427 2026-11-30, decision 1 A).
+    self.parked = parked
     self.enqueue = enqueue
 
   def pending(self):
     state = describe_request(self.maintenance_state())
     return state is not None and state["phase"] in ACTIVE_PHASES
 
-  def can_apply(self, authorized, pull=False):
-    allowed = self.pull_allowed if pull and self.pull_allowed is not None else self.apply_allowed
-    return authorized and self.enqueue is not None and not self.pending() and allowed()
+  def can_apply(self, authorized):
+    return authorized and self.enqueue is not None and not self.pending() and self.apply_allowed()
 
   def run(self, *args, check=True, timeout=3, deadline=None):
     if deadline is not None:
@@ -73,10 +83,20 @@ class GitRepository:
   def _worktree(self, run):
     try:
       changes = run("status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
-      return {"dirty": bool(changes)}
     except (OSError, subprocess.SubprocessError):
       # Older clients treat dirty as a boolean. Keep a conservative value.
       return {"dirty": True, "dirtyKnown": False}
+    # Entries are "XY path", a rename adds its source as the next entry.
+    names, entries = [], changes.split("\0")
+    index = 0
+    while index < len(entries):
+      entry = entries[index]
+      index += 1
+      if len(entry) > 3:
+        names.append(entry[3:])
+        if entry[0] in "RC":
+          index += 1
+    return {"dirty": bool(names), "dirtyCount": len(names), "dirtyFiles": names[:DIRTY_NAMES]}
 
   def status(self, authorized=False):
     pending = describe_request(self.maintenance_state())
@@ -86,8 +106,11 @@ class GitRepository:
       "upstream": self.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False).strip() or None,
       "updaterState": self.updater_state(),
       "mutationEnabled": enabled,
-      "mutationBlock": None if enabled or self.enqueue is None else ("parkedOrUpdaterBusy" if authorized else "authorization"),
-      "pullEnabled": self.can_apply(authorized, pull=True),
+      "mutationBlock": None if enabled or self.enqueue is None else ("updaterBusy" if authorized else "authorization"),
+      # Same rule as any other change now; kept for apps from 2026-11-28.
+      "pullEnabled": enabled,
+      "inPlace": True,
+      "parked": bool(self.parked()),
       "maintenance": pending,
       **({"dirty": True, "dirtyKnown": False} if self.pending() else self._worktree(self.run)),
     }
@@ -109,8 +132,18 @@ class GitRepository:
     return [{"name": name, "commit": commit} for name, commit, symbolic in (line.split("\t") for line in refs.splitlines())
             if not symbolic]
 
-  def log(self, limit, offset):
-    rows = self.run("log", f"--max-count={limit + 1}", f"--skip={offset}", "--format=%H%x00%P%x00%aI%x00%s", "HEAD", "--")
+  def log(self, limit, offset, branch=None):
+    """History of HEAD, or of the fetched origin ``branch`` (to pick an older commit of another branch)."""
+    if branch is None:
+      ref = "HEAD"
+    else:
+      if not isinstance(branch, str) or not branch or branch.startswith("-"):
+        raise ValueError("invalid branch")
+      self.run("check-ref-format", "--branch", branch)
+      ref = f"refs/remotes/origin/{branch}"
+      if not self.run("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).strip():
+        raise ValueError("branch must be an observed origin branch")
+    rows = self.run("log", f"--max-count={limit + 1}", f"--skip={offset}", "--format=%H%x00%P%x00%aI%x00%s", ref, "--")
     entries = []
     for row in rows.split("\n"):
       if row:
@@ -138,31 +171,29 @@ class GitRepository:
         raise ValueError("commit is outside the selected origin history")
 
     current = self._head(run)
-    pull = is_pull({"operation": operation, "branch": branch, "beforeBranch": current["branch"]})
     changed = run("diff", "--name-only", "-z", "--no-ext-diff", current["head"], commit, "--")
+    launcher = run("cat-file", "-p", f"{commit}:launch_chffrplus.sh", check=False)
     plan = {"operation": operation, "branch": branch, "commit": commit, "branchHead": branch_head,
             "beforeHead": current["head"], "beforeBranch": current["branch"],
-            "requiresRestart": True, "mutationEnabled": self.can_apply(authorized, pull=pull),
+            "requiresRestart": True, "mutationEnabled": self.can_apply(authorized), "inPlace": True,
+            # False: that commit does not go back by itself when it does not
+            # come up, and has no in-place change from KovaLink.
+            "guarded": GUARD_MARK in launcher,
             **({"dirty": True, "dirtyKnown": False} if self.pending() else self._worktree(run))}
     plan["changedFileCount"] = changed.count("\0")
     plan["planDigest"] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     return plan
 
   def apply(self, operation, branch, commit, digest):
-    if not self.can_apply(True, pull=True):
-      raise GitApplyBlocked("maintenance needs an idle updater")
+    if not self.can_apply(True):
+      raise GitMutationDisabled("maintenance needs an idle updater")
     plan = self.plan(operation, branch, commit, authorized=True)
-    pull = is_pull(plan)
-    if not self.can_apply(True, pull=pull):
-      raise GitMutationDisabled("maintenance needs Park or offroad and an idle updater")
-    if plan["dirty"] or not plan.get("dirtyKnown", True):
-      raise GitApplyBlocked("working tree must be known and clean")
     if plan["planDigest"] != digest:
       raise GitPlanChanged("Git preview changed")
-    if operation == "reset" and branch != plan["beforeBranch"]:
-      raise GitApplyBlocked("reset must stay on the installed branch")
-    if not self.can_apply(True, pull=pull):
-      raise GitApplyBlocked("maintenance needs Park or offroad and an idle updater")
+    # Local edits and new files are removed and another branch's commit is
+    # reached in one change (janpoo6427 2026-11-30); no backup.
+    if not self.can_apply(True):
+      raise GitApplyBlocked("maintenance needs an idle updater")
     job = {**{key: plan[key] for key in PLAN_FIELDS}, "phase": "queued"}
     self.enqueue(job)
     return {"maintenance": describe_request(job)}

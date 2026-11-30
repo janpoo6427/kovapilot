@@ -29,7 +29,7 @@ Devices on the same private subnet can use the Gateway's allowlisted
 telemetry, camera and settings APIs. Automatic Wi-Fi connections can save
 catalog settings marked writable, including control preferences. Each
 setting follows its save and apply policies. Git maintenance uses the
-authorized updater workflow below.
+authorized in-place change below.
 Use a network whose members you trust.
 
 ### Owner phone
@@ -168,12 +168,12 @@ uv run --no-project --with pip python -m pip download --require-hashes \
 | `POST /v1/kova-params/update` | Revision-checked settings update |
 | `WS /v1/telemetry` | Flat scene JSON at up to 20 Hz when a fresh carState is available |
 | `POST /v1/stream` | SDP answer for a single road or wideRoad camera offer |
-| `GET /v1/git/status` | Current branch, head, upstream, dirty flag and updater state |
+| `GET /v1/git/status` | Current branch, head, upstream, local changes, updater state, Park, last change |
 | `GET /v1/git/branches` | Refreshes origin branch refs, then returns their commits |
-| `GET /v1/git/log?limit=20&cursor=0` | Current HEAD history and next offset |
+| `GET /v1/git/log?limit=20&cursor=0[&branch=<origin branch>]` | HEAD history (or a fetched origin branch's) and next offset |
 | `POST /v1/git/plan` | Validated switch or reset preview |
 | `POST /v1/git/switch`, `POST /v1/git/reset` | Operation-specific preview aliases |
-| `POST /v1/git/apply` | Queue a reviewed branch or commit for the updater (Park or offroad; a pull of the installed branch at any vehicle state) |
+| `POST /v1/git/apply` | Change the checkout in place to a reviewed branch or commit, at any vehicle state |
 | `POST /v1/device/restart` | Ask manager to reboot the device, at any time |
 
 Telemetry frames include `schemaVersion: 2`, `monotonicTimeNanos` and
@@ -194,38 +194,58 @@ Git plans refresh origin before resolving an `operation` of `switch` or
 `reset` against the current remote branch refs. Fetches update only
 `refs/remotes/origin/*`; the checkout and `FETCH_HEAD` are left in place.
 If a fetch fails or reaches its deadline, the request returns `git_unavailable`.
-Reset previews also require a full `commit` SHA
-reachable from the selected ref. Plans return the target, current HEAD,
-dirty status, affected file count, restart requirement and a digest.
-`mutationEnabled` indicates whether the updater accepts maintenance
-from this client. It requires bearer authorization over Wi-Fi, or native
-loopback, the device offroad or stopped in Park with steering and
-longitudinal control released (the check Park settings use), updates not
-disabled, no update already waiting and an idle updater. Otherwise
-`mutationBlock` is `authorization` or `parkedOrUpdaterBusy` (gateways before
-2026-11-27 said `offroadOrUpdaterBusy` and required offroad). Many installs
-power the comma down with the ignition, so Park is enough.
-A pull, a `switch` to the branch the comma is on (`branch` = `beforeBranch`,
-the newest commit of the installed branch), skips the vehicle check
-(janpoo6427 2026-11-28): status `pullEnabled` says whether the comma takes a
-pull now (authorization, updates not disabled, no update already waiting, an
-idle updater and no Link request), and its plan answers `mutationEnabled` the
-same way. Fetching origin refs (`/v1/git/branches`) never had a vehicle check.
-With a Link request queued or staged, manager keeps `updated` running with the
-vehicle on; for a branch switch or a reset it starts staging only offroad or
-in Park and fails the request if neither holds right before finalizing. A pull
-is staged at any vehicle state. Staging never changes the running checkout:
-`updated` fetches into the overlay and copies a finalized tree, and the launch
-script moves to it at the next start. While driving that fetch, copy and
-`git gc` still load the CPU and storage, and an AGNOS change is written to the
-other slot. Send the preview's operation, branch,
-optional reset commit and `planDigest` to `POST /v1/git/apply`. The server
-rechecks the installed checkout, clean worktree and fetched origin target.
-HTTP 202 returns the queued maintenance request. Status reports queued,
-staged, installed or failed. The updater stages the reviewed commit. The
-prepared update is eligible for installation at the next device restart.
-The status and branch
-APIs avoid changing Git refs while a Link update is queued or staged.
+Reset previews also require a full `commit` SHA reachable from the selected
+origin branch, which may be another branch than the one the comma is on: an
+older commit of another branch is reached in one change (janpoo6427
+2026-11-30). `GET /v1/git/log?branch=<name>` lists that branch's history.
+Plans return the target, current HEAD, local changes (`dirty`, `dirtyCount`,
+up to 20 `dirtyFiles`), affected file count, restart requirement, `guarded`
+(the target's launch script goes back by itself when it does not come up; an
+older commit without it cannot be changed from KovaLink again) and a digest.
+`mutationEnabled` says whether the comma takes a change from this client: bearer
+authorization over Wi-Fi or native loopback, updates not disabled, an idle
+updater and no change running. There is no vehicle condition. Otherwise
+`mutationBlock` is `authorization` or `updaterBusy`. `pullEnabled` (apps from
+2026-11-28) answers the same.
+
+A change runs in place (janpoo6427 2026-11-30, `gateway/link_switch.py`), in
+its own process at the lowest CPU and I/O priority, so it continues if the
+gateway restarts. There is no download beside the checkout and no backup:
+
+1. fetch the selected origin branch, then the submodule commits the target
+   records. A failed fetch leaves the folder as it was (`fetchFailed`,
+   `submoduleFetchFailed`, `targetMissing`).
+2. write the commit that ran as one line (`<git dir>/kova_link/previous`, kept
+   from the first change until a good start) and copy the change code beside it
+   (`guard.py`).
+3. `checkout --force -B <branch> <commit>`, `reset --hard`, `clean -fd`,
+   `submodule sync` and `submodule update --init --recursive --force`, the same
+   reset and clean inside every submodule, then the target's LFS files. Ignored
+   build outputs, `/data/params` and `/data/media` stay. A failure here puts the
+   previous commit back (`switchFailed`; `restoreFailed` if that also failed).
+4. set `UpdaterTargetBranch` so the overlay updater does not stage the previous
+   branch before the restart.
+
+The status `maintenance` reports `queued` (changing now), `staged` (changed;
+the comma runs it after a restart), `verifying` (started after a change),
+`installed`, `failed` with `reason`, or `rolledBack` with `reason`
+(`buildFailed`, `startTimeout`), `rolledBackFrom` and `detail` (the processes
+that died). `parked` says whether the comma is offroad or stopped in Park with
+openpilot released: KovaLink asks to restart only then and says to restart in
+Park while driving (decision 1 A). Running processes keep the files they
+loaded; a process that starts or imports later reads the new files.
+
+On the next start the launch script sees `previous`, builds with
+`KOVA_LINK_BUILD_GUARD=1` (no error screen) and, when the build fails, puts the
+previous commit back and starts again. After a build it starts
+`guard.py watch`: openpilot is up when every process manager started stays
+alive (or ended with 0) for 10 s within 180 s of `managerState`; then the
+change is `installed` and `previous` is removed. Otherwise it waits until
+modeld, card and controlsd are not running, puts the previous commit back and
+reboots. The overlay updater (`updated`) runs offroad only again; its staged
+updates are skipped after an in-place change because `.git` is newer than
+`.overlay_init`. The status and branch APIs avoid changing Git refs while a
+change is running.
 
 Telemetry frames also carry, display only:
 
@@ -248,8 +268,9 @@ on and while driving, where it ends steering and longitudinal control at
 once, and while an update is written. Without authorization it returns 403
 `restart_blocked`. The launch script installs only an update that was
 finalized completely (`.overlay_consistent`), so a restart during a download
-or finalize keeps the installed version and the queued Link request starts
-again. A staged Link update is installed by that restart.
+or finalize keeps the installed version. A KovaLink change (status `staged`)
+runs after that restart; a restart while it is still `queued` stops it, and the
+next start builds and checks whatever the folder holds against `previous`.
 
 Boot migrates old external Git LFS filter configuration to the included LFS
 client when the external command is missing.

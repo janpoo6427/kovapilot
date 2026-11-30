@@ -416,7 +416,9 @@ async def git_api(request):
       limit, cursor = int(request.query.get("limit", 20)), int(request.query.get("cursor", 0))
       if not 1 <= limit <= 100 or not 0 <= cursor <= 10_000:
         raise ValueError
-      callback, args = repo.log, (limit, cursor)
+      # ?branch=<origin branch>: that branch's history, to pick an older
+      # commit of another branch in one change (janpoo6427 2026-11-30).
+      callback, args = repo.log, (limit, cursor, request.query.get("branch"))
     elif action == "status":
       callback, args = repo.status, (_git_authorized(request),)
     elif action == "branches":
@@ -447,10 +449,10 @@ async def git_api(request):
 
 async def git_apply(request):
   repo = request.app.get(GIT_KEY)
-  # A pull (newest commit of the installed branch) is taken at any vehicle
-  # state; repo.apply checks Park or offroad for a branch switch or a reset.
-  if repo is None or not repo.can_apply(_git_authorized(request), pull=True):
-    return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
+  # Any vehicle state (janpoo6427 2026-11-30): registered phone, updates on,
+  # updater idle, no other change running.
+  if repo is None or not repo.can_apply(_git_authorized(request)):
+    return _error(403, "git_mutation_disabled", "maintenance requires authorized access and an idle updater")
   lock = request.app[GIT_LOCK_KEY]
   if lock.locked():
     return _error(503, "git_busy", "repository inspection is in progress")
@@ -464,9 +466,9 @@ async def git_apply(request):
   except GitPlanChanged:
     return _error(409, "git_plan_changed", "refresh the preview before applying")
   except GitMutationDisabled:
-    return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
+    return _error(403, "git_mutation_disabled", "maintenance requires authorized access and an idle updater")
   except GitApplyBlocked:
-    return _error(403, "git_apply_blocked", "the updater is busy or the working tree is not known and clean")
+    return _error(403, "git_apply_blocked", "the updater is busy or another change is running")
   except (ValueError, TypeError):
     return _error(400, "invalid_git_request", "invalid Git parameters or target")
   except (OSError, SubprocessError):

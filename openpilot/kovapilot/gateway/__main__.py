@@ -40,8 +40,8 @@ def main() -> None:
 
   from aiohttp import web
 
-  from openpilot.kovapilot.config.git_update_request import KEY as GIT_UPDATE_KEY
   from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+  from openpilot.kovapilot.gateway import link_switch
   from openpilot.kovapilot.gateway.app import create_app
   from openpilot.kovapilot.gateway.camera import CameraSignaling
   from openpilot.kovapilot.gateway.device_restart import REBOOT_KEY, DeviceRestart, restart_allowed
@@ -75,8 +75,10 @@ def main() -> None:
     return is_offroad() or telemetry.is_parked_and_disengaged()
 
   def link_updater_idle() -> bool:
+    # No vehicle condition and no wait for a staged overlay update: a change
+    # from KovaLink runs in place and the overlay update is skipped after it
+    # (janpoo6427 2026-11-30).
     return (not PC and not device_state_params.get_bool("DisableUpdates")
-            and not device_state_params.get_bool("UpdateAvailable")
             and device_state_params.get("UpdaterState") == "idle")
 
   owner_pairing = None
@@ -93,12 +95,11 @@ def main() -> None:
     native_longitudinal=NativeLongitudinal(device_state_params, partial(vehicle_capability, device_state_params),
                                            telemetry.is_parked_and_disengaged),
     git=GitRepository(BASEDIR, lambda: device_state_params.get("UpdaterState"),
-                      maintenance_state=lambda: device_state_params.get(GIT_UPDATE_KEY),
-                      apply_allowed=lambda: link_updater_idle() and parked_or_offroad(),
-                      # A pull (newest commit of the installed branch) at any
-                      # vehicle state (janpoo6427 2026-11-28).
-                      pull_allowed=link_updater_idle,
-                      enqueue=lambda job: device_state_params.put(GIT_UPDATE_KEY, job, block=True)),
+                      maintenance_state=partial(link_switch.current_state, BASEDIR),
+                      # Any vehicle state (janpoo6427 2026-11-30); the app asks
+                      # to restart only in Park or offroad.
+                      apply_allowed=link_updater_idle, parked=parked_or_offroad,
+                      enqueue=partial(link_switch.spawn, BASEDIR)),
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),

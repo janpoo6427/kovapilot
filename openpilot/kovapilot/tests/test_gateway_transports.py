@@ -67,6 +67,8 @@ def test_git_status_and_preview_return_commits_when_worktree_scan_times_out(tmp_
         return "origin/master-jh\n" if args[-1] == "@{upstream}" else head
       if args[0] == "for-each-ref":
         return f"master-jh\t{head}\t\nother\t{target}\t\n"
+      if args[0] == "cat-file":
+        return ""
       if args[0] == "diff":
         assert args[-3:] == (head, target, "--")
         return "changed-file\0"
@@ -173,8 +175,10 @@ def test_authorized_git_apply_queues_pinned_target_and_does_not_change_live_chec
       assert (await client.post("/v1/git/apply", json=dict(data, planDigest="0" * 64))).status == 409
       edit = tmp_path / "untracked"
       edit.touch()
-      assert (await client.post("/v1/git/apply", json=dict(data, planDigest=plan["planDigest"]))).status == 403
-      edit.unlink()
+      # A new local file changes the preview; the change removes it (janpoo6427 2026-11-30).
+      assert (await client.post("/v1/git/apply", json=dict(data, planDigest=plan["planDigest"]))).status == 409
+      plan = await (await client.post("/v1/git/plan", json=data)).json()
+      assert plan["dirty"] is True and plan["dirtyFiles"] == ["untracked"] and plan["mutationEnabled"]
       assert not jobs
       async with client.post("/v1/git/apply", json=dict(data, planDigest=plan["planDigest"])) as response:
         assert response.status == 202
