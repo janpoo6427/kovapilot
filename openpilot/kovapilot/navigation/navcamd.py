@@ -24,7 +24,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAME
                                                       read_profiles)
 from openpilot.kovapilot.navigation.carrot_link import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
                                                        SDI_TIMEOUT_NS, CarrotApp, EventTracker, advertisement, lan_peer)
-from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot, V2Receiver
+from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot, V2Receiver, received_within
 from openpilot.kovapilot.navigation.carrot_navi_v2_server import V2Server
 from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE, \
@@ -110,7 +110,7 @@ class NavCamera:
   def step(self, now_ns: int) -> list[dict]:
     snapshot = self.snapshot = self.v2.snapshot(now_ns)
     received = snapshot.last_received_ns
-    self.v2_live = snapshot.connected and received is not None and 0 <= now_ns - received <= APP_TIMEOUT_NS
+    self.v2_live = snapshot.connected and received is not None and received_within(now_ns, received, APP_TIMEOUT_NS)
     if self.v2_live and snapshot.speed_received_ns is not None and snapshot.speed_received_ns != self.v2_speed_ns:
       self.v2_speed_ns, self.v2_sdi_ns = snapshot.speed_received_ns, now_ns
       self.app.tracker.observe(snapshot.speed_items, now_ns, self.odo_m)

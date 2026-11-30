@@ -144,6 +144,17 @@ def parse_guide(value) -> Guide:
                _text(value.get("road_name")), _text(value.get("near_direction")), _text(value.get("far_direction")))
 
 
+# ns an item may be stamped after the reader took its clock: the server thread receives while navcamd steps (2026-11-30
+# drive 000007ba segments 16-17: lastReceivedMonoTime 0.6-1.9 ms after the step time, the step then saw no app and the
+# road limit was reported passed and started again as a new event every 20-60 s). One navcamd step.
+RECEIVED_AHEAD_NS = 100_000_000
+
+
+def received_within(now_ns: int, received_ns: int, timeout_ns: int) -> bool:
+  """received_ns is at most timeout_ns old at now_ns, or stamped up to RECEIVED_AHEAD_NS after now_ns."""
+  return -RECEIVED_AHEAD_NS <= now_ns - received_ns <= timeout_ns
+
+
 def road_limit_kph(speed) -> int:
   """speed.road_limit_kph is already validated by the app: 10..200 in steps of 10; 0 unknown."""
   limit = _count(_dict(speed).get("road_limit_kph"), 200)
@@ -352,7 +363,7 @@ class V2Receiver:
     with self.lock:
       def fresh(name):
         record = self.records.get(name)
-        if record is None or not 0 <= now_ns - record.received_ns <= ITEM_TIMEOUT_NS:
+        if record is None or not received_within(now_ns, record.received_ns, ITEM_TIMEOUT_NS):
           return None
         return record
 
@@ -367,7 +378,7 @@ class V2Receiver:
       route_value = _dict(route.value) if route is not None and route.present else {}
       remaining = _count(route_value.get("remain_distance_m"), MAX_DISTANCE_M)
       lane = self.records.get("lane_current")
-      lane_fresh = lane is not None and lane.present and 0 <= now_ns - lane.received_ns <= LANE_TIMEOUT_NS
+      lane_fresh = lane is not None and lane.present and received_within(now_ns, lane.received_ns, LANE_TIMEOUT_NS)
       lane_count, current_lane = parse_lane(lane.value) if lane_fresh else (0, 0)
       return Snapshot(
         connected=True, app_version=self.app_version, peer=self.peer, last_received_ns=self.last_received_ns,
