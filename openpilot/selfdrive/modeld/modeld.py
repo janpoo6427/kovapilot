@@ -351,6 +351,7 @@ def main(demo=False):
   DH = DesireHelper()
   ALC = AutoLaneChange(CP, params)
   NB = NavBlinker(CP, params)
+  last_curvature = None  # modelV2.action.desiredCurvature sent the frame before (the return limits its change)
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -479,11 +480,12 @@ def main(demo=False):
       modelv2_send.modelV2.meta.kovaLaneChangeBlocked = ALC.lane_change_blocked(DH.lane_change_state, DH.lane_change_direction)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableLeft = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.left)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableRight = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.right)
-      return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego)
+      return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego, last_curvature)
       if return_curvature is not None:
         modelv2_send.modelV2.action.desiredCurvature = return_curvature
         prev_action = log.ModelDataV2.Action(desiredCurvature=return_curvature, desiredAcceleration=action.desiredAcceleration,
                                              shouldStop=action.shouldStop)
+      last_curvature = float(modelv2_send.modelV2.action.desiredCurvature)
 
       fill_driving_model_data(drivingdata_send, modelv2_send)
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof, extrinsics_calibration_seen)

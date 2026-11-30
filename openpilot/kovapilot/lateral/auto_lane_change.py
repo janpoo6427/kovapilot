@@ -27,7 +27,9 @@ follow the personality) when
 Vehicles without a blind-spot monitor keep the stock nudge in 1 and 2 (a radar object still blocks it, below). Before the
 car has crossed into the new lane, a blind-spot warning or a radar object on the target side, braking, steering the other
 way, disengaging or a stale blind-spot frame cancels an automatic lane change and steers back to the centre of the original
-lane (return_curvature); once it has crossed, the lane change is left to finish in the new lane. A lane change the driver
+lane (ReturnPath, below); once it has crossed (more than half: the car centre CROSSED_PAST past the line, or the model
+relabels the lines), the lane change is left to finish in the new lane, also when the turn signal goes off then (a turn
+signal going off never cancels a lane change, before or after crossing; janpoo 2026-11-30 21:13). A lane change the driver
 started with the nudge (1 and 2, cars with a blind-spot monitor) is watched the same way after it starts (janpoo
 2026-11-29 19:50, safety decision): before crossing, a blind-spot warning, a radar object or a rear cell car on the target
 side, or the driver steering the other way, cancels it and steers back; braking, a stale blind-spot frame and driving
@@ -37,6 +39,27 @@ cancel either lane change, and a return to the original lane ends when the drive
 openpilot never pulls against the driver (2026-11-28 IONIQ 9 drive 0000079f segment 58: the driver kept pushing through a
 blind-spot warning that came on during the change and finished it). Before 2026-11-29 the nudge lane change was not
 watched after it started, as in stock openpilot, carrot and sunnypilot.
+
+One lane per turn signal (janpoo 2026-11-30 21:13 1A, DesireHelper): when a lane change ends with the turn signal still on
+(the stalk held), the car keeps the new lane with the signal on; the next lane change needs the signal off and on again,
+for the nudge and the automatic start alike (before: DesireHelper went straight back to preLaneChange and a held stalk
+changed lanes again; 2026-11-30 drive 000007ba segment 11, 676-703 s).
+
+The return to the original lane (janpoo 2026-11-30 21:13 2A, 21:19): one state from the cancel on (ReturnPath: where the
+original lane is; ReturnPlan: where the car should be over time) and one row of RETURN_PROFILES for all of it. Normally
+the car is back in about RETURN_PROFILES['normal'].time_s with the
+steering wheel angle changing at most rate_deg_s (ReturnPlan: never faster than time_s, longer when the angle rate needs
+it, as for a large offset at low speed); when a car comes from behind on the side of the cancelled lane change (the stock rear
+cell of that side, the values the lane change block uses: closing faster than RETURN_URGENT_CLOSING, or reaching the car
+within RETURN_URGENT_TIME at its closing speed, for REAR_CELL_HOLD_FRAMES) the urgent row (half the time, twice the angle
+rate) is used from then on, with a new plan from where the car is then. The original lane is followed through the model
+relabelling its lane lines: the path is
+dead-reckoned from the car curvature and matched to the model lane nearest to it (RETURN_TRACK_GATE). While the driver
+steers back towards the original lane the return follows the car instead of holding it to the plan, and plans again from
+where the driver leaves it. Until 2026-11-30
+the return steered to the model's current lane at once with the 2 m/s^2 limit; drive 000007ba segment 25 (1540.35 s,
+51 km/h): the car drifted 0.24 m past the line after the cancel, the model then called the target lane current
+(1540.55 s) and the return turned from 20.0 degrees left to 13.6 degrees right while the driver pushed left.
 
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
@@ -143,9 +166,41 @@ REAR_CELL_HOLD_FRAMES = 3  # model frames (0.15 s)
 REAR_CELL_RATE_FRAMES = 10  # model frames (0.5 s)
 CROSSED_JUMP = 1.5  # m: the current-lane centre jumps by about a lane width when the model relabels the lines
 CROSSED_OFFSET = 0.5  # m past the line towards the target lane
-RETURN_LOOKAHEAD_TIME = 1.2  # s
-RETURN_LOOKAHEAD_MIN, RETURN_LOOKAHEAD_MAX = 12.0, 40.0  # m
-RETURN_MAX_LAT_ACCEL = 2.0  # m/s^2, below the controls' own limit
+# m the car centre is past the line it crosses (the target-side line of the original lane) before the model relabels:
+# more than half of the car is over (janpoo 2026-11-30 21:13), with a margin for the model line noise (drive 000007ba
+# segment 25: the line read -0.01 m for one frame at 1540.25 s and +0.05 to +0.16 m around it before the cancel)
+CROSSED_PAST = 0.3
+
+
+@dataclass(frozen=True)
+class ReturnProfile:
+  """One row of the return to the original lane: about time_s to the lane centre, the steering wheel angle changing at most
+  rate_deg_s, pure pursuit lookahead_s ahead, lateral acceleration at most lat_accel."""
+  time_s: float
+  rate_deg_s: float
+  lookahead_s: float
+  lat_accel: float
+
+
+# janpoo 2026-11-30 21:13 2A: about 2 s, 10 degrees per second; 21:19 'B only when the car behind is far too fast' (urgent:
+# 1 s, the angle rate raised as much). lookahead_s ~ time_s / 2.5: pure pursuit to the lane centre settles (5%) in about
+# 3 x lookahead_s; the angle rate limit makes large offsets at low speed slower than time_s (tests: return times).
+# lat_accel: normal as before (2.0, below the controls' own limit), urgent up to the ISO 11270 3.0 m/s^2 the controls use.
+RETURN_PROFILES = {
+  "normal": ReturnProfile(time_s=2.0, rate_deg_s=10.0, lookahead_s=0.8, lat_accel=2.0),
+  "urgent": ReturnProfile(time_s=1.0, rate_deg_s=20.0, lookahead_s=0.4, lat_accel=3.0),
+}
+RETURN_MAX_LAT_ACCEL = RETURN_PROFILES["normal"].lat_accel  # m/s^2
+RETURN_URGENT_CLOSING = 30 * CV.KPH_TO_MS  # m/s faster than the car (janpoo 21:19 A)
+RETURN_URGENT_TIME = 3.0  # s to reach the car at its closing speed (janpoo 21:19 A)
+RETURN_LOOKAHEAD_MIN, RETURN_LOOKAHEAD_MAX = 5.0, 40.0  # m
+RETURN_TRACK_GATE = 0.5  # m: a model lane centre this near the dead-reckoned original lane centre is that lane
+RETURN_LANE_FIT_X = 30.0  # m of lane centre fitted for its heading and curvature
+RETURN_PLAN_RATE_SHARE = 0.9  # of the angle rate for the plan, the rest for the tracking feedback
+RETURN_PLAN_STEP = 0.1  # s
+RETURN_FEEDBACK_KP, RETURN_FEEDBACK_KD = 1.0, 2.0  # 1/s^2, 1/s: critically damped at 1 rad/s around the plan
+# steering wheel degrees to curvature without a vehicle model (tests, CarParams without the vehicle values)
+STEER_RATIO_DEFAULT, WHEELBASE_DEFAULT = 14.0, 3.0
 RETURN_DONE_OFFSET = 0.3  # m from the lane centre
 RETURN_DONE_TIME = 1.0  # s
 RETURN_DONE_PROB = 0.02  # model lane change probability, as DesireHelper
@@ -436,6 +491,16 @@ def rear_cell_blocks(distances) -> bool:
   return distance <= REAR_CELL_NEAR_DIST or (closing > 0.0 and distance - closing * REAR_CELL_HORIZON <= REAR_CELL_CLOSE_DIST)
 
 
+def rear_cell_fast(distances) -> bool:
+  """The rear cell car comes far too fast for the normal return (janpoo 2026-11-30 21:19 A): closing faster than
+  RETURN_URGENT_CLOSING, or reaching the car within RETURN_URGENT_TIME at its closing speed. False before the closing
+  speed is known (REAR_CELL_RATE_FRAMES)."""
+  if len(distances) < REAR_CELL_RATE_FRAMES + 1:
+    return False
+  closing = rear_cell_closing(distances)
+  return closing > RETURN_URGENT_CLOSING or (closing > 0.0 and distances[-1] <= closing * RETURN_URGENT_TIME)
+
+
 class RearCellSource:
   """The stock rear cells (carState.sideCells) on cars that send them. A side is occupied while its rear cell has blocked
   (rear_cell_blocks) for REAR_CELL_HOLD_FRAMES. Only blocks: an empty cell is not a clear side (ready follows the
@@ -448,21 +513,28 @@ class RearCellSource:
     self.hold = [0, 0]
     self.keep = [0, 0]  # model frames left of REAR_CELL_KEEP_TIME
     self.occupied = [False, False]
+    self.fast_frames = [0, 0]  # model frames in a row rear_cell_fast
 
   def update(self, CS) -> None:
     self.available = side_cells_trusted(CS)
     for side in (0, 1):
-      blocks = False
+      blocks = fast = False
       if self.available and rear_cell(CS, side).detected:
         self.distances[side].append(float(rear_cell(CS, side).distance))
         blocks = rear_cell_blocks(self.distances[side])
+        fast = rear_cell_fast(self.distances[side])
       else:
         self.distances[side].clear()
+      self.fast_frames[side] = self.fast_frames[side] + 1 if fast else 0
       self.hold[side] = self.hold[side] + 1 if blocks else 0
       if self.hold[side] >= REAR_CELL_HOLD_FRAMES:
         self.keep[side] = round(REAR_CELL_KEEP_TIME / DT_MDL)
       self.occupied[side] = self.keep[side] > 0
       self.keep[side] = max(self.keep[side] - 1, 0)
+
+  def fast(self, side: int) -> bool:
+    """rear_cell_fast for REAR_CELL_HOLD_FRAMES in a row on that side (trusted cells only)."""
+    return self.fast_frames[side] >= REAR_CELL_HOLD_FRAMES
 
   def report(self, CS, side: int) -> SideReport:
     occupied = self.occupied[side]
@@ -503,21 +575,145 @@ def lane_centre_offset(model) -> float | None:
   return (float(lines[1].y[0]) + float(lines[2].y[0])) / 2.0
 
 
-def return_curvature(model, v_ego: float) -> float | None:
-  """modelV2.action.desiredCurvature that steers to the centre of the current lane: pure pursuit to the lane centre
-  RETURN_LOOKAHEAD_TIME ahead, limited to RETURN_MAX_LAT_ACCEL. openpilot curvature grows to the right like the modelV2
+def return_lookahead(v_ego: float, profile: ReturnProfile) -> float:
+  """m ahead for the pure pursuit to the lane centre."""
+  return float(np.clip(v_ego * profile.lookahead_s, RETURN_LOOKAHEAD_MIN, RETURN_LOOKAHEAD_MAX))
+
+
+def pursuit_curvature(y_ahead: float, look: float, v_ego: float, lat_accel: float) -> float:
+  """Curvature to a point y_ahead m right, look m ahead, limited to lat_accel."""
+  limit = lat_accel / max(v_ego, 1.0) ** 2
+  return float(np.clip(2.0 * y_ahead / look ** 2, -limit, limit))
+
+
+def lane_pair_centre(model, pair) -> tuple[np.ndarray, np.ndarray] | None:
+  """(x, y) of the centre of the lane between modelV2 laneLines[pair[0]] and laneLines[pair[1]]."""
+  lines = model.laneLines
+  a, b = pair
+  if len(lines) < 4 or len(lines[a].x) == 0 or len(lines[b].x) == 0:
+    return None
+  x = np.asarray(lines[a].x, dtype=float)
+  return x, (np.asarray(lines[a].y, dtype=float) + np.interp(x, lines[b].x, lines[b].y)) / 2.0
+
+
+def return_curvature(model, v_ego: float, profile: ReturnProfile = RETURN_PROFILES["normal"]) -> float | None:
+  """modelV2.action.desiredCurvature that steers to the centre of the model's current lane: pure pursuit to the lane
+  centre profile.lookahead_s ahead, limited to profile.lat_accel (ReturnPath uses the original lane instead).
+  openpilot curvature grows to the right like the modelV2
   lateral positions (the plan yaw in the device frame, selfdrive/controls/lib/drive_helpers.get_curvature_from_plan;
   controlsd curvature = -VehicleModel.calc_curvature(steering angle, left positive)). Until 2026-11-29 this had the
   opposite sign and steered into the target lane: drive 000007ab segment 18, -0.0038 (the limit) for 3 s, the car
   crossed into the lane of the car the blind-spot monitor warned about."""
-  lines = model.laneLines
-  if len(lines) < 4 or len(lines[1].x) == 0 or len(lines[2].x) == 0:
+  centre = lane_pair_centre(model, (1, 2))
+  if centre is None:
     return None
-  look = float(np.clip(v_ego * RETURN_LOOKAHEAD_TIME, RETURN_LOOKAHEAD_MIN, RETURN_LOOKAHEAD_MAX))
-  y = (float(np.interp(look, lines[1].x, lines[1].y)) + float(np.interp(look, lines[2].x, lines[2].y))) / 2.0
-  curvature = 2.0 * y / look ** 2
-  limit = RETURN_MAX_LAT_ACCEL / max(v_ego, 1.0) ** 2
-  return float(np.clip(curvature, -limit, limit))
+  look = return_lookahead(v_ego, profile)
+  return pursuit_curvature(float(np.interp(look, *centre)), look, v_ego, profile.lat_accel)
+
+
+class ReturnPath:
+  """The original lane while returning: its centre offset e at the car (m, right positive), the car heading psi relative
+  to it (rad, right positive) and its curvature. Each model frame it is dead-reckoned from the car curvature, then matched
+  to the model lane (laneLines pairs 0-1, 1-2, 2-3) whose centre is within RETURN_TRACK_GATE of it; without a match it
+  stays predicted. The model relabels its lines when the car crosses a line, after a cancel too, so the model's current
+  lane is not always the original lane."""
+  PAIRS = ((0, 1), (1, 2), (2, 3))
+
+  def __init__(self, e: float, psi: float, curvature: float = 0.0):
+    self.e, self.psi, self.curvature = e, psi, curvature
+    self.pair: tuple[int, int] | None = (1, 2)  # the matched model lane this frame, None while predicted
+
+  @staticmethod
+  def fit(model, pair) -> tuple[float, float, float] | None:
+    """(offset, car heading relative to the lane, lane curvature) of that model lane, from a fit over RETURN_LANE_FIT_X."""
+    centre = lane_pair_centre(model, pair)
+    if centre is None:
+      return None
+    x, y = centre
+    keep = x <= RETURN_LANE_FIT_X
+    if int(np.count_nonzero(keep)) < 3:
+      return None
+    a2, a1, a0 = np.polyfit(x[keep], y[keep], 2)
+    return float(a0), float(-a1), float(2.0 * a2)
+
+  @classmethod
+  def start(cls, model) -> "ReturnPath | None":
+    """At the cancel, before crossing: the model's current lane is the original lane."""
+    fit = cls.fit(model, (1, 2)) if model is not None else None
+    return cls(*fit) if fit is not None else None
+
+  def update(self, model, v_ego: float, car_curvature: float, dt: float = DT_MDL, settled: bool = False) -> None:
+    """settled: the model lane change is over (probability below RETURN_DONE_PROB); a model current lane centred on
+    the car is then taken as the original lane also outside RETURN_TRACK_GATE (the car is in a lane the model agrees on)."""
+    self.psi += (car_curvature - self.curvature) * v_ego * dt
+    self.e -= v_ego * self.psi * dt
+    best = None
+    for pair in self.PAIRS:
+      fit = self.fit(model, pair)
+      if fit is not None and (best is None or abs(fit[0] - self.e) < abs(best[1][0] - self.e)):
+        best = (pair, fit)
+    current = self.fit(model, (1, 2)) if settled else None
+    if best is not None and abs(best[1][0] - self.e) < RETURN_TRACK_GATE:
+      self.pair, (self.e, self.psi, self.curvature) = best
+    elif current is not None and abs(current[0]) < RETURN_DONE_OFFSET:
+      self.pair, (self.e, self.psi, self.curvature) = (1, 2), current
+    else:
+      self.pair = None
+
+
+class ReturnPlan:
+  """The lateral offset from the original lane centre over time (m, right positive): a quintic from the state at the
+  cancel (offset, lateral speed, lateral acceleration) to the lane centre at rest in T s. T is the shortest from
+  profile.time_s on (RETURN_PLAN_STEP) that keeps the steering wheel angle rate within RETURN_PLAN_RATE_SHARE of
+  profile.rate_deg_s (the rest is room for the tracking feedback) and the lateral acceleration within profile.lat_accel,
+  RETURN_TIME_MAX at most. With the angle rate limit a large offset at low speed takes longer than time_s."""
+
+  def __init__(self, y0: float, yd0: float, ydd0: float, v_ego: float, profile: ReturnProfile, per_degree: float):
+    v2 = max(v_ego, 1.0) ** 2
+    rate = profile.rate_deg_s * RETURN_PLAN_RATE_SHARE * per_degree * v2  # m/s^3 of lateral jerk
+    T = profile.time_s
+    while True:
+      c = self.coefficients(y0, yd0, ydd0, T)
+      t = np.linspace(0.0, T, 41)
+      jerk = 6.0 * c[3] + 24.0 * c[4] * t + 60.0 * c[5] * t ** 2
+      accel = 2.0 * c[2] + 6.0 * c[3] * t + 12.0 * c[4] * t ** 2 + 20.0 * c[5] * t ** 3
+      if (np.max(np.abs(jerk)) <= rate and np.max(np.abs(accel)) <= profile.lat_accel) or T >= RETURN_TIME_MAX:
+        break
+      T = min(T + RETURN_PLAN_STEP, RETURN_TIME_MAX)
+    self.T, self.c = T, c
+
+  @staticmethod
+  def coefficients(p0: float, v0: float, a0: float, T: float) -> tuple[float, ...]:
+    return (p0, v0, a0 / 2.0, -(20.0 * p0 + 12.0 * v0 * T + 3.0 * a0 * T ** 2) / (2.0 * T ** 3),
+            (30.0 * p0 + 16.0 * v0 * T + 3.0 * a0 * T ** 2) / (2.0 * T ** 4), -(12.0 * p0 + 6.0 * v0 * T + a0 * T ** 2) / (2.0 * T ** 5))
+
+  def at(self, t: float) -> tuple[float, float, float]:
+    """(offset, lateral speed, lateral acceleration) of the plan t s after it started; the lane centre after T."""
+    if t >= self.T:
+      return 0.0, 0.0, 0.0
+    c = self.c
+    return (c[0] + c[1] * t + c[2] * t ** 2 + c[3] * t ** 3 + c[4] * t ** 4 + c[5] * t ** 5,
+            c[1] + 2.0 * c[2] * t + 3.0 * c[3] * t ** 2 + 4.0 * c[4] * t ** 3 + 5.0 * c[5] * t ** 4,
+            2.0 * c[2] + 6.0 * c[3] * t + 12.0 * c[4] * t ** 2 + 20.0 * c[5] * t ** 3)
+
+
+def vehicle_model(CP):
+  """opendbc VehicleModel for the steering wheel angle rate of the return; None without the vehicle values."""
+  try:
+    from opendbc.car.vehicle_model import VehicleModel
+    return VehicleModel(CP)
+  except Exception:
+    return None
+
+
+def curvature_per_degree(vm, v_ego: float) -> float:
+  """Curvature (1/m) of one steering wheel degree at v_ego."""
+  if vm is not None:
+    try:
+      return abs(float(vm.calc_curvature(np.radians(1.0), max(v_ego, 1.0), 0.0)))
+    except Exception:
+      pass
+  return float(np.radians(1.0)) / (STEER_RATIO_DEFAULT * WHEELBASE_DEFAULT)
 
 
 class AutoLaneChange:
@@ -562,6 +758,15 @@ class AutoLaneChange:
     self.return_dir = LaneChangeDirection.none  # the side of the cancelled lane change while returning
     self.return_frames = 0
     self.centred_frames = 0
+    self.return_urgent = False  # RETURN_PROFILES['urgent'] for this return (a car from behind far too fast)
+    self.path: ReturnPath | None = None  # the original lane while returning
+    self.plan: ReturnPlan | None = None  # the return over time, from the cancel or from turning urgent
+    self.plan_urgent = False
+    self.plan_frame = 0
+    self.return_out: float | None = None  # the last return curvature sent
+    self.model = None  # this frame's modelV2 (begin_return)
+    self.car_curvature: float | None = None  # controlsState.curvature, None without it
+    self.vm = vehicle_model(CP)
     self.lane_change_prob = 0.0
     self.nav_lane = None  # (lane count, current lane) from the navigation app, None unknown (nav_blinker.nav_lane)
     self.state = AutoState.none
@@ -582,7 +787,12 @@ class AutoLaneChange:
     # CS: carState with the lamp openpilot lights taken out (nav_blinker.NavBlinker.driver_blinkers); sm carState otherwise
     CS = sm["carState"] if CS is None else CS
     self.CS = CS
+    self.model = model
     self.v_ego = CS.vEgo
+    try:
+      self.car_curvature = float(sm["controlsState"].curvature)
+    except (KeyError, AttributeError, TypeError, ValueError):
+      self.car_curvature = None
     self.lane_change_prob = lane_change_prob
     self.nav_lane = self.read_nav_lane(sm, now_ns)
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
@@ -754,6 +964,17 @@ class AutoLaneChange:
     self.return_dir = self.active_dir
     self.return_frames = 0
     self.centred_frames = 0
+    self.return_out = None
+    self.plan = None
+    self.path = ReturnPath.start(self.model)
+    self.return_urgent = self.rear_car_fast(self.return_dir)
+
+  def rear_car_fast(self, direction) -> bool:
+    """A car from behind on that side comes far too fast for the normal return (RearCellSource.fast)."""
+    return direction != LaneChangeDirection.none and self.rear_cells.fast(_side(direction))
+
+  def return_profile(self) -> ReturnProfile:
+    return RETURN_PROFILES["urgent" if self.return_urgent else "normal"]
 
   def stopped(self) -> None:
     """DesireHelper dropped the lane change (lateral control paused or off, time limit): an automatic lane change
@@ -773,6 +994,10 @@ class AutoLaneChange:
     self.finished()
     self.returning = False
     self.return_dir = LaneChangeDirection.none
+    self.return_urgent = False
+    self.path = None
+    self.plan = None
+    self.return_out = None
 
   # ---- progress
   def track_crossing(self, model) -> None:
@@ -783,22 +1008,65 @@ class AutoLaneChange:
     # moving towards the target lane pushes the current-lane centre away from it; it jumps back by about a lane
     # width when the car crosses the line and the model relabels the lines
     jumped = self.prev_offset is not None and (offset - self.prev_offset) * towards > CROSSED_JUMP
-    if jumped or offset * towards > CROSSED_OFFSET:
+    # the line between the original and the target lane, before the model relabels: CROSSED_PAST behind the car centre
+    line = model.laneLines[2 if towards > 0 else 1]
+    past = len(line.y) > 0 and float(line.y[0]) * towards < -CROSSED_PAST
+    if jumped or past or offset * towards > CROSSED_OFFSET:
       self.crossed = True
     self.prev_offset = offset
 
   def update_return(self, model, CS) -> None:
     self.return_frames += 1
-    offset = lane_centre_offset(model)
-    centred = offset is not None and abs(offset) < RETURN_DONE_OFFSET and self.lane_change_prob < RETURN_DONE_PROB
+    if self.rear_car_fast(self.return_dir):
+      self.return_urgent = True  # from then on, for the rest of this return
+    if self.path is not None:
+      curvature = self.car_curvature if self.car_curvature is not None else (self.return_out or 0.0)
+      self.path.update(model, self.v_ego, curvature, settled=self.lane_change_prob < RETURN_DONE_PROB)
+    # back in the original lane, the model calling it the current lane again, and the model lane change finished
+    centred = (self.path is not None and self.path.pair == (1, 2) and abs(self.path.e) < RETURN_DONE_OFFSET and
+               self.lane_change_prob < RETURN_DONE_PROB)
     self.centred_frames = self.centred_frames + 1 if centred else 0
     # the driver steers back towards the cancelled side: the driver wins, the return stops pulling
     driver_wins = self.return_dir != LaneChangeDirection.none and self.push_frames[_side(self.return_dir)] == 0
     if self.centred_frames * DT_MDL >= RETURN_DONE_TIME or self.return_frames * DT_MDL > RETURN_TIME_MAX or driver_wins:
       self.reset()
 
-  def return_curvature(self, model, v_ego: float) -> float | None:
-    return return_curvature(model, v_ego) if self.returning else None
+  def return_curvature(self, model, v_ego: float, last: float | None = None) -> float | None:
+    """The curvature to send while returning (None otherwise): the ReturnPlan of the return_profile() row from the
+    state at the cancel, followed with RETURN_FEEDBACK on the ReturnPath, the change from last (the curvature sent the
+    frame before) limited to the row's steering wheel angle rate. A new plan from the state then when the row turns
+    urgent."""
+    if not self.returning:
+      return None
+    if self.path is None:
+      self.path = ReturnPath.start(model)
+      if self.path is None:
+        return None
+    profile = self.return_profile()
+    per_degree = curvature_per_degree(self.vm, v_ego)
+    v2 = max(v_ego, 1.0) ** 2
+    y, yd = -self.path.e, v_ego * self.path.psi  # the car right of the original lane centre, and its lateral speed
+    base = last if last is not None and np.isfinite(last) else (self.car_curvature if self.car_curvature is not None else 0.0)
+    # the driver steers back towards the original lane: openpilot follows the car and does not hold it back (2026-11-30
+    # drive 000007ba segment 25: the driver pushed left at 160-600 while returning); a new plan from where the driver
+    # leaves the car
+    back = LaneChangeDirection.left if self.return_dir == LaneChangeDirection.right else LaneChangeDirection.right
+    if self.return_dir != LaneChangeDirection.none and self.driver_pushes(back):
+      self.plan = None
+      curvature = self.car_curvature if self.car_curvature is not None else base
+    else:
+      if self.plan is None or self.plan_urgent != self.return_urgent:
+        self.plan = ReturnPlan(y, yd, v2 * (base - self.path.curvature), v_ego, profile, per_degree)
+        self.plan_urgent, self.plan_frame = self.return_urgent, self.return_frames
+      # the plan one frame ahead: the curvature sent now acts over the coming frame
+      y_ref, yd_ref, ydd_ref = self.plan.at((self.return_frames - self.plan_frame + 1) * DT_MDL)
+      accel = ydd_ref - RETURN_FEEDBACK_KP * (y - y_ref) - RETURN_FEEDBACK_KD * (yd - yd_ref)
+      curvature = self.path.curvature + float(np.clip(accel, -profile.lat_accel, profile.lat_accel)) / v2
+    if last is not None and np.isfinite(last):
+      step = profile.rate_deg_s * DT_MDL * per_degree
+      curvature = float(np.clip(curvature, last - step, last + step))
+    self.return_out = curvature
+    return curvature
 
   def publish_state(self, lane_change_state):
     """State for modelV2.meta.kovaAutoLaneChange after DesireHelper.update()."""

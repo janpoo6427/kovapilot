@@ -89,12 +89,11 @@ class DesireHelper:
           self.lane_change_timer = 0.0
           if alc is not None:
             alc.finished()
-          if one_blinker:
-            self.lane_change_state = LaneChangeState.preLaneChange
-            self.lane_change_direction = self.get_lane_change_direction(carstate)
-          else:
-            self.lane_change_state = LaneChangeState.off
-            self.lane_change_direction = LaneChangeDirection.none
+          # KOVA: one lane per turn signal (janpoo 2026-11-30 21:13 1A). With the signal still on the car keeps the new
+          # lane; prev_one_blinker stays set while it is on, so the next lane change needs the signal off and on again
+          # (stock openpilot went back to preLaneChange and a held stalk changed lanes again)
+          self.lane_change_state = LaneChangeState.off
+          self.lane_change_direction = LaneChangeDirection.none
 
     self.prev_one_blinker = one_blinker and lateral_active
 

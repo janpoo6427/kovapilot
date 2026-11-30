@@ -363,10 +363,10 @@ def test_one_per_blinker():
   d = Drive()
   drive_into_change(d)
   d.lane_change_prob = 0.0
-  d.seconds(0.6)  # model done, blinker still on
-  assert d.dh.lane_change_state == LCS.preLaneChange
+  d.seconds(0.6)  # model done, blinker still on: the car keeps the new lane (one lane per turn signal, janpoo 2026-11-30)
+  assert d.dh.lane_change_state == LCS.off
   d.seconds(3.0)
-  assert d.dh.lane_change_state == LCS.preLaneChange
+  assert d.dh.lane_change_state == LCS.off
   assert d.alc.block_reason(LCD.left) == "used"
   d.blinker(None)
   d.step(2)

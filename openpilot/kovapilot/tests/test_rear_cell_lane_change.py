@@ -144,6 +144,11 @@ class CellDrive(Drive):
   def __init__(self, side_cells=None, **kw):
     super().__init__(**kw)
     self.cs.sideCells = side_cells if side_cells is not None else cells()
+    # the car reads the cells every frame, also before a turn signal: REAR_CELL_HOLD_FRAMES of them before a test starts
+    # (until 2026-11-30 a nudge could start in the first frames, before the hold, and the test passed through the
+    # stock return to preLaneChange after that lane change, which one lane per turn signal removed)
+    self.step(REAR_CELL_HOLD_FRAMES)
+    self.states = []
 
 
 def test_rear_cell_blocks_the_automatic_start():
