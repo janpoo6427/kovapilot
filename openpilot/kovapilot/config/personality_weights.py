@@ -16,7 +16,8 @@ LANE_CHANGE_START_DELAY_S = {
   P.moreRelaxed: 1.5,
 }
 
-# Launch from a standstill (openpilot longitudinal, janpoo 2026-11-30 "1 departs at once, 4 slowly"), see
+# Launch from a standstill and leaving a turn (openpilot longitudinal, janpoo 2026-11-30 "1 departs at once, 4 slowly",
+# turns follow the same rise and cap), see
 # kovapilot/longitudinal/launch_profile.py: (start hold after the planner wants to move, ns; hold after a stopped
 # lead's confirmed departure, ns or None; acceleration until the car moves, m/s^2 or None; acceleration rise, m/s^3 or
 # None; acceleration cap below 20 km/h, m/s^2, opened to ACCEL_MAX at 40 km/h). It only lowers the planner target, so

@@ -6,9 +6,18 @@ from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile
 from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 
 
+def turn_curvature(sm) -> float:
+  """The path curvature (1/m) of the turn the car is in: the larger of the steering angle through the vehicle model
+  (controlsState.curvature, what the car is turning now, also while the model already plans straight on leaving the turn)
+  and the model's planned curvature (modelV2 action, ahead of the wheel on entering it). Both are in plannerd already; the
+  IMU yaw rate (deviceMotion) is not subscribed here. An unusable value is left out (none usable: no turn, as before)."""
+  values = [abs(value) for value in (sm["controlsState"].curvature, sm["modelV2"].action.desiredCurvature) if isfinite(value)]
+  return max(values, default=0.0)
+
+
 class LaunchRuntime:
-  """The launch from a standstill (kovapilot/longitudinal/launch_profile.py) in plannerd: follows the driving
-  personality every frame, and is allowed only while openpilot longitudinal drives in Drive without driver pedals."""
+  """The launch from a standstill and leaving a turn (kovapilot/longitudinal/launch_profile.py) in plannerd: follows the
+  driving personality every frame, and is allowed only while openpilot longitudinal drives in Drive without driver pedals."""
   def __init__(self):
     self.profile: LaunchProfile | None = None
 
@@ -46,7 +55,9 @@ class LaunchRuntime:
       and not (state.brakePressed or state.regenBraking or state.parkingBrake or state.brakeHoldActive or state.gasPressed or state.accFaulted or manual_resume)
     )
     standing = state.standstill and abs(state.vEgo) < 0.1
+    curvature = turn_curvature(sm) if allowed else 0.0
     return self.profile.constrain(
       self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
+      lat_accel=state.vEgo ** 2 * curvature, curvature=curvature,
     )

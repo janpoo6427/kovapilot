@@ -31,6 +31,8 @@ SPEED_CAP_SETTLE_TIME = 3.0
 CRUISE_ACCEL_RESPONSE_TIME = 1.0
 AGGRESSIVE_ACCEL_BOOST = 0.1  # m/s^2
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+# KOVA: these speed caps are released at the cruise jerk limit when their input stops counting (under 3 m/s, stale)
+SLOW_RELEASE_SOURCES = ("curve", "nav_turn")
 
 # KOVA: closing in on a slower lead from well beyond the following gap starts an early, gentle,
 # constant deceleration that removes the speed difference by the time the normal gap is reached.
@@ -79,6 +81,7 @@ class LongitudinalPlanner:
     self.a_cruise = init_a
     self.a_speed_cap = None
     self.speed_cap_source = None
+    self.speed_cap_releasing = False  # KOVA: a curve or navigation turn cap released after its input stopped counting
     self.a_approach = None
     self.approach_active = False
     self.a_lane_change_raise = None
@@ -170,18 +173,31 @@ class LongitudinalPlanner:
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
-    if ((camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or lane_change_eligible) and
-        self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and not sm['controlsState'].forceDecel):
+    caps_enabled = (self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and
+                    not sm['controlsState'].forceDecel)
+    # KOVA: a curve or navigation turn cap still being applied stays here after its input stops counting, to be released below
+    releasing = self.a_speed_cap is not None and (self.speed_cap_releasing or self.speed_cap_source in SLOW_RELEASE_SOURCES)
+    if caps_enabled and (camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or
+                         lane_change_eligible or releasing):
       lane_change_cap = self.lane_change_plan.cap if self.lane_change_plan is not None else None
       caps = {"camera": (camera_speed_cap, camera_eligible), "curve": (curve_speed_cap, curve_eligible),
               "road_limit": (road_limit_speed_cap, road_limit_eligible), "bump": (bump_speed_cap, bump_eligible),
               "nav_turn": (nav_turn_speed_cap, nav_turn_eligible), "lane_change": (lane_change_cap, lane_change_eligible)}
-      if self.speed_cap_source is not None and not caps[self.speed_cap_source][1]:
-        self.a_speed_cap = None
+      # KOVA: a curve or navigation turn cap whose input stops counting (under 3 m/s, a stale input) is released at the
+      # cruise jerk limit like an expired cap below, not dropped at once (janpoo 2026-11-30); the other sources as before
+      dropped = self.speed_cap_source is not None and not caps[self.speed_cap_source][1]
+      if dropped:
+        if self.speed_cap_source in SLOW_RELEASE_SOURCES:
+          self.speed_cap_releasing = True
+        else:
+          self.a_speed_cap = None
         self.speed_cap_source = None
       selected = min(((cap, source) for source, (cap, eligible) in caps.items()
                       if eligible and cap is not None and isfinite(cap) and 0 < cap < v_cruise), default=None)
       if selected is not None:
+        if dropped or self.speed_cap_releasing:  # another cap takes over: it starts from the cruise as before
+          self.a_speed_cap = None
+        self.speed_cap_releasing = False
         cap, self.speed_cap_source = selected
         cap_prev = self.a_speed_cap if self.a_speed_cap is not None else a_cruise_prev
         a_min, a_max = A_CRUISE_MIN, ACCEL_MAX
@@ -201,11 +217,13 @@ class LongitudinalPlanner:
         if self.a_speed_cap >= self.a_cruise:
           self.a_speed_cap = None
           self.speed_cap_source = None
+          self.speed_cap_releasing = False
       if self.a_speed_cap is not None:
         candidates.append((self.a_speed_cap, LongitudinalPlanSource.cruise, False))
     else:
       self.a_speed_cap = None
       self.speed_cap_source = None
+      self.speed_cap_releasing = False
 
     approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel
     a_approach = self.update_approach(sm['radarState'], v_ego, personality, a_prev, approach_enabled,
@@ -215,8 +233,8 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
-    # KOVA: launch from a standstill by driving personality (kovapilot/longitudinal/launch_profile.py); only lowers the
-    # target and keeps the stop request while it holds, so stops, braking and the lead MPC win as they are.
+    # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
+    # only lowers the target and keeps the stop request while it holds, so stops, braking and the lead MPC win as they are.
     if launch is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly and not self.CP.notCar:
       output_a_target, self.output_should_stop = launch.constrain(
         sm, now_ns=now_ns, reset_state=reset_state, should_stop=self.output_should_stop,

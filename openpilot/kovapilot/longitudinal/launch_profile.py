@@ -1,7 +1,7 @@
-"""Launch from a standstill (openpilot longitudinal), by driving personality (janpoo 2026-11-30).
+"""Launch from a standstill and leaving a turn (openpilot longitudinal), by driving personality (janpoo 2026-11-30).
 
-One state for every departure, with or without a lead ahead:
-  stopped -> hold -> ramp -> done (idle).
+One state for every departure, with or without a lead ahead, and for every turn:
+  stopped -> hold -> ramp -> done (idle), and turn -> ramp -> done.
 - stopped: the car stands while engaged. Nothing changes until the planner wants to move (target > 0, no stop).
 - hold: the planner wants to move. The stop request is kept (no roll back) for the personality's start hold and,
   when a stopped lead stood ahead (lead_restart.LeadDeparture armed), until its departure is confirmed and
@@ -9,14 +9,20 @@ One state for every departure, with or without a lead ahead:
 - ramp: acceleration rises at most `jerk` m/s^3, is at most `creep_accel` until the car moves and at most
   `accel_cap`, released linearly to ACCEL_MAX between RELEASE_SPEED_BP (20 to 40 km/h). While the car still stands the
   stop request stays on until the command reaches `creep_accel` (without it the planner's 0.1 m/s^2 stop line).
-- done: at RELEASE_SPEED_BP[-1]; again at the next standstill.
+- turn (janpoo 2026-11-30 1A, 2A): the car drives through a turn (lateral acceleration or path curvature, at any speed,
+  also from idle). The ramp limits hold and the acceleration is also at most sqrt(TURN_TOTAL_ACCEL^2 - lateral^2), so
+  acceleration and lateral acceleration together stay within TURN_TOTAL_ACCEL. Straight again for TURN_EXIT_NS: ramp
+  (janpoo 3: as after a launch, the personality cap up to 20 km/h, released to ACCEL_MAX by 40 km/h, done at 40 km/h).
+- done: at RELEASE_SPEED_BP[-1] when not turning (after a turn: once the rise is no longer limited, no step at the end);
+  again at the next standstill or turn.
 
 The result only ever lowers the planner target (min); the planner's stop decision, every deceleration and the lead
 MPC win as they are. Driver pedals, gear, disengaging and stale inputs end it at once (kovapilot/bridges/launch_runtime.py).
-The table is kovapilot/config/personality_weights.py LAUNCH_PROFILE.
+The table is kovapilot/config/personality_weights.py LAUNCH_PROFILE (the same table for launches and turns).
 """
 from dataclasses import dataclass
 from enum import IntEnum
+from math import isfinite, sqrt
 
 import numpy as np
 from opendbc.car.interfaces import ACCEL_MAX
@@ -31,6 +37,15 @@ GO_FORGET_NS = 500_000_000
 # The car has moved (the creep cap ends, the next standstill is a new launch) from this speed, the planner's stop speed:
 # the standstill flag flickers while the wheels start to turn, which must not start the hold again.
 MOVED_SPEED = 0.3  # m/s
+# Turns (janpoo 2026-11-30 2A): acceleration and lateral acceleration together at most this (m/s^2).
+TURN_TOTAL_ACCEL = 2.0
+# A turn starts from this lateral acceleration (m/s^2) or this path curvature (1/m, a 50 m radius: slow intersection
+# turns have little lateral acceleration), and is over after TURN_EXIT_NS under both straight values.
+TURN_ENTER_LAT_ACCEL = 1.0
+TURN_ENTER_CURVATURE = 1.0 / 50.0
+TURN_STRAIGHT_LAT_ACCEL = 0.5
+TURN_STRAIGHT_CURVATURE = 1.0 / 100.0
+TURN_EXIT_NS = 500_000_000
 
 
 @dataclass(frozen=True)
@@ -38,8 +53,8 @@ class LaunchReaction:
   start_hold_ns: int            # keep standing this long after the planner first wants to move
   lead_hold_ns: int | None      # after a stopped lead's confirmed departure; None: no wait on the lead
   creep_accel: float | None     # m/s^2 at most until the car moves; None: no limit
-  jerk: float | None            # m/s^3 at most while rising; None: no limit
-  accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0]
+  jerk: float | None            # m/s^3 at most while rising (launch and turn); None: no limit
+  accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0] (launch and turn)
 
 
 class LaunchPhase(IntEnum):
@@ -47,6 +62,13 @@ class LaunchPhase(IntEnum):
   stopped = 1
   hold = 2
   ramp = 3
+  turn = 4
+
+
+def turn_accel_limit(lat_accel: float) -> float:
+  """The acceleration left for speeding up while the car takes `lat_accel` m/s^2 sideways (never negative)."""
+  lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
+  return sqrt(max(0.0, TURN_TOTAL_ACCEL ** 2 - lat ** 2))
 
 
 class LaunchProfile:
@@ -64,19 +86,40 @@ class LaunchProfile:
     self.idle_since: int | None = None
     self.lead_clear_since: int | None = None
     self.moved = False
+    self.turning = False
+    self.after_turn = False
+    self.straight_since: int | None = None
     self.departure.reset()
 
   def _stop(self) -> None:
     self.phase = LaunchPhase.stopped
     self.go_since = self.idle_since = self.lead_clear_since = None
     self.moved = False
+    self.turning = False
+    self.after_turn = False
+    self.straight_since = None
     self.departure.reset()
 
-  def accel_limit(self, v_ego: float, previous_accel: float, dt: float) -> float:
+  def _update_turn(self, lat_accel: float, curvature: float, now_ns: int) -> bool:
+    lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
+    curv = abs(curvature) if isfinite(curvature) else 0.0
+    if lat >= TURN_ENTER_LAT_ACCEL or curv >= TURN_ENTER_CURVATURE:
+      self.turning, self.straight_since = True, None
+    elif self.turning and lat < TURN_STRAIGHT_LAT_ACCEL and curv < TURN_STRAIGHT_CURVATURE:
+      self.straight_since = now_ns if self.straight_since is None else self.straight_since
+      if now_ns - self.straight_since >= TURN_EXIT_NS:
+        self.turning, self.straight_since = False, None
+    else:
+      self.straight_since = None
+    return self.turning
+
+  def accel_limit(self, v_ego: float, previous_accel: float, dt: float, lat_accel: float | None = None) -> float:
     r = self.reaction
     limit = float(np.interp(v_ego, RELEASE_SPEED_BP, (r.accel_cap, ACCEL_MAX)))
     if r.creep_accel is not None and not self.moved:
       limit = min(limit, r.creep_accel)
+    if lat_accel is not None:
+      limit = min(limit, turn_accel_limit(lat_accel))
     if r.jerk is not None:
       limit = min(limit, max(previous_accel, 0.0) + r.jerk * dt)
     return limit
@@ -90,19 +133,27 @@ class LaunchProfile:
     return self.lead_clear_since is not None and now_ns - self.lead_clear_since >= r.lead_hold_ns
 
   def constrain(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, v_ego: float, should_stop: bool,
-                target_accel: float, previous_accel: float, now_ns: int, dt: float) -> tuple[float, bool]:
+                target_accel: float, previous_accel: float, now_ns: int, dt: float,
+                lat_accel: float = 0.0, curvature: float = 0.0) -> tuple[float, bool]:
     if not allowed:
       self.reset()
       return target_accel, should_stop
-    if standing and (self.phase == LaunchPhase.idle or (self.phase == LaunchPhase.ramp and self.moved)):
+    if standing and (self.phase == LaunchPhase.idle or (self.phase in (LaunchPhase.ramp, LaunchPhase.turn) and self.moved)):
       self._stop()
     elif not standing:
+      turning = self._update_turn(lat_accel, curvature, now_ns)
       if self.phase == LaunchPhase.idle:
-        return target_accel, should_stop
-      if v_ego >= RELEASE_SPEED_BP[-1]:
+        if not turning:
+          return target_accel, should_stop
+        self.moved = True  # a turn while driving: no launch hold or creep cap
+      elif not turning and v_ego >= RELEASE_SPEED_BP[-1] and (not self.after_turn or should_stop or
+                                                               target_accel <= self.accel_limit(v_ego, previous_accel, dt)):
+        # after a turn, done once nothing is cut any more: no step from a rise still limited (a turn left above 40 km/h);
+        # a launch ends at 40 km/h as approved
         self.reset()
         return target_accel, should_stop
-      self.phase = LaunchPhase.ramp
+      self.phase = LaunchPhase.turn if turning else LaunchPhase.ramp
+      self.after_turn = self.after_turn or turning
       if v_ego >= MOVED_SPEED:
         self.moved = True
 
@@ -140,7 +191,8 @@ class LaunchProfile:
 
     if should_stop:
       return target_accel, should_stop
-    out = min(target_accel, self.accel_limit(v_ego, previous_accel, dt))
+    turn_lat = lat_accel if self.phase == LaunchPhase.turn else None
+    out = min(target_accel, self.accel_limit(v_ego, previous_accel, dt, turn_lat))
     # lowered under the stop line: keep the stop request like the planner does for its own candidates (0.1 m/s^2 below
     # 0.3 m/s); before the car moves the line is the creep cap, so the brakes go only with the full creep acceleration
     # and a slow rise never stands on the slope with almost no acceleration (no roll back)
