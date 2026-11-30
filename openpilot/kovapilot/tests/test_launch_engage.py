@@ -199,14 +199,14 @@ def test_set_speed_on_a_press_starts_at_the_current_speed():
     assert step(speed_kph, True) == shown, speed_kph
 
 
-def test_set_button_engagement_keeps_the_initial_cruise_speed():
-  # the SET button while pressing keeps the initial cruise speed (at least 40 km/h), then follows the pedal
+def test_set_button_engagement_sets_the_current_speed():
+  # the SET button while pressing sets the current speed (janpoo 11/30 20:25; before at least 40 km/h), then follows the pedal
   step = card_setup()
   step(12.8, False, enabled=False)
   step(12.8, True, enabled=False)
   step(12.8, True, enabled=False, buttons=[("decelCruise", True)])
   step(12.8, True, enabled=False, buttons=[("decelCruise", False)])
-  assert step(12.8, True) == V_CRUISE_INITIAL
+  assert step(12.8, True) == 13
   speed = 12.8
   while speed < 71.0:
     speed += 0.05
@@ -215,10 +215,10 @@ def test_set_button_engagement_keeps_the_initial_cruise_speed():
   assert step(speed, False) == 71
 
 
-def test_engagement_without_the_pedal_keeps_the_initial_cruise_speed():
+def test_engagement_without_the_pedal_sets_the_current_speed():
   step = card_setup()
   step(20.0, False, enabled=False)
-  assert step(20.0, False) == V_CRUISE_INITIAL
+  assert step(20.0, False) == 20
 
 
 def test_imperial_set_speed_on_a_press_uses_the_mph_grid():

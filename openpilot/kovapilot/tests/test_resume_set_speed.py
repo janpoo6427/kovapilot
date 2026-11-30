@@ -1,7 +1,8 @@
 """Set speed when cruise engages again (janpoo 11/30 19:09, carrot's policy; longitudinal/resume_set_speed.py).
 
 Before, the brake release engaged at the initial cruise speed (at least 40 km/h): released at 20 km/h, the car sped up
-to 40, and at a stop behind a lead it also took 40 instead of the set speed of before."""
+to 40, and at a stop behind a lead it also took 40 instead of the set speed of before. SET/- and the MAIN start took it
+too (janpoo 11/30 20:25: the current speed, at least 8 km/h)."""
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
@@ -40,7 +41,7 @@ def card_setup(*, is_metric=True, pcm=False):
 
 
 def engaged_at(step, set_kph):
-  """Engaged with SET at set_kph (40 km/h or more: SET keeps the initial cruise speed below it)."""
+  """Engaged with SET at set_kph (SET sets the current speed)."""
   step(set_kph, enabled=False)
   step(set_kph, enabled=False, buttons=[("decelCruise", True)])
   step(set_kph, enabled=False, buttons=[("decelCruise", False)])
@@ -66,7 +67,9 @@ def test_table():
   assert resume_set_speed(Start.RESUME_BUTTON, 30.0, 60.0) == 60.0
   assert resume_set_speed(Start.RESUME_BUTTON, 70.0, 60.0) == 70.0
   assert resume_set_speed(Start.RESUME_BUTTON, 30.0, None) is None
-  assert resume_set_speed(Start.OTHER, 30.0, 60.0) is None
+  assert resume_set_speed(Start.OTHER, 30.0, 60.0) == 30.0
+  assert resume_set_speed(Start.OTHER, 30.0, None) == 30.0
+  assert resume_set_speed(Start.OTHER, 8.0, 60.0) == 8.0
 
 
 # 1. brake released while moving: the current speed
@@ -90,14 +93,14 @@ def test_brake_release_moving_without_a_set_speed_before_sets_the_current_speed(
   assert step(20.0) == 20
 
 
-def test_engagement_long_after_the_release_keeps_the_old_rule():
-  # no driver moment in the last MOMENT_WINDOW_STEPS: not a pedal start, initialize_v_cruise as before
+def test_engagement_long_after_the_release_sets_the_current_speed():
+  # no driver moment in the last MOMENT_WINDOW_STEPS: not a pedal start, the other rule: the current speed (before 40)
   _, resume, step = card_setup()
   engaged_at(step, 60)
   brake_to(step, 20.0)
   for _ in range(MOMENT_WINDOW_STEPS + 2):
     step(20.0, enabled=False)
-  assert step(20.0) == V_CRUISE_INITIAL
+  assert step(20.0) == 20
   assert resume.last_start == Start.OTHER
 
 
@@ -220,9 +223,20 @@ def test_resume_button_after_a_brake_release_is_the_resume_rule():
   assert step(30.0) == 60
 
 
-# 5. SET, MAIN and the first start keep their rules
-def test_set_button_keeps_its_rule():
-  for speed_kph, shown in ((50.0, 50), (20.0, V_CRUISE_INITIAL)):
+def test_resume_button_without_a_set_speed_before_keeps_the_initial_cruise_speed():
+  # RES unchanged (janpoo 11/30 20:25): with no set speed of before, initialize_v_cruise (at least 40 km/h)
+  for speed_kph, shown in ((20.0, V_CRUISE_INITIAL), (55.0, 55)):
+    _, resume, step = card_setup()
+    step(speed_kph, enabled=False)
+    step(speed_kph, enabled=False, buttons=[("accelCruise", True)])
+    step(speed_kph, enabled=False, buttons=[("accelCruise", False)])
+    assert step(speed_kph) == shown, speed_kph
+    assert resume.last_start == Start.RESUME_BUTTON
+
+
+# 5. SET, MAIN and other engagements: the current speed (janpoo 11/30 20:25; before at least 40 km/h)
+def test_set_button_sets_the_current_speed():
+  for speed_kph, shown in ((50.0, 50), (20.0, 20), (23.4, 23), (5.0, V_CRUISE_MIN)):
     _, resume, step = card_setup()
     engaged_at(step, 60)
     brake_to(step, speed_kph)
@@ -233,7 +247,53 @@ def test_set_button_keeps_its_rule():
     assert resume.last_start == Start.OTHER
 
 
-def test_main_press_after_a_brake_release_keeps_the_main_rule():
+def test_set_button_without_a_set_speed_before_sets_the_current_speed():
+  # SET at 20 km/h: 20 (before 40, the car sped up); at 50 km/h: 50; standing: the minimum 8
+  for speed_kph, shown in ((20.0, 20), (50.0, 50), (0.0, V_CRUISE_MIN), (145.0 + 10.0, 145)):
+    _, resume, step = card_setup()
+    step(speed_kph, enabled=False)
+    step(speed_kph, enabled=False, buttons=[("decelCruise", True)])
+    step(speed_kph, enabled=False, buttons=[("decelCruise", False)])
+    assert step(speed_kph) == shown, speed_kph
+    assert resume.last_start == Start.OTHER
+    for _ in range(5):  # the release does not step the set speed afterwards
+      assert step(speed_kph) == shown, speed_kph
+
+
+def test_set_button_at_a_stop_with_a_set_speed_before_sets_the_minimum():
+  # standing behind a lead, SET: the current speed (8), not the set speed of before (only the brake release keeps it)
+  _, _, step = card_setup()
+  engaged_at(step, 60)
+  brake_to(step, 0.0)
+  step(0.0, enabled=False)
+  step(0.0, enabled=False, buttons=[("decelCruise", True)])
+  step(0.0, enabled=False, buttons=[("decelCruise", False)])
+  assert step(0.0) == V_CRUISE_MIN
+
+
+def test_set_button_with_the_accelerator_held_sets_the_current_speed():
+  _, resume, step = card_setup()
+  step(12.8, enabled=False)
+  step(12.8, gas=True, enabled=False)
+  step(12.8, gas=True, enabled=False, buttons=[("decelCruise", True)])
+  step(12.8, gas=True, enabled=False, buttons=[("decelCruise", False)])
+  assert step(12.8, gas=True) == 13
+  assert resume.last_start == Start.OTHER
+
+
+def test_main_press_sets_the_current_speed():
+  for speed_kph, shown in ((20.0, 20), (0.0, V_CRUISE_MIN), (57.6, 58)):
+    _, resume, step = card_setup()
+    step(speed_kph, enabled=False, available=False)
+    step(speed_kph, enabled=False, buttons=[("mainCruise", True)])
+    step(speed_kph, enabled=False, buttons=[("mainCruise", False)])
+    for _ in range(5):
+      step(speed_kph, enabled=False)
+    assert step(speed_kph) == shown, speed_kph
+    assert resume.last_start == Start.OTHER
+
+
+def test_main_press_after_a_brake_release_sets_the_current_speed():
   _, resume, step = card_setup()
   step(20.0, enabled=False)
   brake_to(step, 20.0)
@@ -242,8 +302,16 @@ def test_main_press_after_a_brake_release_keeps_the_main_rule():
   step(20.0, enabled=False, buttons=[("mainCruise", False)])
   for _ in range(5):
     step(20.0, enabled=False)
-  assert step(20.0) == V_CRUISE_INITIAL
+  assert step(20.0) == 20
   assert resume.last_start == Start.OTHER
+
+
+def test_imperial_set_button_uses_the_mph_grid():
+  _, _, step = card_setup(is_metric=False)
+  step(20.0, enabled=False)
+  step(20.0, enabled=False, buttons=[("decelCruise", True)])
+  step(20.0, enabled=False, buttons=[("decelCruise", False)])
+  assert step(20.0) == round(20.0 * CV.KPH_TO_MPH) * round(CV.MPH_TO_KPH, 1)
 
 
 def test_first_start_from_a_stop_starts_at_the_minimum():

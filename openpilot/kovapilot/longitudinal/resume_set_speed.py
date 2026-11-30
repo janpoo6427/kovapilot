@@ -1,5 +1,5 @@
-"""Set speed when cruise engages again (janpoo 11/30 19:04 / 19:09: "자동 크루즈에서 다시 활성화할 때는 현재 속도로 크루즈 속도가
-설정 되야 돼, 그러지 않으면 갑자기 가속" and "브레이크와 악셀 둘 다 carrot의 정책이 좋아").
+"""Set speed when cruise engages (janpoo 11/30 19:04 / 19:09: "자동 크루즈에서 다시 활성화할 때는 현재 속도로 크루즈 속도가
+설정 되야 돼, 그러지 않으면 갑자기 가속" and "브레이크와 악셀 둘 다 carrot의 정책이 좋아"; 20:25 SET and MAIN too: "지금 속도").
 
 Before, an engagement without a cruise button and without the accelerator held (the brake release of pedal resume) took the
 initial cruise speed, at least 40 km/h: released at 20 km/h, the car sped up to 40. carrot (selfdrive/car/cruise.py
@@ -11,8 +11,10 @@ _update_cruise_state and _update_cruise_buttons) sets the speed by the driver mo
   accelerator (press, release, held)          the current speed ("Cruise on (gas pressed)": carrot takes the lower of
                                               the current and its set speed, but raises its set speed to the current
                                               speed while disengaged, so it is the current speed)
-  RES / + button                              the higher of the kept set speed and the current speed
-  SET / - button, MAIN start, anything else   unchanged (card initialize_v_cruise)
+  RES / + button                              the higher of the kept set speed and the current speed; without a kept
+                                              set speed unchanged (card initialize_v_cruise)
+  SET / - button, MAIN start, anything else   the current speed (janpoo 11/30 20:25; before: the initial cruise speed,
+                                              at least 40 km/h, so SET at 20 km/h sped up to 40)
 
 "Moving" is the pedal resume start rule (engagement/pedal_resume.py): the cluster speed rounded to km/h above
 AUTO_GAS_TOK_SPEED_KPH at the brake release. The kept set speed is the set speed of the step before the engagement
@@ -56,9 +58,9 @@ def resume_set_speed(start: Start, current_kph: float, kept_kph: float | None) -
     return current_kph if kept_kph is None else kept_kph
   if start == Start.ACCELERATOR:
     return current_kph
-  if start == Start.RESUME_BUTTON and kept_kph is not None:
-    return max(current_kph, kept_kph)
-  return None
+  if start == Start.RESUME_BUTTON:
+    return None if kept_kph is None else max(current_kph, kept_kph)
+  return current_kph
 
 
 def current_set_kph(CS, is_metric: bool) -> float:
