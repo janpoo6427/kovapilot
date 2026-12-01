@@ -42,7 +42,7 @@ class World:
     self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=supported), mode=mode)
     self.cs = SimpleNamespace(vEgo=10.0, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False, rightBlinkerStalk=False,
                               blinkerStalkFresh=True, steeringPressed=False, steeringTorque=0.0, steeringAngleDeg=0.0,
-                              gearShifter="drive", buttonEvents=[])
+                              gearShifter="drive", buttonEvents=[], cruiseState=SimpleNamespace(available=True))
     self.cc = SimpleNamespace(enabled=True, latActive=True)
     self.nav = navigation()
     self.nav_ns = 0
@@ -269,6 +269,55 @@ def test_lane_change_signal_only_while_moving():
   w.step()
   w.lc_state, w.lc_dir = LCS.laneChangeStarting, LCD.left
   assert w.step() == TS.left
+
+
+def test_lane_change_signal_stays_through_the_main_off_until_the_lane_change_ends():
+  # janpoo 12/01 12:52: the MAIN off during a lane change keeps its turn signal until the lane change ends, then off
+  w = World(mode=MODE_LANE)
+  w.nav = navigation(None)
+  w.lc_state, w.lc_dir = LCS.laneChangeStarting, LCD.left
+  assert w.step() == TS.left
+  w.cs.cruiseState.available = False  # the driver turned the MAIN off
+  assert w.step() == TS.left  # still engaged this frame
+  w.cc.enabled = False  # openpilot disengages by the MAIN off (wrongCarMode), always-on lateral steers on
+  assert w.step() == TS.left
+  assert w.step(40) == TS.left  # the lane change goes on (auto_lane_change.py finishes it)
+  w.lc_state = LCS.laneChangeFinishing
+  assert w.step() == TS.none
+  w.lc_state, w.lc_dir = LCS.off, LCD.none
+  assert w.step(5) == TS.none
+
+
+@pytest.mark.parametrize("change", ("disengage_main_on", "cancel_button_main_off", "lat_off_main_off"))
+def test_lane_change_signal_still_stops_for_anything_else(change):
+  w = World(mode=MODE_LANE)
+  w.nav = navigation(None)
+  w.lc_state, w.lc_dir = LCS.laneChangeStarting, LCD.right
+  assert w.step() == TS.right
+  if change == "disengage_main_on":
+    w.cc.enabled = False  # cancel button, brake, ... with the MAIN on: the lane change goes back, its signal off
+  elif change == "cancel_button_main_off":
+    w.cs.cruiseState.available = False
+    w.cs.buttonEvents = [SimpleNamespace(type="cancel", pressed=True)]
+    w.cc.enabled = False
+  elif change == "lat_off_main_off":
+    w.cs.cruiseState.available = False
+    w.cc.enabled = False
+    w.cc.latActive = False  # always-on lateral off: no steering, no lane change
+  assert w.step() == TS.none
+  w.cs.buttonEvents = []
+  assert w.step(5) == TS.none  # stopped for this lane change
+
+
+def test_navigation_turn_signal_still_stops_on_the_main_off_disengagement():
+  # only the lane change signal follows the lane change through the MAIN off; the navigation turn signal stops as before
+  w = World()
+  w.nav = navigation(12, 90.0)
+  assert w.step() == TS.left
+  w.cs.cruiseState.available = False
+  w.cc.enabled = False
+  assert w.step() == TS.none
+  assert w.nb.stop_reason == "cancel"
 
 
 # ---- openpilot's lamp is not the driver's turn signal

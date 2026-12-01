@@ -14,7 +14,9 @@ preLaneChange).
 Both only in Drive with openpilot steering (carControl.latActive), with the driver's stalk at rest and known
 (carState.blinkerStalkFresh): touching the stalk, the other side's turn signal, a cruise cancel (the cancel button or
 openpilot disengaging) or lost navigation stops it at once, and the same guide point does not light it again (the driver's
-hand on the wheel does not: before a turn it is common, janpoo 2026-11-30 10:57 stop list). A turn signal does not start
+hand on the wheel does not: before a turn it is common, janpoo 2026-11-30 10:57 stop list). Only a lane change's turn signal
+goes on through openpilot disengaging by the cruise MAIN off: that lane change is finished (auto_lane_change.py), so its turn
+signal stays on until it ends (janpoo 2026-12-01 12:52). A turn signal does not start
 while a lane change is pending or running (it would end the driver's lane change).
 
 The car lights it from CarControl.kovaLeftTurnSignal / kovaRightTurnSignal on Hyundai CAN-FD camera-SCC cars with the
@@ -205,18 +207,26 @@ class NavBlinker:
     live = navigation is not None and navigation_live(navigation, nav_ns, now_ns)
 
     enabled = bool(CC.enabled)
-    cancelled = (self.enabled_prev and not enabled) or any(be.type == "cancel" and be.pressed for be in CS.buttonEvents)
+    disengaged = self.enabled_prev and not enabled
+    cancel_pressed = any(be.type == "cancel" and be.pressed for be in CS.buttonEvents)
+    cancelled = disengaged or cancel_pressed
     self.enabled_prev = enabled
     stalk = bool(CS.leftBlinkerStalk) or bool(CS.rightBlinkerStalk)
     # why nothing may be lit now ('' = allowed)
     blocked = ("unsupported" if not self.supported else "off" if self.mode < MODE_TURN else
                "lat_off" if not CC.latActive else "gear" if str(CS.gearShifter) != "drive" else
                "stalk_unknown" if not CS.blinkerStalkFresh else "stalk" if stalk else "cancel" if cancelled else "")
+    # The cruise MAIN off during a lane change (janpoo 12/01 12:52): the lane change is finished (AutoLaneChange.abort_reason,
+    # decision 12/01 00:52 2 A) and its turn signal stays on until it ends, then goes off; no new lane change starts with the
+    # MAIN off (AutoLaneChange.lane_change_disabled). Only the disengagement by the MAIN off: the cancel button, a disengagement
+    # with the MAIN on and the navigation turn signal stop as before.
+    main_off_disengage = blocked == "cancel" and not cancel_pressed and not CS.cruiseState.available
+    lane_blocked = "" if main_off_disengage else blocked
 
     side = self._turn(CS, navigation if live else None, blocked, lane_change_state)
     reason = "turn" if side is not None else ""
     if side is None:
-      side = self._lane(CS, blocked == "" and self.mode >= MODE_LANE, lane_change_state, lane_change_direction)
+      side = self._lane(CS, lane_blocked == "" and self.mode >= MODE_LANE, lane_change_state, lane_change_direction)
       reason = "lane" if side is not None else ""
     self.side, self.reason = side, reason
 
