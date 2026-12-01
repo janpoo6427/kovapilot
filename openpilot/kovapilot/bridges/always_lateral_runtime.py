@@ -28,20 +28,21 @@ This runtime owns the openpilot side, which must stay within that permission:
   (P, R, N or standing still) it pauses silently like the gear change and resumes with the belt latched, the door closed
   and Drive; driving it keeps steering, the car events only warn. Before (7391d8f1e, 11/28) any SOFT_DISABLE was a
   fault, so unlatching the belt in Park turned it off with "TAKE CONTROL" (000007b5 4516.05 s, 000007b1, 000007b2).
-- pause (resumes by itself): regen braking, driver steering until released, and in controlsd
-  standstill and steering faults that openpilot only warns about. The brake pedal ends cruise
-  (longitudinal) only; steering continues while the driver brakes.
-- the driver's steering toward the lane change side while a lane change waits or runs (DesireHelper preLaneChange or
-  laneChangeStarting, modelV2.meta) is the nudge that confirms it, not a pause: steering continues as with cruise engaged
-  (the Hyundai angle carcontroller lowers its torque ceiling while the driver steers). Before, the pause turned lateral off
-  and DesireHelper (not lateral_active) ended the lane change at once, so a nudge could never start one with always-on
-  steering alone (000007c3 16:48:50.43, 16:49:01.37, 16:49:03.93: preLaneChange right, driver torque to the right, steering
-  paused and the lane change off within 0.05 s). Steering the other way still pauses it.
-  KOVA: 상시 조향만 켜진 때 차선 변경 확인으로 깜빡이 쪽으로 핸들을 밀면 멈춤으로 보지 않는다(7c3에서 미는 순간 차선 변경이 꺼짐).
+- pause (resumes by itself): regen braking, and in controlsd standstill and steering faults that openpilot only warns
+  about. The brake pedal ends cruise (longitudinal) only; steering continues while the driver brakes.
+- the driver's steering never pauses it, the same single path as with cruise engaged (kova_handover_1201, janpoo 12/01
+  21:31 "핸들을 잡을 때 운전자와 콤마와의 힘싸움 ... 자연스럽게 인계되고 자연스럽게 조향에 개입", 21:33 plan approved; vault
+  10-Rules/FEATURE_DEFINITIONS.md): steering stays on and the Hyundai angle carcontroller hands the wheel over along one
+  smooth curve of the driver torque (lower torque ceiling, command closer to the wheel) and takes it back slowly after the
+  release. Before, steeringPressed paused it: in 000007c2 and 000007c3 the steering stopped within 0.01 s of
+  steeringPressed 45 times (the MDPS torque ceiling from about 0.54 to 0 in one frame, the cluster LFA icon green to
+  white), came back 0.85 to 3.6 s after the release and then moved the command at 100 deg/s (90th percentile 424 deg/s).
+  The nudge toward a lane change (000007c3 16:48:50.43, the reason for the cd892f852 exception) is covered by this too;
+  steering against an automatic lane change still ends it (AutoLaneChange opposite_steer), as with cruise engaged.
+  KOVA: 상시 조향만 켜진 때도 핸들을 잡으면 조향을 멈추지 않는다(크루즈 켜진 때와 같은 한 길). 힘만 매끄럽게 줄이고 놓으면 천천히 돌려받는다.
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
-from openpilot.common.realtime import DT_CTRL
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.engagement.always_lateral import LateralInputs, LateralState, next_lateral_state
 from openpilot.kovapilot.engagement.driver_condition import DRIVER_CONDITION_EVENTS, STOPPED_GEARS, stopped
@@ -52,10 +53,6 @@ EventName = log.OnroadEvent.EventName
 ButtonType = car.CarState.ButtonEvent.Type
 GearShifter = car.CarState.GearShifter
 AlertLevel = log.DriverMonitoringState.AlertLevel
-LaneChangeState = log.LaneChangeState
-LaneChangeDirection = log.LaneChangeDirection
-# DesireHelper states where the driver's steering toward the lane change side confirms the lane change
-LANE_CHANGE_NUDGE_STATES = (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting)
 
 # Events about cruise and longitudinal control only, or handled as a pause.
 NOT_LATERAL_EVENTS = frozenset((
@@ -71,8 +68,6 @@ GEAR_CHANGE_GEARS = STOPPED_GEARS
 GEAR_CHANGE_EVENTS = frozenset((EventName.wrongGear,))
 # Pauses, not faults: the gear change and the driver's belt or door (disable types only while stopped)
 PAUSE_EVENTS = GEAR_CHANGE_EVENTS | DRIVER_CONDITION_EVENTS
-# The driver must release the wheel this long before steering resumes.
-DRIVER_RELEASE_FRAMES = int(0.5 / DT_CTRL)
 # Panda safety blocking this many frames between two pandaStates while we steer means it
 # does not allow our lateral control (a single frame can race a brake press). Rejected stock-frame
 # copies (carState.copyTxRejected) are left out, like sunnypilot MADS looks at panda's lateral
@@ -93,24 +88,6 @@ def steering_requested(ss) -> bool:
   return bool((ss.active and not ss.alwaysOnLateralDriverOff) or ss.alwaysOnLateralActive)
 
 
-def lane_change_nudge(CS, sm) -> bool:
-  """The driver steers toward the side of a lane change that waits or runs (DesireHelper, modelV2.meta; positive
-  steeringTorque is to the left as in DesireHelper's torque_applied): the nudge that confirms it, not the driver taking over."""
-  if not CS.steeringPressed:
-    return False
-  try:
-    meta = sm['modelV2'].meta
-  except (KeyError, TypeError):
-    return False
-  if meta.laneChangeState not in LANE_CHANGE_NUDGE_STATES:
-    return False
-  if meta.laneChangeDirection == LaneChangeDirection.left:
-    return CS.steeringTorque > 0
-  if meta.laneChangeDirection == LaneChangeDirection.right:
-    return CS.steeringTorque < 0
-  return False
-
-
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
   return any(event_type in EVENTS.get(name, {}) for name in events.names if name not in NOT_LATERAL_EVENTS and name not in ignored)
 
@@ -120,7 +97,6 @@ class AlwaysLateralRuntime:
     self.available = always_on_lateral_enabled(CP)
     self.lfa_button = self.available and lfa_button_engages(CP)
     self.state = LateralState.DISABLED
-    self.released_frames = DRIVER_RELEASE_FRAMES
     self.enabled_prev = False
     self.owner_prev = False  # always-on lateral was the only lateral owner
     self.tx_blocked_prev: int | None = None
@@ -173,14 +149,10 @@ class AlwaysLateralRuntime:
                    has_event_type(events, ET.SOFT_DISABLE, PAUSE_EVENTS))
     driver_condition = any(name in DRIVER_CONDITION_EVENTS for name in events.names)
     pause_only = not other_fault and (CS.gearShifter in GEAR_CHANGE_GEARS or (driver_condition and stopped(CS)))
-    # the driver steering pauses it, except the nudge that confirms a lane change (see lane_change_nudge)
-    driver_steering = CS.steeringPressed and not lane_change_nudge(CS, sm)
-
     # paused: steering waits, resumes by itself
     if self.engaged and pause_only and not lfa_pressed:
       self.paused = True
       self.active = False
-      self.released_frames = 0 if driver_steering else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
       self.owner_prev = self.engaged and not enabled
       return
     self.paused = False
@@ -190,15 +162,14 @@ class AlwaysLateralRuntime:
     toggle_off = lfa_pressed and steering
     request = cruise_engaged or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
 
-    self.released_frames = 0 if driver_steering else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
     was_engaged = self.engaged
     self.state = next_lateral_state(self.state, LateralInputs(
       mode_enabled=not toggle_off,
       engage_requested=request,
       lateral_permitted=not (park_or_reverse or dm_terminal),
       safety_disable=system_fault or rejected,
-      driver_steering=driver_steering,
-      driver_release_confirmed=self.released_frames >= DRIVER_RELEASE_FRAMES,
+      # the driver's steering is not a pause (kova_handover_1201): the carcontroller hands the wheel over instead
+      driver_steering=False,
     ))
     self.active = self.state is LateralState.ACTIVE and not CS.regenBraking
     if toggle_off:

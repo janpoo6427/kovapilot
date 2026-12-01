@@ -74,12 +74,17 @@ def test_refused_lfa_on_keeps_it_off():
 
 
 def test_pause_is_not_a_driver_off():
-  # driver steering and regen braking pause steering (gray), they are not a driver off (hidden)
+  # regen braking pauses steering (gray), it is not a driver off (hidden); the driver's steering is no pause at all
+  # (kova_handover_1201, janpoo 12/01 21:33: before it paused too)
   d = _cruise_drive()
   d.cs.steeringPressed = True
   d.step(n=5)
-  assert not d.rt.active and d.rt.engaged and not d.rt.driver_off
+  assert d.rt.active and d.rt.engaged and not d.rt.driver_off
   d.cs.steeringPressed = False
+  d.cs.regenBraking = True
+  d.step(n=5)
+  assert not d.rt.active and d.rt.engaged and not d.rt.driver_off
+  d.cs.regenBraking = False
   d.step(n=100)
   assert d.rt.active and not d.rt.driver_off
 

@@ -7,7 +7,7 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.cereal import log
-from openpilot.kovapilot.bridges.always_lateral_runtime import DRIVER_RELEASE_FRAMES, TX_BLOCKED_LIMIT, AlwaysLateralRuntime
+from openpilot.kovapilot.bridges.always_lateral_runtime import TX_BLOCKED_LIMIT, AlwaysLateralRuntime
 from openpilot.kovapilot.config.kova_params import KovaParamsError
 from openpilot.kovapilot.gateway import native_longitudinal
 from openpilot.kovapilot.vehicle.always_lateral import (always_on_lateral_enabled, always_on_lateral_supported, apply_always_on_lateral,
@@ -124,17 +124,36 @@ def test_panda_blocking_our_steering_while_braking_turns_it_off():
   assert not d.rt.engaged
 
 
-def test_driver_steering_pauses_until_released():
+# kova_handover_1201 (janpoo 12/01 21:31, plan approved 21:33): with always-on steering alone the driver's grip does not
+# stop the steering any more, the same path as with cruise engaged; the carcontroller hands the wheel over. Before it
+# paused until 0.5 s after the release (000007c2/000007c3: 45 times, the cluster LFA icon green to white each time).
+def test_driver_steering_keeps_steering_without_alerts():
   d = Drive()
   d.cruise_engage_then_cancel()
-  d.cs.steeringPressed = True
-  d.step(n=20)
-  assert d.rt.engaged and not d.rt.active
-  d.cs.steeringPressed = False
-  d.step(n=DRIVER_RELEASE_FRAMES - 1)
-  assert not d.rt.active
-  d.step()
-  assert d.rt.active
+  for torque in (300.0, -300.0, 900.0):
+    d.cs.steeringPressed = True
+    d.cs.steeringTorque = torque
+    for _ in range(300):
+      assert d.step() == []
+      assert d.rt.engaged and d.rt.active
+    d.cs.steeringPressed = False
+    d.cs.steeringTorque = 0.0
+    assert d.step(n=5) == []
+    assert d.rt.active
+
+
+def test_driver_steering_and_cruise_take_the_same_path():
+  # the grip changes nothing in the runtime, whether cruise is engaged or always-on steering steers alone
+  for enabled in (True, False):
+    d = Drive()
+    d.cruise_engage_then_cancel()
+    d.enabled = enabled
+    d.step()
+    before = (d.rt.engaged, d.rt.active, d.rt.state)
+    d.cs.steeringPressed = True
+    d.cs.steeringTorque = 400.0
+    d.step(n=100)
+    assert (d.rt.engaged, d.rt.active, d.rt.state) == before
 
 
 @pytest.mark.parametrize("gear", ["park", "reverse"])
@@ -265,11 +284,24 @@ def test_panda_blocks_are_ignored_while_openpilot_is_engaged_or_paused():
   assert d.rt.engaged
   d.enabled = False
   d.step()
-  d.cs.steeringPressed = True
+  d.cs.gearShifter = "neutral"  # paused (kova_handover_1201: the driver's grip is no pause any more)
   d.step()
   d.panda(1500)
   d.panda(2000)
   assert d.rt.engaged
+
+
+def test_panda_blocking_our_steering_while_the_driver_steers_turns_it_off():
+  # kova_handover_1201: steering stays on while the driver holds the wheel, so panda blocking our frames then still counts
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  d.cs.steeringPressed = True
+  d.cs.steeringTorque = 500.0
+  d.panda(100)
+  d.panda(100 + 2 * TX_BLOCKED_LIMIT + 10)
+  assert d.rt.engaged
+  d.panda(100 + 4 * TX_BLOCKED_LIMIT + 20)
+  assert not d.rt.engaged
 
 
 def test_vehicle_support():
@@ -356,30 +388,18 @@ def test_lane_change_nudge_keeps_steering(state, direction, torque):
 
 
 @pytest.mark.parametrize("direction,torque", [("left", -300.0), ("right", 300.0)])
-def test_steering_away_from_the_lane_change_still_pauses(direction, torque):
+def test_steering_away_from_the_lane_change_keeps_steering(direction, torque):
+  # kova_handover_1201: as with cruise engaged (an automatic lane change ends by AutoLaneChange opposite_steer)
   d = Drive()
   d.cruise_engage_then_cancel()
   _lane_change(d, "preLaneChange", direction)
   d.cs.steeringPressed = True
   d.cs.steeringTorque = torque
   d.step(n=20)
-  assert d.rt.engaged and not d.rt.active
-  d.cs.steeringPressed = False
-  d.step(n=DRIVER_RELEASE_FRAMES)
-  assert d.rt.active
+  assert d.rt.engaged and d.rt.active
 
 
-def test_driver_steering_without_a_lane_change_still_pauses():
-  d = Drive()
-  d.cruise_engage_then_cancel()
-  _lane_change(d, "off", "none")
-  d.cs.steeringPressed = True
-  d.cs.steeringTorque = -300.0
-  d.step(n=20)
-  assert d.rt.engaged and not d.rt.active
-
-
-def test_nudge_after_the_lane_change_ends_pauses():
+def test_nudge_after_the_lane_change_ends_keeps_steering():
   d = Drive()
   d.cruise_engage_then_cancel()
   _lane_change(d, "preLaneChange", "right")
@@ -389,4 +409,4 @@ def test_nudge_after_the_lane_change_ends_pauses():
   assert d.rt.active
   _lane_change(d, "off", "none")
   d.step()
-  assert d.rt.engaged and not d.rt.active
+  assert d.rt.engaged and d.rt.active
