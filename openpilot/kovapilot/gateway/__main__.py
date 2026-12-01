@@ -44,6 +44,7 @@ def main() -> None:
   from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
   from openpilot.kovapilot.gateway import link_switch
   from openpilot.kovapilot.gateway.app import create_app
+  from openpilot.kovapilot.gateway.auto_update import AutoUpdate, link_change_allowed, staged_update
   from openpilot.kovapilot.gateway.camera import CameraSignaling
   from openpilot.kovapilot.gateway.device_restart import REBOOT_KEY, DeviceRestart, restart_allowed
   from openpilot.kovapilot.gateway.git_maintenance import GitRepository
@@ -79,9 +80,12 @@ def main() -> None:
   def link_updater_idle() -> bool:
     # No vehicle condition and no wait for a staged overlay update: a change
     # from KovaLink runs in place and the overlay update is skipped after it
-    # (janpoo6427 2026-11-30).
-    return (not PC and not device_state_params.get_bool("DisableUpdates")
-            and device_state_params.get("UpdaterState") == "idle")
+    # (janpoo6427 2026-11-30). With automatic updates off it still runs
+    # (janpoo6427 2026-12-01, auto_update.link_change_allowed).
+    return link_change_allowed(device_state_params, pc=PC)
+
+  auto_update = AutoUpdate(device_state_params, staged=lambda: staged_update(
+    device_state_params, pin=partial(link_switch.read_pin, BASEDIR), running=lambda: link_switch.checkout(BASEDIR)[0]))
 
   def vehicle_info() -> dict:
     model_v2 = telemetry.model_v2()
@@ -105,11 +109,12 @@ def main() -> None:
                       # Any vehicle state (janpoo6427 2026-11-30); the app asks
                       # to restart only in Park or offroad.
                       apply_allowed=link_updater_idle, parked=parked_or_offroad,
-                      enqueue=partial(link_switch.spawn, BASEDIR), pin=partial(link_switch.read_pin, BASEDIR)),
+                      enqueue=partial(link_switch.spawn, BASEDIR), pin=partial(link_switch.read_pin, BASEDIR),
+                      auto_update=auto_update.enabled, staged_update=auto_update.staged),
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
-    owner_pairing=owner_pairing, vehicle_info=vehicle_info,
+    owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update,
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")

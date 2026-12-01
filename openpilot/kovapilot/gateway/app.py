@@ -22,6 +22,7 @@ from openpilot.kovapilot.config.kova_params import (
   KovaParamsStore,
   KovaParamsValidationError,
 )
+from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_SETTING_KEY, AutoUpdate
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
 from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitMutationDisabled, GitPlanChanged, GitRepository
@@ -53,6 +54,7 @@ NATIVE_LONGITUDINAL = web.AppKey("native_longitudinal", NativeLongitudinal)
 RESTART_KEY = web.AppKey("restart", DeviceRestart)
 OWNER_PAIRING_KEY = web.AppKey("owner_pairing", OwnerPairing)
 VEHICLE_INFO_KEY = web.AppKey("vehicle_info", Callable[[], dict])
+AUTO_UPDATE_KEY = web.AppKey("auto_update", AutoUpdate)
 
 
 class OffroadProvider(Protocol):
@@ -155,6 +157,11 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   native = request.app.get(NATIVE_LONGITUDINAL)
   if native is not None:
     document["settings"].append(native.setting())
+  auto_update = request.app.get(AUTO_UPDATE_KEY)
+  if auto_update is not None:
+    # Automatic updates (stock DisableUpdates, janpoo6427 2026-12-01): changed
+    # by the same clients as a branch or commit.
+    document["settings"].append(auto_update.setting(_git_authorized(request)))
   evaluate_dependencies(document["settings"], conditions)
   return document
 
@@ -203,7 +210,9 @@ def _parse_update_payload(payload: Any) -> tuple[str, Any, int]:
   expected_fields = {"key", "value", "expectedRevision"}
   if payload.get("key") == NATIVE_LONGITUDINAL_KEY:
     expected_fields.add("expectedValue")
-  if set(payload) != expected_fields:
+  # The automatic update switch takes expectedValue too, and is also written without it.
+  optional_fields = {"expectedValue"} if payload.get("key") == AUTO_UPDATE_SETTING_KEY else set()
+  if not expected_fields <= set(payload) <= expected_fields | optional_fields:
     raise KovaParamsValidationError("request fields must be key, value, and expectedRevision")
   key = payload["key"]
   if not isinstance(key, str) or not key:
@@ -237,6 +246,11 @@ async def update_kova_params(request: web.Request) -> web.Response:
       if document["revision"] != expected_revision:
         raise KovaParamsRevisionConflict("settings changed")
       native.save(value, expected_value)
+    elif key == AUTO_UPDATE_SETTING_KEY and (auto_update := request.app.get(AUTO_UPDATE_KEY)) is not None:
+      document = await asyncio.to_thread(store.document)
+      if document["revision"] != expected_revision:
+        raise KovaParamsRevisionConflict("settings changed")
+      await asyncio.to_thread(auto_update.save, value, payload.get("expectedValue"), authorized=_git_authorized(request))
     else:
       document = await asyncio.to_thread(
         store.update,
@@ -509,7 +523,7 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
-               restart=None, owner_pairing=None, vehicle_info=None) -> web.Application:
+               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -544,6 +558,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[OWNER_PAIRING_KEY] = owner_pairing
   if vehicle_info is not None:
     app[VEHICLE_INFO_KEY] = vehicle_info
+  if auto_update is not None:
+    app[AUTO_UPDATE_KEY] = auto_update
   app.on_shutdown.append(close_sockets)
   app.router.add_get("/v1/health", health)
   app.router.add_get("/v1/kova-params", get_kova_params)

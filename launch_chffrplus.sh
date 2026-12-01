@@ -45,6 +45,11 @@ function launch {
     read -r kova_link_pin_commit _ < "$kova_link_dir/pinned"
     [ -n "$kova_link_pin_commit" ] && [ "$kova_link_pin_commit" = "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" ] && kova_link_pin=1
   fi
+  # kova_auto_update: automatic updates turned off from KovaLink (the stock
+  # DisableUpdates param, janpoo6427 2026-12-01 decision A). An overlay update
+  # downloaded before that is dropped, not swapped in.
+  local kova_updates_off=""
+  [ "$(cat "${PARAMS_ROOT:-/data/params}/d/DisableUpdates" 2>/dev/null)" = "1" ] && kova_updates_off=1
 
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
@@ -62,6 +67,11 @@ function launch {
     else
       if [ -n "$kova_link_pin" ]; then
         echo "Pinned by KovaLink to ${kova_link_pin_commit}, not installing the overlay update"
+      elif [ -n "$kova_updates_off" ]; then
+        if [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
+          echo "Automatic updates are off, dropping the downloaded overlay update"
+          rm -f "${STAGING_ROOT}/finalized/.overlay_consistent"
+        fi
       elif [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
         if [ ! -d /data/safe_staging/old_openpilot ]; then
           echo "Valid overlay update found, installing"

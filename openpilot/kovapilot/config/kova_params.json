@@ -39,6 +39,12 @@
       "order": 400,
       "title": {"ko": "전원", "en": "Power"},
       "description": {"ko": "콤마 전원 관련 설정입니다.", "en": "Comma power settings."}
+    },
+    {
+      "id": "software",
+      "order": 500,
+      "title": {"ko": "소프트웨어", "en": "Software"},
+      "description": {"ko": "콤마 소프트웨어 업데이트 설정입니다. 차량 제어에는 영향을 주지 않습니다.", "en": "Comma software update settings. They do not affect vehicle control."}
     }
   ],
   "bundles": [

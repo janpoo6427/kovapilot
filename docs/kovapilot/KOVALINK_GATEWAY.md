@@ -83,6 +83,26 @@ standstill and disengaged controls. Writes include `expectedValue` for the
 last reviewed preference. The next normal vehicle session performs the
 standard capability checks and applies the preference.
 
+The `software.auto_update` switch (group `software`, janpoo6427 2026-12-01)
+is the stock `DisableUpdates` param: 1 (on, the default when the param is
+missing) = 0 in the param. A value already on the comma is kept. It is
+written by the same clients as a branch or commit (native loopback or the
+registered phone; otherwise `access: readOnly`, 403), at any vehicle state,
+with or without `expectedValue`. Off:
+
+- the Gateway removes `finalized/.overlay_consistent` and sets
+  `UpdateAvailable`/`UpdaterFetchAvailable` false at once;
+- `updated` no longer exits when it starts with the param set. It reads the
+  param every second, stops a running Git/LFS command or the finalize copy
+  (commands run as root finish), drops the downloaded version (the ready flag,
+  then the finalized copy; never the running folder) and waits;
+- the launch script does not swap in a downloaded version and removes its
+  ready flag (`kova_auto_update`).
+
+On again, `updated` wakes within a second and checks and downloads as before
+(the overlay is made again after a stopped download). The setting item and
+`GET /v1/git/status` report `stagedUpdate` (below).
+
 ## Optional bearer authentication
 
 On a comma running this branch, switch the vehicle off and open an interactive
@@ -218,10 +238,19 @@ up to 20 `dirtyFiles`), affected file count, restart requirement, `guarded`
 (the target's launch script goes back by itself when it does not come up; an
 older commit without it cannot be changed from KovaLink again) and a digest.
 `mutationEnabled` says whether the comma takes a change from this client: bearer
-authorization over Wi-Fi or native loopback, updates not disabled, an idle
-updater and no change running. There is no vehicle condition. Otherwise
+authorization over Wi-Fi or native loopback, an idle updater and no change
+running. With automatic updates off a change is taken also when `updated` is
+not running and left another state (it is stopped while driving, janpoo6427
+2026-12-01). There is no vehicle condition. Otherwise
 `mutationBlock` is `authorization` or `updaterBusy`. `pullEnabled` (apps from
 2026-11-28) answers the same.
+
+`GET /v1/git/status` also reports `autoUpdate` (true, false; null when
+unknown) and `stagedUpdate`: null when no downloaded version is ready, else
+`{commit, branch, subject, commitTime, appliesOnRestart, blockedBy,
+sameAsRunning}`. `blockedBy` is `pinned` or `autoUpdateOff` (then
+`appliesOnRestart` is false). The launch script's check that `.git` did not
+change after the overlay was made is not part of it.
 
 A change runs in place (janpoo6427 2026-11-30, `gateway/link_switch.py`), in
 its own process at the lowest CPU and I/O priority, so it continues if the

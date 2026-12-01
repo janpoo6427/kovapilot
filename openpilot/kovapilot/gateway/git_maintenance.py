@@ -43,19 +43,25 @@ class GitApplyBlocked(ValueError):
 
 
 class GitMutationDisabled(GitApplyBlocked):
-  """This client is not authorized, updates are off or the updater is busy."""
+  """This client is not authorized or the updater is busy."""
 
 
 class GitRepository:
   def __init__(self, path, updater_state=lambda: None, *, maintenance_state=lambda: None,
-               apply_allowed=lambda: False, parked=lambda: False, enqueue=None, pin=lambda: None):
+               apply_allowed=lambda: False, parked=lambda: False, enqueue=None, pin=lambda: None,
+               auto_update=lambda: None, staged_update=lambda: None):
     self.path = path
     self.updater_state = updater_state
     self.maintenance_state = maintenance_state
     # (commit, branch) the folder is pinned to, or None (link_switch.read_pin).
     self.pin = pin
-    # Updater idle and updates on; no vehicle condition (janpoo6427 2026-11-30).
+    # Updater idle (with automatic updates off: not downloading, janpoo6427
+    # 2026-12-01); no vehicle condition (janpoo6427 2026-11-30).
     self.apply_allowed = apply_allowed
+    # Automatic updates on (True), off (False) or unknown (None), and the
+    # downloaded update the next start runs (auto_update.staged_update).
+    self.auto_update = auto_update
+    self.staged_update = staged_update
     # Stopped in Park with openpilot released, or offroad: the app asks to
     # restart only then (janpoo6427 2026-11-30, decision 1 A).
     self.parked = parked
@@ -119,6 +125,10 @@ class GitRepository:
       "parked": bool(self.parked()),
       # An older commit picked from KovaLink: no automatic update until the head is picked again.
       "pinned": {"commit": pin[0], "branch": pin[1]} if pin else None,
+      # janpoo6427 2026-12-01: automatic updates (DisableUpdates) and the
+      # downloaded version the next start runs, or null.
+      "autoUpdate": self.auto_update(),
+      "stagedUpdate": self.staged_update(),
       "maintenance": pending,
       **({"dirty": True, "dirtyKnown": False} if self.pending() else self._worktree(self.run)),
     }
