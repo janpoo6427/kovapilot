@@ -174,7 +174,8 @@ def test_entry_checks_and_brake_cancel_the_pending_start():
 def test_accelerator_held_while_braking_hard_blocks_for_5_seconds():
   driver = Driver()
   # a turn signal keeps the press itself from starting; the release after it is blocked as well
-  assert not any(driver.hold(60, gas_pressed=True, a_ego=-1.0, blinker=True, v_ego=20 / 3.6, v_ego_cluster=20 / 3.6))
+  assert not any(driver.hold(60, gas_pressed=True, brake_pressed=True, a_ego=-1.0, blinker=True, v_ego=20 / 3.6,
+                             v_ego_cluster=20 / 3.6))
   assert not driver.step()
   assert not driver.brake_tap()
   driver.hold(500)
@@ -343,3 +344,15 @@ def test_runtime_accelerator_press_does_not_engage_when_it_disengages(monkeypatc
   runtime.cs.gasPressed = False
   for _ in range(10):
     assert not runtime.step()
+
+
+def test_slowing_with_a_light_accelerator_does_not_block():
+  # kova_drive2_1201 000007c3 16:38:31-16:38:35.58: the car slowed with the accelerator held and no brake; the next
+  # accelerator press with every start condition met started nothing (panda allowed controls)
+  driver = Driver()
+  slow = {"v_ego": 14 / 3.6, "v_ego_cluster": 14 / 3.6}
+  # a turn signal keeps the press and its release from starting, as at 16:38:31 (the wheel turning)
+  assert not any(driver.hold(60, gas_pressed=True, blinker=True, a_ego=-1.0, **slow))
+  assert not any(driver.hold(50, blinker=True, **slow))
+  assert not any(driver.hold(10, **slow))
+  assert driver.gas_press(**slow)

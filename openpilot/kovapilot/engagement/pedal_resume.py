@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 GAS_TOK_NS = 400_000_000              # carrot _gas_tok_timer: accelerator held longer than 0.4 s
 AUTO_GAS_TOK_SPEED_KPH = 0            # carrot AutoGasTokSpeed default
-GAS_WHILE_BRAKING_NS = 5_000_000_000  # carrot "Cruise off (gas pressed while braking)" timer
+GAS_WHILE_BRAKING_NS = 5_000_000_000  # carrot "Cruise off (gas pressed while braking)" timer, with the brake pedal pressed too
 MAX_STEERING_ANGLE_DEG = 70.0         # carrot AUTO_CRUISE_MAX_STEERING_ANGLE
 LOW_SPEED_STEERING_ANGLE_DEG = 20.0   # carrot brake release below AutoGasTokSpeed
 LOW_SPEED_LEAD_DISTANCE_M = 20.0      # carrot "Cruise on (lead car)"
@@ -103,7 +103,11 @@ class PedalResume:
     if i.gas_pressed:
       if not self.gas_prev:
         self.gas_since = i.now_ns
-      elif i.now_ns - self.gas_since > GAS_TOK_NS and i.a_ego < -0.5:
+      elif i.now_ns - self.gas_since > GAS_TOK_NS and i.a_ego < -0.5 and i.brake_pressed:
+        # both pedals: the brake pressed while the accelerator is held (kova_drive2_1201). The deceleration alone also
+        # comes with a light accelerator (000007c3 16:38:31-16:38:32.8 at 14-20 km/h, no brake): that blocked the next
+        # accelerator press at 16:38:35.58 with every start condition met, while panda allowed controls at 16:38:35.57.
+        # KOVA: 브레이크 없이 악셀만 살짝 밟아 느려진 것은 막지 않음(7c3 16:38:35.58 조건 다 맞는데 안 켜짐).
         self.blocked_until = i.now_ns + GAS_WHILE_BRAKING_NS
     self.brake_prev, self.gas_prev = i.brake_pressed, i.gas_pressed
 
