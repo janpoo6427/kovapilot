@@ -9,6 +9,8 @@ Off" and warningSoft (the same in 000007b1 5447 s in R and 000007b2 660 s in P).
 3. driving (Drive and moving): steering and cruise both go on, only the belt (door) warning with a sound, never a
    "TAKE CONTROL" or steering off; a new cruise engagement stays refused (criterion 7);
 4. with a real fault at the same moment: "TAKE CONTROL" as before.
+janpoo 12/01 12:52: the belt unlatched keeps cruise, only the warning: with cruise engaged in Drive also standing still
+(stop-and-go), the door standing still as before.
 """
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -225,9 +227,9 @@ def test_a_real_fault_at_the_same_time_still_warns(gear, standstill, condition, 
   assert not d.rt.engaged
 
 
-@pytest.mark.parametrize("condition", CONDITIONS)
+@pytest.mark.parametrize("condition", ("doorOpen",))
 def test_engaged_cruise_standing_still_disengages_as_before(condition):
-  # stopped the car events stay doorOpen and seatbeltNotLatched: engaged cruise standing still in Drive disengages
+  # stopped the door event stays doorOpen: engaged cruise standing still in Drive disengages
   # with the openpilot alert (not changed), always-on lateral stays on and paused
   rt = AlwaysLateralRuntime(_cp())
   machine = StateMachine()
@@ -244,6 +246,78 @@ def test_engaged_cruise_standing_still_disengages_as_before(condition):
   assert machine.state == State.softDisabling
   assert rt.engaged and not rt.active
   assert EN.alwaysLateralUnavailable not in events.names
+
+
+def _cruise_belt_run(cs, frames, moving_until=0):
+  """selfdrived's order with cruise engaged and the belt unlatched: car events (cruise engaged), state machine, always-on
+  lateral. moving_until: frames driving at 20 m/s before standing still in Drive."""
+  from openpilot.kovapilot.engagement.driver_condition import driver_condition_events
+  rt = AlwaysLateralRuntime(_cp())
+  machine = StateMachine()
+  machine.state = State.enabled
+  sm = SM()
+  enabled = True
+  rt.update(cs, sm, Events(), enabled)
+  cs.seatbeltUnlatched = True
+  seen = set()
+  for frame in range(frames):
+    if frame == moving_until:
+      cs.vEgo, cs.standstill = 0.0, True
+    events = Events()
+    for name in (*GEAR_EVENTS[str(cs.gearShifter)], *driver_condition_events(cs, enabled or rt.engaged, enabled)):
+      events.add(name)
+    enabled, _ = machine.update(events)
+    rt.update(cs, sm, events, enabled)
+    seen.update(events.names)
+    assert machine.state == State.enabled and enabled, frame
+  return machine, rt, events, seen
+
+
+def test_belt_unlatched_standing_still_in_drive_keeps_cruise_with_the_warning():
+  # janpoo 12/01 12:52: unlatching the belt at a stop in Drive with cruise engaged keeps cruise, only the belt warning
+  cs = car.CarState.new_message(gearShifter="drive", vEgo=0.0, standstill=True, vCruise=40.0)
+  machine, rt, events, seen = _cruise_belt_run(cs, 1000)  # 10 s, past the 3 s soft disable
+  assert EN.seatbeltUnlatchedDriving in seen and EN.seatbeltNotLatched not in seen
+  assert not any(name in ALWAYS_LATERAL_ALERTS for name in seen)
+  assert rt.engaged and not rt.active  # always-on lateral on, its steering paused standing still
+  alerts = [(a.alert_text_1, a.alert_text_2) for a in events.create_alerts(machine.current_alert_types, [None] * 6)]
+  assert alerts == [TEXTS["seatbeltUnlatched"]]
+
+
+def test_belt_unlatched_while_driving_keeps_cruise_through_the_next_stop():
+  # before: cruise went on while moving and disengaged at the next stop in traffic (seatbeltNotLatched standing still)
+  cs = car.CarState.new_message(gearShifter="drive", vEgo=20.0, vCruise=80.0)
+  _, _, _, seen = _cruise_belt_run(cs, 1000, moving_until=300)
+  assert EN.seatbeltUnlatchedDriving in seen and EN.seatbeltNotLatched not in seen
+
+
+@pytest.mark.parametrize("gear", ("park", "reverse", "neutral"))
+def test_belt_with_cruise_out_of_drive_is_the_stopped_event(gear):
+  from openpilot.kovapilot.engagement.driver_condition import driver_condition_events
+  cs = car.CarState.new_message(gearShifter=gear, vEgo=0.0, standstill=True, seatbeltUnlatched=True)
+  assert driver_condition_events(cs, True, True) == [EN.seatbeltNotLatched]
+
+
+def test_door_with_cruise_standing_still_is_the_stopped_event_and_the_belt_is_not():
+  from openpilot.kovapilot.engagement.driver_condition import driver_condition_events
+  cs = car.CarState.new_message(gearShifter="drive", vEgo=0.0, standstill=True, seatbeltUnlatched=True, doorOpen=True)
+  assert driver_condition_events(cs, True, True) == [EN.doorOpen, EN.seatbeltUnlatchedDriving]
+  # always-on lateral alone (cruise standing by) standing still: both the quiet stopped events, as before
+  assert driver_condition_events(cs, True, False) == [EN.doorOpen, EN.seatbeltNotLatched]
+
+
+@pytest.mark.parametrize("moving", (False, True))
+def test_first_engagement_still_waits_for_the_belt(moving):
+  # criterion 7: the belt stays an engagement condition (NO_ENTRY) for SET, RES, the pedal resume and the first start
+  from openpilot.kovapilot.engagement.driver_condition import driver_condition_events
+  cs = car.CarState.new_message(gearShifter="drive", vEgo=10.0 if moving else 0.0, standstill=not moving, seatbeltUnlatched=True)
+  machine = StateMachine()
+  events = Events()
+  for name in (*driver_condition_events(cs, True, False), EN.buttonEnable):
+    events.add(name)
+  enabled, _ = machine.update(events)
+  assert not enabled and machine.state == State.disabled
+  assert ET.NO_ENTRY in machine.current_alert_types
 
 
 def test_event_definitions():
@@ -275,6 +349,9 @@ def test_car_events_pick_by_motion_and_steering():
   cs.standstill = True
   names = ce.update(cs, cs, cc, True).names
   assert EN.seatbeltNotLatched in names and EN.doorOpen in names
+  names = ce.update(cs, cs, cc, True, True).names  # cruise engaged standing still in Drive: the belt keeps cruise
+  assert EN.seatbeltUnlatchedDriving in names and EN.doorOpen in names
+  assert EN.seatbeltNotLatched not in names and EN.doorOpenDriving not in names
 
 
 def test_korean_texts():
