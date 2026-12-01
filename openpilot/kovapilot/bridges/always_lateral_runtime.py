@@ -31,6 +31,13 @@ This runtime owns the openpilot side, which must stay within that permission:
 - pause (resumes by itself): regen braking, driver steering until released, and in controlsd
   standstill and steering faults that openpilot only warns about. The brake pedal ends cruise
   (longitudinal) only; steering continues while the driver brakes.
+- the driver's steering toward the lane change side while a lane change waits or runs (DesireHelper preLaneChange or
+  laneChangeStarting, modelV2.meta) is the nudge that confirms it, not a pause: steering continues as with cruise engaged
+  (the Hyundai angle carcontroller lowers its torque ceiling while the driver steers). Before, the pause turned lateral off
+  and DesireHelper (not lateral_active) ended the lane change at once, so a nudge could never start one with always-on
+  steering alone (000007c3 16:48:50.43, 16:49:01.37, 16:49:03.93: preLaneChange right, driver torque to the right, steering
+  paused and the lane change off within 0.05 s). Steering the other way still pauses it.
+  KOVA: 상시 조향만 켜진 때 차선 변경 확인으로 깜빡이 쪽으로 핸들을 밀면 멈춤으로 보지 않는다(7c3에서 미는 순간 차선 변경이 꺼짐).
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
@@ -45,6 +52,10 @@ EventName = log.OnroadEvent.EventName
 ButtonType = car.CarState.ButtonEvent.Type
 GearShifter = car.CarState.GearShifter
 AlertLevel = log.DriverMonitoringState.AlertLevel
+LaneChangeState = log.LaneChangeState
+LaneChangeDirection = log.LaneChangeDirection
+# DesireHelper states where the driver's steering toward the lane change side confirms the lane change
+LANE_CHANGE_NUDGE_STATES = (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting)
 
 # Events about cruise and longitudinal control only, or handled as a pause.
 NOT_LATERAL_EVENTS = frozenset((
@@ -80,6 +91,24 @@ def steering_requested(ss) -> bool:
   """controlsd: openpilot steers when engaged unless the driver turned the steering off with the LFA button
   (selfdriveState.alwaysOnLateralDriverOff, cruise then drives without steering), or always-on lateral is active."""
   return bool((ss.active and not ss.alwaysOnLateralDriverOff) or ss.alwaysOnLateralActive)
+
+
+def lane_change_nudge(CS, sm) -> bool:
+  """The driver steers toward the side of a lane change that waits or runs (DesireHelper, modelV2.meta; positive
+  steeringTorque is to the left as in DesireHelper's torque_applied): the nudge that confirms it, not the driver taking over."""
+  if not CS.steeringPressed:
+    return False
+  try:
+    meta = sm['modelV2'].meta
+  except (KeyError, TypeError):
+    return False
+  if meta.laneChangeState not in LANE_CHANGE_NUDGE_STATES:
+    return False
+  if meta.laneChangeDirection == LaneChangeDirection.left:
+    return CS.steeringTorque > 0
+  if meta.laneChangeDirection == LaneChangeDirection.right:
+    return CS.steeringTorque < 0
+  return False
 
 
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
@@ -144,12 +173,14 @@ class AlwaysLateralRuntime:
                    has_event_type(events, ET.SOFT_DISABLE, PAUSE_EVENTS))
     driver_condition = any(name in DRIVER_CONDITION_EVENTS for name in events.names)
     pause_only = not other_fault and (CS.gearShifter in GEAR_CHANGE_GEARS or (driver_condition and stopped(CS)))
+    # the driver steering pauses it, except the nudge that confirms a lane change (see lane_change_nudge)
+    driver_steering = CS.steeringPressed and not lane_change_nudge(CS, sm)
 
     # paused: steering waits, resumes by itself
     if self.engaged and pause_only and not lfa_pressed:
       self.paused = True
       self.active = False
-      self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
+      self.released_frames = 0 if driver_steering else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
       self.owner_prev = self.engaged and not enabled
       return
     self.paused = False
@@ -159,14 +190,14 @@ class AlwaysLateralRuntime:
     toggle_off = lfa_pressed and steering
     request = cruise_engaged or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
 
-    self.released_frames = 0 if CS.steeringPressed else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
+    self.released_frames = 0 if driver_steering else min(self.released_frames + 1, DRIVER_RELEASE_FRAMES)
     was_engaged = self.engaged
     self.state = next_lateral_state(self.state, LateralInputs(
       mode_enabled=not toggle_off,
       engage_requested=request,
       lateral_permitted=not (park_or_reverse or dm_terminal),
       safety_disable=system_fault or rejected,
-      driver_steering=CS.steeringPressed,
+      driver_steering=driver_steering,
       driver_release_confirmed=self.released_frames >= DRIVER_RELEASE_FRAMES,
     ))
     self.active = self.state is LateralState.ACTIVE and not CS.regenBraking

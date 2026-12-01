@@ -328,3 +328,65 @@ def test_gateway_condition_follows_carparams():
   assert native_longitudinal.vehicle_dependency_conditions(Params(_cp().to_bytes()))[condition] == "met"
   assert native_longitudinal.vehicle_dependency_conditions(Params(_cp(passive=True).to_bytes()))[condition] == "unsupported"
   assert native_longitudinal.vehicle_dependency_conditions(Params(_cp(brand="toyota").to_bytes()))[condition] == "unsupported"
+
+
+# kova_drive2_1201 (000007c3 16:48:50.43, 16:49:01.37, 16:49:03.93): with always-on steering alone the driver's nudge toward
+# the lane change side paused steering, so DesireHelper ended the lane change before it could start.
+def _lane_change(d, state, direction):
+  m = log.ModelDataV2.new_message()
+  m.meta.laneChangeState = state
+  m.meta.laneChangeDirection = direction
+  d.sm["modelV2"] = m
+
+
+@pytest.mark.parametrize("state", ["preLaneChange", "laneChangeStarting"])
+@pytest.mark.parametrize("direction,torque", [("left", 300.0), ("right", -300.0)])
+def test_lane_change_nudge_keeps_steering(state, direction, torque):
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  assert d.rt.active
+  _lane_change(d, state, direction)
+  d.cs.steeringPressed = True
+  d.cs.steeringTorque = torque
+  d.step(n=20)
+  assert d.rt.engaged and d.rt.active
+  d.cs.steeringPressed = False
+  d.step()
+  assert d.rt.active
+
+
+@pytest.mark.parametrize("direction,torque", [("left", -300.0), ("right", 300.0)])
+def test_steering_away_from_the_lane_change_still_pauses(direction, torque):
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  _lane_change(d, "preLaneChange", direction)
+  d.cs.steeringPressed = True
+  d.cs.steeringTorque = torque
+  d.step(n=20)
+  assert d.rt.engaged and not d.rt.active
+  d.cs.steeringPressed = False
+  d.step(n=DRIVER_RELEASE_FRAMES)
+  assert d.rt.active
+
+
+def test_driver_steering_without_a_lane_change_still_pauses():
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  _lane_change(d, "off", "none")
+  d.cs.steeringPressed = True
+  d.cs.steeringTorque = -300.0
+  d.step(n=20)
+  assert d.rt.engaged and not d.rt.active
+
+
+def test_nudge_after_the_lane_change_ends_pauses():
+  d = Drive()
+  d.cruise_engage_then_cancel()
+  _lane_change(d, "preLaneChange", "right")
+  d.cs.steeringPressed = True
+  d.cs.steeringTorque = -300.0
+  d.step(n=5)
+  assert d.rt.active
+  _lane_change(d, "off", "none")
+  d.step()
+  assert d.rt.engaged and not d.rt.active
