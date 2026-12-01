@@ -203,6 +203,16 @@ class Car:
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_list = can_capnp_to_list(can_strs)
 
+    # KOVA kova_clusflash_1201: frames that must follow a stock frame at once (Hyundai CAN-FD camera MDPS mirror, panda passes
+    # it only while it matches the newest or the one before stock frame) go out now, before the rest of this step. Same
+    # conditions as controls_update below, from the last step.
+    # KOVA: 바로 보내야 하는 프레임(현대 CAN-FD 카메라 쪽 MDPS 사본)은 받자마자 보냄(걸음 끝에 보내면 늦어 판다가 거절).
+    fast_sends_fn = getattr(self.CI, 'fast_sends', None)
+    if fast_sends_fn is not None and not self.CP.passive and self.initialized_prev and self.sm.all_alive(['carControl']):
+      fast_sends = fast_sends_fn(can_list)
+      if fast_sends:
+        self.pm.send('sendcan', can_list_to_can_capnp(fast_sends, msgtype='sendcan', valid=self.CS_prev.canValid))
+
     # Update carState from CAN
     CS = self.CI.update(can_list)
 
