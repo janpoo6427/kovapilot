@@ -24,12 +24,13 @@ class NavTurnRuntime:
     self.anchor_odo_m = self.odo_m
 
   def eligible(self, sm, now_ns: int, cruise_mps: float | None) -> bool:
-    # The same vehicle conditions as the vision curve (curve_runtime.CurveRuntime.eligible).
+    # The same vehicle conditions as the vision curve (curve_runtime.CurveRuntime.eligible), also without the carControl
+    # cruise cancel flag (always true on a car without PCM cruise while openpilot longitudinal drives, janpoo 12/01 12:52).
     if cruise_mps is None or not all(is_fresh(now_ns, sm.logMonoTime[service]) for service in CURVE_INPUTS):
       return False
     state = sm["carState"]
     return (isfinite(state.vEgo) and isfinite(state.aEgo) and state.vEgo >= MIN_MOVING_SPEED_MPS and
-            not state.standstill and not sm["carControl"].cruiseControl.cancel)
+            not state.standstill)
 
   def invalidate(self) -> None:
     self.limiter = CurveLimiter(jerk_mps3=self.limits.jerk_mps3)

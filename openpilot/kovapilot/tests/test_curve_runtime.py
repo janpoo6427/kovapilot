@@ -95,7 +95,6 @@ def test_saved_toggle_changes_published_native_long_plan(monkeypatch):
 @pytest.mark.parametrize("native_long,interrupt", [
   (False, None),
   (True, lambda sm: setattr(sm["carState"], "brakePressed", True)),
-  (True, lambda sm: setattr(sm["carControl"].cruiseControl, "cancel", True)),
   (True, lambda sm: sm.logMonoTime.update(carState=0)),
   (True, lambda sm: setattr(sm["controlsState"], "forceDecel", True)),
 ])
