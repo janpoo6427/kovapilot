@@ -52,6 +52,7 @@ GIT_LOCK_KEY = web.AppKey("git_lock", asyncio.Lock)
 NATIVE_LONGITUDINAL = web.AppKey("native_longitudinal", NativeLongitudinal)
 RESTART_KEY = web.AppKey("restart", DeviceRestart)
 OWNER_PAIRING_KEY = web.AppKey("owner_pairing", OwnerPairing)
+VEHICLE_INFO_KEY = web.AppKey("vehicle_info", Callable[[], dict])
 
 
 class OffroadProvider(Protocol):
@@ -182,6 +183,18 @@ async def get_kova_params(request: web.Request) -> web.Response:
   except KovaParamsValidationError:
     return _error(503, "kova_params_unavailable", "stored settings failed validation")
   return web.json_response(_with_device_state(request, document))
+
+
+async def get_vehicle_info(request: web.Request) -> web.Response:
+  # read only: recognized vehicle, supported features, running model (vehicle_info.py)
+  provider = request.app.get(VEHICLE_INFO_KEY)
+  if provider is None:
+    return _error(503, "vehicle_info_unavailable", "vehicle info source is unavailable")
+  try:
+    body = provider()
+  except Exception:
+    return _error(503, "vehicle_info_unavailable", "vehicle info could not be read")
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
 def _parse_update_payload(payload: Any) -> tuple[str, Any, int]:
@@ -496,7 +509,7 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
-               restart=None, owner_pairing=None) -> web.Application:
+               restart=None, owner_pairing=None, vehicle_info=None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -529,9 +542,12 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[RESTART_KEY] = restart
   if owner_pairing is not None:
     app[OWNER_PAIRING_KEY] = owner_pairing
+  if vehicle_info is not None:
+    app[VEHICLE_INFO_KEY] = vehicle_info
   app.on_shutdown.append(close_sockets)
   app.router.add_get("/v1/health", health)
   app.router.add_get("/v1/kova-params", get_kova_params)
+  app.router.add_get("/v1/vehicle-info", get_vehicle_info)
   app.router.add_post("/v1/kova-params/update", update_kova_params)
   app.router.add_get("/v1/telemetry", telemetry_stream)
   app.router.add_post("/v1/stream", stream_offer)

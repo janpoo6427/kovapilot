@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+import time
 from functools import cache, partial
 from pathlib import Path
 from subprocess import SubprocessError
@@ -52,6 +53,7 @@ def main() -> None:
   from openpilot.kovapilot.gateway.tailscale import Tailscale
   from openpilot.kovapilot.gateway.tailscale_install import choose_directory, install as install_tailscale
   from openpilot.kovapilot.gateway.telemetry import CerealTelemetry
+  from openpilot.kovapilot.gateway.vehicle_info import vehicle_info as build_vehicle_info
 
   settings_params = Params()
   device_state_params = Params()
@@ -81,6 +83,10 @@ def main() -> None:
     return (not PC and not device_state_params.get_bool("DisableUpdates")
             and device_state_params.get("UpdaterState") == "idle")
 
+  def vehicle_info() -> dict:
+    model_v2 = telemetry.model_v2()
+    return build_vehicle_info(device_state_params, model_v2, offroad=is_offroad(), now_ns=time.monotonic_ns())
+
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:
     owner_pairing = OwnerPairing(lan[0], is_offroad, partial(show_pairing_code, device_state_params))
@@ -103,7 +109,7 @@ def main() -> None:
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
-    owner_pairing=owner_pairing,
+    owner_pairing=owner_pairing, vehicle_info=vehicle_info,
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")

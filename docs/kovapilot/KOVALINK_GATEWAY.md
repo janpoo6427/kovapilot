@@ -166,6 +166,7 @@ uv run --no-project --with pip python -m pip download --require-hashes \
 | `POST /v1/owner/confirm` | `{"code"}` from the comma screen; returns the owner token once |
 | `GET /v1/kova-params` | Settings document and device state |
 | `POST /v1/kova-params/update` | Revision-checked settings update |
+| `GET /v1/vehicle-info` | Read only: recognized vehicle, supported features, running driving model |
 | `WS /v1/telemetry` | Flat scene JSON at up to 20 Hz when a fresh carState is available |
 | `POST /v1/stream` | SDP answer for a single road or wideRoad camera offer |
 | `GET /v1/git/status` | Current branch, head, upstream, local changes, updater state, Park, last change |
@@ -185,6 +186,20 @@ model's right-positive `y`): `plannedPath`, `laneLines` (`index` 0-3 far left
 to far right, `probability`, `points`; lines under 0.2 are left out),
 `roadEdges` with `roadEdgeStds` (both edges or none) and `modelFrameId`. Camera signaling takes `sdp` and `cameras`.
 The proxy sends the daemon an allowlisted request with empty cereal bridges.
+
+`GET /v1/vehicle-info` (schema 1, same access as `GET /v1/kova-params`):
+`selectedVehicleName` is the `carFingerprint` of this drive's `CarParams`
+(`vehicleSource: auto_fingerprint`), else of `CarParamsPersistent`
+(`last_route`), else `null` (`unknown`; also when the car was not recognized).
+`supportedFeatures` lists every `kova_params.json` setting (`name` = its Korean
+title) plus `cruise.openpilot_longitudinal` (`name: null`) with `supported`,
+`unsupported` or `unknown` from the vehicle conditions and a short `reason`.
+`models` names a model as `<file>@<first 12 sha256 hex>` only when the modeld
+pid in `KovaModelProvenance` is alive with the same `/proc` start time, a
+`modelV2` arrived within 1 s after that model was loaded and started running,
+and `modelV2.big` matches; otherwise names are `null` and states `unknown`.
+Offroad: `running: none`, `modelV2Fresh: false`, both `not_loaded`. Example
+responses: `openpilot/kovapilot/tests/fixtures/vehicle_info_*.json`.
 
 If Git cannot inspect the working tree, status and previews return
 `dirtyKnown: false`. Previews compare committed snapshots and can show the

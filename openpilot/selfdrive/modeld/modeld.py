@@ -44,6 +44,7 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, modeld_pkl_path, load_oob, wait_for_chestnut
+from openpilot.kovapilot.vehicle.model_provenance import BIG, LOCAL, ModelProvenance
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -245,13 +246,18 @@ def main(demo=False):
   cloudlog.warning("modeld init")
 
   # a cable is a chestnut on its way, unless a USB host is on it
-  CHESTNUT = chestnut_compiled() and (chestnut_present() or (cable_connected() and not usb_host_connected()))
+  BIG_BUILT = chestnut_compiled()
+  CHESTNUT = BIG_BUILT and (chestnut_present() or (cable_connected() and not usb_host_connected()))
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
   params = Params()
   params.put_bool("ChestnutLoading", CHESTNUT)
   params.remove("ChestnutActive")
+  # KOVA kova_vehinfo_1201: record only what was loaded and runs, for the KovaLink vehicle info; never raises
+  provenance = ModelProvenance(params)
+  if not CHESTNUT:
+    provenance.big_unavailable("not_detected" if BIG_BUILT else "not_built")
 
   gc.disable()
 
@@ -294,10 +300,15 @@ def main(demo=False):
         big_model = m
       except Exception:
         cloudlog.exception("big model load failed")
+    provenance.begin_load(BIG, modeld_pkl_path(True))
     loader = threading.Thread(target=load_big, daemon=True)
     loader.start()
     loader.join(BIG_MODEL_TIMEOUT)
     model = big_model
+    if model is None:
+      provenance.failed(BIG)
+    else:
+      provenance.loaded(BIG, modeld_pkl_path(True))
     if model is None and not params.get_bool("ChestnutRetry"):
       # a crank can cut the chestnut power during the load, retry once with an onroad cycle
       cloudlog.error("big model load failed, cycling onroad to retry")
@@ -306,9 +317,15 @@ def main(demo=False):
     else:
       params.put_bool("ChestnutActive", model is not None)
 
-  small_model = ModelState(cam_w, cam_h, False) if model is None or CHESTNUT else None
+  small_model = None
+  if model is None or CHESTNUT:
+    provenance.begin_load(LOCAL, modeld_pkl_path(False))
+    small_model = ModelState(cam_w, cam_h, False)
+    provenance.loaded(LOCAL, modeld_pkl_path(False))
   if model is None:
     model = small_model
+  provenance.run(BIG if model.chestnut else LOCAL)
+  provenance.start_hashes()
   params.put_bool("ChestnutLoading", False)
   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
 
@@ -443,6 +460,8 @@ def main(demo=False):
       cloudlog.exception("big model failed, fall back to small")
       params.put_bool("ChestnutActive", False)
       model = small_model
+      provenance.failed(BIG)
+      provenance.run(LOCAL)
       if chestnut_state is not None:
         chestnut_state.big = False
       run_count = 0

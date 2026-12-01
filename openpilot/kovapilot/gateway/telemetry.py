@@ -124,6 +124,13 @@ class CerealTelemetry:
     self.sm.update(0)
     return parked_and_disengaged(self.sm, time.monotonic_ns())
 
+  def model_v2(self) -> tuple[int, bool] | None:
+    """(logMonoTime, big) of the last modelV2, for the vehicle info (vehicle_info.py)."""
+    self.sm.update(0)
+    if not self.sm.seen["modelV2"]:
+      return None
+    return int(self.sm.logMonoTime["modelV2"]), bool(self.sm["modelV2"].big)
+
   def applied_cruise_sync(self) -> int | None:
     return applied_cruise_sync(self._running_pid("card"))
 

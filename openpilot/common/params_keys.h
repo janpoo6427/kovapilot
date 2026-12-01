@@ -73,6 +73,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"KovaGapFourLevelCar", {PERSISTENT, STRING}},
     {"KovaGitUpdateRequest", {PERSISTENT, JSON}},
     {"KovaLinkGatewayEnabled", {PERSISTENT, BOOL, "0"}},
+    // what modeld loaded and runs, for the KovaLink vehicle info (kovapilot/vehicle/model_provenance.py)
+    {"KovaModelProvenance", {CLEAR_ON_MANAGER_START, JSON}},
     {"KovaParams", {PERSISTENT, JSON}},
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},

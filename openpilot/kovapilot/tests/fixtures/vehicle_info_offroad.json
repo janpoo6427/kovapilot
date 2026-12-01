@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "selectedVehicleName": "HYUNDAI_IONIQ_9",
+  "vehicleSource": "auto_fingerprint",
+  "supportedFeatures": [
+    {
+      "id": "steering.always_on",
+      "name": "항시 조향",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "steering.stock_hda_sync",
+      "name": "순정 MAIN·LFA 맞추기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "steering.stock_hda_road_override",
+      "name": "일반도로에서도 순정 HDA",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "steering.stock_hands_off_clear",
+      "name": "조향 중 순정 손 놓음 경고 끄기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "steering.lane_change_mode",
+      "name": "차선 변경",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 후측방 경고(BSM) 지원"
+    },
+    {
+      "id": "steering.auto_blinker",
+      "name": "자동 방향지시등",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 방향지시등 켜기 지원"
+    },
+    {
+      "id": "engagement.auto_cruise",
+      "name": "자동 크루즈",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "navigation.speed_camera_profile",
+      "name": "카메라 감속 프로필",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "navigation.road_speed_limit_profile",
+      "name": "도로 제한속도 프로필",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "navigation.speed_bump_profile",
+      "name": "과속방지턱 감속 프로필",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "display.onroad_brightness_mode",
+      "name": "주행 중 화면 밝기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "display.onroad_brightness_fixed",
+      "name": "화면 밝기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.accelerator_sync",
+      "name": "크루즈 악셀 동기화",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.curve_slowdown",
+      "name": "커브 감속",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.nav_turn_slowdown",
+      "name": "내비 회전 감속",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.lane_change_speed",
+      "name": "차선 변경 속도 맞추기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.accelerator_sync_stock_shadow",
+      "name": "순정 ACC 동기화 진단",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "power.auto_power_off_minutes",
+      "name": "자동 전원 끄기",
+      "state": "supported",
+      "reason": null
+    },
+    {
+      "id": "cruise.openpilot_longitudinal",
+      "name": null,
+      "state": "supported",
+      "reason": null
+    }
+  ],
+  "models": {
+    "running": "none",
+    "modelV2Fresh": false,
+    "local": {
+      "name": null,
+      "state": "not_loaded"
+    },
+    "big": {
+      "name": null,
+      "state": "not_loaded"
+    }
+  }
+}
