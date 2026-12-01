@@ -13,6 +13,7 @@ from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requested
 from openpilot.kovapilot.hud.navigation import navigation_active
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
+from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, hold_available, hold_inputs
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
@@ -58,6 +59,8 @@ class Controls:
 
     self.LoC = LongControl(self.CP)
     self.VM = VehicleModel(self.CP)
+    # KOVA kova_hillhold_fix_1201: comma holds the standing car on a slope (kovapilot/longitudinal/standstill_hold.py)
+    self.standstill_hold = StandstillHold() if hold_available(self.CP) else None
     self.LaC: LatControl
     # KOVA: the angle request after the carcontroller's own low speed smoothing (None: the car does not smooth it)
     self.angle_command_filter = get_angle_command_filter(self.CP, DT_CTRL)
@@ -173,6 +176,12 @@ class Controls:
     if self.calibrated_pose is not None:
       CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
+    if self.standstill_hold is not None:
+      CC.kovaStandstillHold = self.standstill_hold.update(hold_inputs(
+        self.sm.logMonoTime['carState'], CS, CC,
+        stopping=self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.stopping,
+        has_lead=self.sm['longitudinalPlan'].hasLead,
+      ))
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
