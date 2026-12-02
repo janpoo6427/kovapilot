@@ -8,9 +8,11 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.structs import car
 
 from openpilot.kovapilot.engagement.pedal_resume import SOFT_HOLD_BRAKE_NS
-from openpilot.kovapilot.longitudinal.standstill_hold import (GAS_RELEASE_NS, GO_CONFIRM_NS, HOLD_MIN_PITCH_DEG,
-                                                              SOFT_ENGAGE_WINDOW_NS, StandstillHold, StandstillHoldInputs,
-                                                              hold_available, hold_inputs, pitch_deg)
+from openpilot.kovapilot.longitudinal.standstill_hold import (GAS_DEPTH, GAS_DEPTH_NS, GAS_RELEASE_NS, GO_CONFIRM_NS,
+                                                              HOLD_MIN_PITCH_DEG, HOLD_START_SPEED, REGRAB_BACK_SPEED,
+                                                              REGRAB_MAX_SPEED, SOFT_ENGAGE_WINDOW_NS, StandstillHold,
+                                                              StandstillHoldInputs, gas_depth_needed, hold_available,
+                                                              hold_inputs, pitch_deg)
 from openpilot.kovapilot.tests.test_pedal_resume import Driver
 
 FRAME_NS = 10_000_000
@@ -25,7 +27,7 @@ class Car:
     self.values = {"drive": True, "pitch_deg": UPHILL, "v_ego": 0.0, "a_ego": 0.0, "standstill": True,
                    "rolling_backward": False, "brake_pressed": False, "gas_pressed": False, "oem_hold": False,
                    "parking_brake": False, "enabled": False, "long_active": False, "stopping": False, "accel": 0.0,
-                   "has_lead": False}
+                   "has_lead": False, "gas": 0.0}
     self.values.update(kwargs)
 
   def step(self, **kwargs):
@@ -102,7 +104,8 @@ def test_accelerator_lets_go_after_the_drive_force_builds():
   assert all(car.frames(10))
   held = car.frames(GAS_RELEASE_NS // FRAME_NS + 1, gas_pressed=True)
   assert all(held[:-1]) and not held[-1]
-  # the driver keeps pressing: no new hold while the accelerator is pressed
+  # the driver keeps pressing: no new hold while the accelerator is pressed (standing, or rolling back slower than
+  # REGRAB_BACK_SPEED: see the hold-again tests below)
   assert not any(car.frames(50, gas_pressed=True, rolling_backward=True))
 
 
@@ -130,6 +133,167 @@ def test_no_timeout_for_long_stops():
   car = Car()
   assert all(car.frames(60_000))
   assert not car.step(parking_brake=True)
+
+
+# --- pedal depth lets go sooner (kova_holdrel_1202 decision 1 B, janpoo 12/02 14:40) ----------------------------------
+
+DEPTH_FRAMES = GAS_DEPTH_NS // FRAME_NS
+GAS_FRAMES = GAS_RELEASE_NS // FRAME_NS
+BANDS = ((HOLD_MIN_PITCH_DEG, GAS_DEPTH[0]), (2.9, GAS_DEPTH[0]), (3.0, GAS_DEPTH[1]), (5.9, GAS_DEPTH[1]),
+         (6.0, GAS_DEPTH[2]), (7.5, GAS_DEPTH[2]), (UPHILL, GAS_DEPTH[2]))
+RAW = {GAS_DEPTH[0]: 13, GAS_DEPTH[1]: 26, GAS_DEPTH[2]: 51}   # the plan's ACCELERATOR bytes (of 255) for 5 / 10 / 20 %
+
+
+def held_car(**kwargs):
+  car = Car(**kwargs)
+  assert all(car.frames(10))
+  return car
+
+
+def test_pedal_depth_bands():
+  # the plan's bands: gentle 1.5~3 degrees 5 %, middle 3~6 degrees 10 %, steep 6 degrees and up 20 %
+  for pitch, depth in BANDS:
+    assert gas_depth_needed(pitch) == depth, pitch
+  assert GAS_DEPTH == (0.05, 0.10, 0.20) and GAS_DEPTH_NS == 100_000_000
+
+
+def test_deep_pedal_lets_go_after_0_1_s():
+  for pitch, depth in BANDS:
+    for raw in (RAW[depth], 255):   # 13 / 26 / 51 of 255 (the ACCELERATOR byte), full
+      car = held_car(pitch_deg=pitch)
+      frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=raw / 255)
+      assert all(frames[:-1]) and not frames[-1], (pitch, raw)
+  # 7cb 72 (+7.5 degrees): 30 then 139 of 255 within 0.23 s -> lets go 0.1 s after the pedal passed 20 %
+  car = held_car(pitch_deg=7.5)
+  assert all(car.frames(5, gas_pressed=True, gas=30 / 255))
+  frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=139 / 255)
+  assert all(frames[:-1]) and not frames[-1]
+
+
+def test_light_press_waits_the_full_second():
+  for pitch, depth in BANDS:
+    car = held_car(pitch_deg=pitch)
+    raw = RAW[depth] - 1   # one step below the band's depth
+    frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=raw / 255)
+    assert all(frames[:-1]) and not frames[-1], (pitch, raw)
+  # 7c4 11 style touch (3 of 255) on an uphill: 1 s as before
+  car = held_car(pitch_deg=2.0)
+  frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=3 / 255)
+  assert all(frames[:-1]) and not frames[-1]
+
+
+def test_deep_pedal_too_short_does_not_let_go():
+  car = held_car(pitch_deg=7.5)
+  assert all(car.frames(DEPTH_FRAMES - 1, gas_pressed=True, gas=0.3))      # 0.09 s deep
+  assert all(car.frames(20, gas_pressed=True, gas=0.1))                    # then lighter than 20 %
+  frames = car.frames(GAS_FRAMES - DEPTH_FRAMES - 20 + 2, gas_pressed=True, gas=0.1)
+  assert all(frames[:-1]) and not frames[-1]                               # the full second from the first press
+  # deep again for 0.1 s within the second: lets go then
+  car = held_car(pitch_deg=7.5)
+  car.frames(DEPTH_FRAMES - 1, gas_pressed=True, gas=0.3)
+  car.frames(10, gas_pressed=True, gas=0.1)
+  frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3)
+  assert all(frames[:-1]) and not frames[-1]
+
+
+def test_depth_without_the_pedal_signal_waits_the_full_second():
+  # cars that do not report the pedal depth (carState.gas 0): 1 s as before
+  car = held_car(pitch_deg=7.5)
+  frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.0)
+  assert all(frames[:-1]) and not frames[-1]
+
+
+def test_soft_hold_flat_still_lets_go_at_once():
+  car = soft_car()
+  assert car.step(enabled=True, long_active=True, accel=0.8)
+  assert not car.step(gas_pressed=True, gas=1 / 255)
+
+
+# --- holding again when it rolls back after the accelerator release (decision 2 A) -------------------------------------
+
+def released_car(pitch=7.5):
+  car = held_car(pitch_deg=pitch)
+  frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3)
+  assert not frames[-1]
+  return car
+
+
+BACK = {"gas_pressed": True, "gas": 0.3, "standstill": False, "rolling_backward": True}
+
+
+def test_rolling_back_after_the_release_holds_once_more():
+  car = released_car()
+  assert not car.step(gas_pressed=True, gas=0.3)                             # standing, accelerator still pressed
+  assert not car.step(**BACK, v_ego=REGRAB_BACK_SPEED)                       # 0.05 m/s: not more than the limit
+  assert car.step(**BACK, v_ego=REGRAB_BACK_SPEED + 0.01)                    # rolls back faster: holds once more
+  # that launch lets go with the full second from the new hold (no pedal depth shortcut)
+  frames = car.frames(GAS_FRAMES, gas_pressed=True, gas=1.0, standstill=True, rolling_backward=False, v_ego=0.0)
+  assert all(frames[:-1]) and not frames[-1]
+  # rolling back again with the accelerator pressed: never a second time in the same launch (no judder)
+  assert not any(car.frames(100, **BACK, v_ego=0.2))
+
+
+def test_rolling_back_while_held_no_early_release_and_no_judder():
+  # 7ba segment 2 (+10.1 degrees, replay): the held car still rolled back 0.08 m/s at a 20 % pedal: no 0.1 s release
+  # (it would hold again the next frame), the full second as before, and no hold again after that release
+  car = held_car(pitch_deg=UPHILL)
+  frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.3, standstill=False, rolling_backward=True, v_ego=0.08)
+  assert all(frames[:-1]) and not frames[-1]
+  assert not any(car.frames(50, **BACK, v_ego=0.1))
+  # rolling back only slower than the limit: the pedal depth lets go as usual
+  car = held_car(pitch_deg=UPHILL)
+  frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3, rolling_backward=True, v_ego=REGRAB_BACK_SPEED)
+  assert all(frames[:-1]) and not frames[-1]
+
+
+def test_hold_again_after_the_full_second_too():
+  car = held_car(pitch_deg=2.0)
+  frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.02)
+  assert not frames[-1]
+  assert car.step(**BACK, v_ego=0.1)
+
+
+def test_hold_again_only_within_panda_limits_and_before_driving_off():
+  assert REGRAB_MAX_SPEED < 1.0   # panda HYUNDAI_CANFD_HOLD_MAX_SPEED
+  car = released_car()
+  assert not car.step(**BACK, v_ego=REGRAB_MAX_SPEED)                        # too fast for panda's hold limit
+  assert car.step(**BACK, v_ego=REGRAB_MAX_SPEED - 0.1)
+  # driven off (forwards HOLD_START_SPEED): a later roll back with the accelerator pressed is the driver's
+  car = released_car()
+  assert not any(car.frames(20, gas_pressed=True, gas=0.3, standstill=False, v_ego=HOLD_START_SPEED))
+  assert not any(car.frames(50, **BACK, v_ego=0.2))
+  # flat ground release (not an uphill): no hold again
+  car = soft_car()
+  assert car.step(enabled=True, long_active=True, accel=0.8)
+  assert not car.step(gas_pressed=True, gas=0.3)
+  assert not any(car.frames(50, **BACK, v_ego=0.2))
+
+
+def test_hold_again_hands_over_at_once():
+  for handoff in ({"brake_pressed": True}, {"drive": False}, {"oem_hold": True}, {"parking_brake": True}):
+    car = released_car()
+    assert car.step(**BACK, v_ego=0.2)
+    assert not car.step(**handoff), handoff
+    # and no hold again on the accelerator afterwards (the handoff ended the launch)
+    car.values.update({"brake_pressed": False, "drive": True, "oem_hold": False, "parking_brake": False})
+    assert not any(car.frames(30, **BACK, v_ego=0.2)), handoff
+  # the brake or a gear change before it rolls back also ends the launch
+  for handoff in ({"brake_pressed": True}, {"drive": False}):
+    car = released_car()
+    assert not car.step(gas_pressed=True, gas=0.3, **handoff)
+    assert not any(car.frames(30, **BACK, v_ego=0.2, brake_pressed=False, drive=True)), handoff
+
+
+def test_accelerator_release_ends_the_launch():
+  car = released_car()
+  assert car.step(**BACK, v_ego=0.2)
+  assert not car.frames(GAS_FRAMES, gas_pressed=True, gas=0.3, rolling_backward=False, standstill=True, v_ego=0.0)[-1]
+  # released: the normal hold (rolls back, neither pedal) as before, then a new launch with the pedal depth again
+  assert car.step(gas_pressed=False, gas=0.0, **{k: v for k, v in BACK.items() if not k.startswith("gas")}, v_ego=0.1)
+  assert all(car.frames(10, gas_pressed=False, gas=0.0, rolling_backward=False, standstill=True, v_ego=0.0))
+  frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3)
+  assert all(frames[:-1]) and not frames[-1]
+  assert car.step(**BACK, v_ego=0.2)   # and one hold again in this new launch
 
 
 # --- soft hold (decision 1 A, flat ground too) -----------------------------------------------------------------------
@@ -226,11 +390,12 @@ def test_hold_available_and_pitch():
 def test_hold_inputs_from_car_state_and_car_control():
   # controlsd's inputs from the cereal messages (the new carState fields come from opendbc's car.capnp)
   CS = car.CarState.new_message(gearShifter="drive", vEgo=0.1, aEgo=-0.3, standstill=False, kovaRollingBackward=True,
-                                brakePressed=False, gasPressed=False, brakeHoldActive=False, parkingBrake=False)
+                                brakePressed=False, gasPressed=False, brakeHoldActive=False, parkingBrake=False, kovaGasDepth=0.25)
   CC = car.CarControl.new_message(enabled=False, longActive=False)
   CC.orientationNED = [0.0, math.radians(UPHILL), 0.0]
   i = hold_inputs(123, CS, CC, stopping=False, has_lead=False)
   assert i.now_ns == 123 and i.drive and i.rolling_backward and not i.oem_hold and not i.parking_brake
+  assert math.isclose(i.gas, 0.25)
   assert math.isclose(i.pitch_deg, UPHILL, abs_tol=1e-4) and math.isclose(i.v_ego, 0.1, abs_tol=1e-6)  # float32 fields
   assert StandstillHold().update(i)
   CC.kovaStandstillHold = True
