@@ -2653,8 +2653,8 @@ struct KovaNavigation {
 
   enum Source {
     none @0;
-    carrotV2 @1;  # carrot modified TMAP, WebSocket v2 on TCP 7714
-    carrotLegacy @2;  # UDP 7706 JSON: cameras only, no guidance here
+    kovaNaviV2 @1;  # carrot modified TMAP, WebSocket v2 on TCP 7714
+    kovaNaviLegacy @2;  # UDP 7706 JSON: cameras only, no guidance here
   }
 }
 

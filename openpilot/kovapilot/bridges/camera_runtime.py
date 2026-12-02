@@ -17,7 +17,7 @@ MAX_MOTION_SAMPLE_GAP_NS = 250_000_000
 CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND = "camera", "bump", "road_limit"
 PROFILE_KEYS = {CAMERA_KIND: CAMERA_PROFILE_KEY, BUMP_KIND: SPEED_BUMP_PROFILE_KEY, ROAD_LIMIT_KIND: ROAD_LIMIT_PROFILE_KEY}
 ROAD_LIMIT_SOURCE = "road_limit"  # navigation/road_limit.py
-BUMP_EVENT_PREFIX = "bump-"  # carrot_link.EventTracker ids are kind-number
+BUMP_EVENT_PREFIX = "bump-"  # kova_navi_udp.EventTracker ids are kind-number
 
 
 def read_profile(params, key: str) -> int:

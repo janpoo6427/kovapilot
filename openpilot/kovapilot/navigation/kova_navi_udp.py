@@ -268,7 +268,7 @@ class EventTracker:
 
 
 @dataclass
-class CarrotApp:
+class KovaNaviApp:
   """State of the app connection: freshness, SDI freshness and the tracker."""
   tracker: EventTracker
   last_packet_ns: int | None = None

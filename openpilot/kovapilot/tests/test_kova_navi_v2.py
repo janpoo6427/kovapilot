@@ -5,13 +5,13 @@ import aiohttp
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
-from openpilot.kovapilot.navigation.carrot_link import lan_peer
-from openpilot.kovapilot.navigation.carrot_navi_v2 import (
+from openpilot.kovapilot.navigation.kova_navi_udp import lan_peer
+from openpilot.kovapilot.navigation.kova_navi_v2 import (
   CATALOG, ENABLED, ITEM_TIMEOUT_NS, PROTOCOL_VERSION, V2Receiver, build_manifest, parse_guide, road_limit_kph,
   sdi_values, stream_handle,
 )
-from openpilot.kovapilot.navigation.carrot_navi_v2_server import V2Server, create_app
-from openpilot.kovapilot.navigation.carrot_link import select_items
+from openpilot.kovapilot.navigation.kova_navi_v2_server import V2Server, create_app
+from openpilot.kovapilot.navigation.kova_navi_udp import select_items
 
 SEC = 1_000_000_000
 WIFI = ipaddress.IPv4Network("192.168.43.0/24")

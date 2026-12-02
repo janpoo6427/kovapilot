@@ -105,10 +105,10 @@ def hold_reasons(*, a_e2e: float, should_stop_e2e: bool, model, radar_state, cap
 
 def guidance_known(navigation) -> bool:
   """The navigation guidance the turn reason relies on: the WebSocket v2 app linked, guiding, on the route, with a
-  current guide point (navcamd drops it 4 s after the last guidance_current, carrot_navi_v2.ITEM_TIMEOUT_NS).
+  current guide point (navcamd drops it 4 s after the last guidance_current, kova_navi_v2.ITEM_TIMEOUT_NS).
   Not guiding, no app (or only the legacy UDP app), no guide point, off route, no message: no guidance."""
   try:
-    return (str(navigation.source) == "carrotV2" and bool(navigation.guidanceActive) and not navigation.offRoute and
+    return (str(navigation.source) == "kovaNaviV2" and bool(navigation.guidanceActive) and not navigation.offRoute and
             bool(navigation.current.valid))
   except AttributeError:
     return False

@@ -16,18 +16,18 @@ def reader(state):
 
 
 def test_app_source_is_navigation_info():
-  for source in ("carrotV2", "carrotLegacy"):
+  for source in ("kovaNaviV2", "kovaNaviLegacy"):
     assert navigation_active(reader({"source": source}), SEC, SEC + NAVIGATION_FRESH_NS)
   assert not navigation_active(reader({"source": "none"}), SEC, SEC)
 
 
 def test_vehicle_navigation_is_navigation_info():
   assert navigation_active(reader({"source": "none", "vehicleNaviValid": True}), SEC, SEC)
-  assert navigation_active(reader({"source": "carrotV2", "vehicleNaviValid": True}), SEC, SEC)
+  assert navigation_active(reader({"source": "kovaNaviV2", "vehicleNaviValid": True}), SEC, SEC)
 
 
 def test_stale_or_missing_message_is_no_navigation_info():
-  message = reader({"source": "carrotV2", "vehicleNaviValid": True})
+  message = reader({"source": "kovaNaviV2", "vehicleNaviValid": True})
   assert not navigation_active(message, SEC, SEC + NAVIGATION_FRESH_NS + 1)  # navcamd stopped
   assert not navigation_active(message, 0, SEC)  # never received
   assert not navigation_active(message, 2 * SEC, SEC)  # far newer than now: not trusted
@@ -75,7 +75,7 @@ def test_vehicle_cameras_still_follow_profiles():
 def test_message_just_after_the_car_state_counts():
   # kova_standby_1130 (rlog 000007b2): kovaNavigation logged a few ms after the carState of the same controls step turned
   # the engaged NAV icon gray for one frame (437 frames); now it counts, further ahead it still does not
-  message = reader({"source": "carrotV2"})
+  message = reader({"source": "kovaNaviV2"})
   for ahead in (1, 2_800_000, NAVIGATION_AHEAD_NS):
     assert navigation_active(message, SEC + ahead, SEC), ahead
   assert not navigation_active(message, SEC + NAVIGATION_AHEAD_NS + 1, SEC)

@@ -22,7 +22,7 @@ SEC = 1_000_000_000
 FRAME_NS = int(DT_MDL * SEC)
 
 
-def navigation(turn_type=12, distance=150.0, lanes=None, source="carrotV2", off_route=False):
+def navigation(turn_type=12, distance=150.0, lanes=None, source="kovaNaviV2", off_route=False):
   current = SimpleNamespace(valid=turn_type is not None, turnType=-1 if turn_type is None else turn_type, distanceM=distance)
   count, lane = lanes if lanes is not None else (0, 0)
   return SimpleNamespace(source=source, offRoute=off_route, current=current, laneValid=lanes is not None, laneCount=count,
@@ -188,7 +188,7 @@ def test_turn_signal_stops_at_once(change):
   elif change == "nav_off_route":
     w.nav.offRoute = True
   elif change == "nav_legacy":
-    w.nav.source = "carrotLegacy"
+    w.nav.source = "kovaNaviLegacy"
   elif change == "gear":
     w.cs.gearShifter = "neutral"
   elif change == "lat_off":
@@ -394,7 +394,7 @@ def test_lane_position_reading():
   assert nav_lane(navigation(lanes=(3, 1)), 0, now) is None  # never received
   assert nav_lane(navigation(lanes=None), now, now) is None
   assert nav_lane(navigation(lanes=(3, 0)), now, now) is None and nav_lane(navigation(lanes=(3, 4)), now, now) is None
-  assert nav_lane(navigation(lanes=(3, 1), source="carrotLegacy"), now, now) is None
+  assert nav_lane(navigation(lanes=(3, 1), source="kovaNaviLegacy"), now, now) is None
   assert nav_edge((3, 1), LCD.left) and not nav_edge((3, 1), LCD.right)
   assert nav_edge((3, 3), LCD.right) and not nav_edge((3, 3), LCD.left)
   assert nav_edge((1, 1), LCD.left) and nav_edge((1, 1), LCD.right)

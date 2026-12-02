@@ -223,8 +223,8 @@
         "en": "Lane centering"
       },
       "description": {
-        "ko": "조향(openpilot, 크루즈가 꺼진 항시 조향 포함) 중 모델 경로에 차로 가운데 쪽으로 작은 보정을 더합니다(carrot의 레인리스 가운데 보정 100%와 같음). 시속 30 km 이상에서 양쪽 차선이 잘 보이고 폭이 2.6~4.3 m일 때만, 곧은 길에서는 옆 가속 0.15 m/s²까지, 커브에서는 커브가 셀수록 조금 더(옆 가속 1 m/s²마다 0.15씩) 1초에 걸쳐 천천히 들어가고 0.5초에 걸쳐 빠집니다. 핸들을 직접 돌리는 동안과 놓은 뒤 1초, 방향지시등·차선 변경(대기 포함)·자동 차선 변경·취소 뒤 복귀·내비 회전 방향지시등 동안과 끝난 뒤 2초, 급한 커브(반경 50~80 m보다 급함), 차선이 갑자기 옮겨 보일 때(1초)에는 보정하지 않습니다. 차가 이미 차로 가운데보다 왼쪽(중앙선 쪽)이나 커브 바깥쪽에 있으면 그쪽으로는 더 당기지 않고(그 순간 0), 가운데로 돌아오는 쪽 보정만 합니다. 조향 중 계기판 LKA 아이콘은 보정이 1초 넘게 들어가면 초록, 1초 넘게 쉬면 회색입니다. 바로 적용됩니다(1초 안).",
-        "en": "While openpilot steers (also always-on steering without cruise), adds a small correction toward the lane centre to the model path (like carrot laneless centering at 100%). Only above 30 km/h with both lane lines seen and 2.6-4.3 m apart; up to 0.15 m/s² of lateral acceleration on a straight road and a little more the firmer the curve (0.15 per 1 m/s²), ramping in over 1 s and out over 0.5 s. Not while you steer and 1 s after, not with the turn signal, a lane change (also waiting), an automatic lane change, the return after a cancel or a navigation turn signal and 2 s after, not in sharp curves (tighter than a 50-80 m radius) and not for 1 s after the lane lines jump. With the car already left of the lane centre (the centre line side) or on the outside of a curve it never pulls further that way (0 at once), only back toward the centre. While steering the cluster LKA icon is green after the correction acted for more than 1 s and gray after it rested for more than 1 s. Applies at once (within 1 s)."
+        "ko": "조향(openpilot, 크루즈가 꺼진 항시 조향 포함) 중 모델 경로에 차로 가운데 쪽으로 작은 보정을 더합니다. 시속 30 km 이상에서 양쪽 차선이 잘 보이고 폭이 2.6~4.3 m일 때만, 곧은 길에서는 옆 가속 0.15 m/s²까지, 커브에서는 커브가 셀수록 조금 더(옆 가속 1 m/s²마다 0.15씩) 1초에 걸쳐 천천히 들어가고 0.5초에 걸쳐 빠집니다. 핸들을 직접 돌리는 동안과 놓은 뒤 1초, 방향지시등·차선 변경(대기 포함)·자동 차선 변경·취소 뒤 복귀·내비 회전 방향지시등 동안과 끝난 뒤 2초, 급한 커브(반경 50~80 m보다 급함), 차선이 갑자기 옮겨 보일 때(1초)에는 보정하지 않습니다. 차가 이미 차로 가운데보다 왼쪽(중앙선 쪽)이나 커브 바깥쪽에 있으면 그쪽으로는 더 당기지 않고(그 순간 0), 가운데로 돌아오는 쪽 보정만 합니다. 조향 중 계기판 LKA 아이콘은 보정이 1초 넘게 들어가면 초록, 1초 넘게 쉬면 회색입니다. 바로 적용됩니다(1초 안).",
+        "en": "While openpilot steers (also always-on steering without cruise), adds a small correction toward the lane centre to the model path. Only above 30 km/h with both lane lines seen and 2.6-4.3 m apart; up to 0.15 m/s² of lateral acceleration on a straight road and a little more the firmer the curve (0.15 per 1 m/s²), ramping in over 1 s and out over 0.5 s. Not while you steer and 1 s after, not with the turn signal, a lane change (also waiting), an automatic lane change, the return after a cancel or a navigation turn signal and 2 s after, not in sharp curves (tighter than a 50-80 m radius) and not for 1 s after the lane lines jump. With the car already left of the lane centre (the centre line side) or on the outside of a curve it never pulls further that way (0 at once), only back toward the centre. While steering the cluster LKA icon is green after the correction acted for more than 1 s and gray after it rested for more than 1 s. Applies at once (within 1 s)."
       },
       "access": "readWrite",
       "risk": "control",
@@ -245,8 +245,8 @@
       "defaultValue": 1,
       "title": {"ko": "차선 변경", "en": "Lane change"},
       "description": {
-        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 1초(레이더가 없거나 레이더 오류인 차는 2초) 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동은 내비(Carrot 링크)가 맨 왼쪽(맨 오른쪽) 차선이라고 알려 주면 그쪽으로는 시작하지 않습니다(화면에 '끝 차선' 표시, 내비 차선 정보가 없거나 2초 넘게 끊기면 카메라·레이더 판단만). 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
-        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 1 s (2 s on cars without radar or with a radar fault), the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. Automatic does not start towards the side where navigation (Carrot link) reports the leftmost (rightmost) lane (shown as 'Outermost Lane'; without lane info or with none for 2 s, the camera and radar checks only). An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
+        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 1초(레이더가 없거나 레이더 오류인 차는 2초) 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동은 연결된 내비 앱(TMAP)이 맨 왼쪽(맨 오른쪽) 차선이라고 알려 주면 그쪽으로는 시작하지 않습니다(화면에 '끝 차선' 표시, 내비 차선 정보가 없거나 2초 넘게 끊기면 카메라·레이더 판단만). 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
+        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 1 s (2 s on cars without radar or with a radar fault), the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. Automatic does not start towards the side where the connected navigation app (TMAP) reports the leftmost (rightmost) lane (shown as 'Outermost Lane'; without lane info or with none for 2 s, the camera and radar checks only). An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
       },
       "access": "readWrite",
       "risk": "control",
@@ -267,8 +267,8 @@
       "defaultValue": 0,
       "title": {"ko": "자동 방향지시등", "en": "Automatic turn signal"},
       "description": {
-        "ko": "내비 회전·분기: 내비(Carrot 링크)가 좌·우회전, 갈림길, 진출로를 안내하면 그 지점 100 m 안에서 그쪽 방향지시등을 켜고, 다 돌아 핸들이 20도 안으로 오거나 그 지점을 30 m 지나면 끕니다(맨 끝 차선이어도 켭니다). 이 방향지시등으로는 차선을 바꾸지 않습니다. 내비 회전·분기 + 차선 변경: 그에 더해 openpilot이 실제로 차선을 옮기기 시작할 때 켜고 끝나면 끕니다. 조향(openpilot)이 켜져 있고 D일 때만 켜며, 운전자가 방향지시등 레버를 건드리거나 반대쪽 방향지시등, 크루즈 취소, 내비 끊김이면 바로 끕니다. 차가 방향지시등을 켤 수 있는 차량(현대·기아 CAN-FD 카메라 SCC 중 주차 보조 SPAS 신호가 있는 차)에서만 동작합니다. 켜기는 다음 시동부터, 끄기는 바로 적용됩니다.",
-        "en": "Navigation turns and forks: when navigation (Carrot link) announces a left or right turn, a fork or an exit, the turn signal on that side comes on within 100 m of that point and goes off when the wheel is back within 20 degrees after the turn or 30 m past the point (also in the outermost lane). This turn signal does not change lanes. Navigation turns, forks and lane changes: also on while openpilot actually moves into the next lane, off when it is done. Only with openpilot steering and in Drive; off at once when the driver touches the turn signal stalk, on the other turn signal, cruise cancel or lost navigation. Works only on vehicles whose turn signal openpilot can turn on (Hyundai and Kia CAN-FD with camera SCC and the parking assist SPAS frames). Turning it on applies from the next start, turning it off at once."
+        "ko": "내비 회전·분기: 연결된 내비 앱(TMAP)이 좌·우회전, 갈림길, 진출로를 안내하면 그 지점 100 m 안에서 그쪽 방향지시등을 켜고, 다 돌아 핸들이 20도 안으로 오거나 그 지점을 30 m 지나면 끕니다(맨 끝 차선이어도 켭니다). 이 방향지시등으로는 차선을 바꾸지 않습니다. 내비 회전·분기 + 차선 변경: 그에 더해 openpilot이 실제로 차선을 옮기기 시작할 때 켜고 끝나면 끕니다. 조향(openpilot)이 켜져 있고 D일 때만 켜며, 운전자가 방향지시등 레버를 건드리거나 반대쪽 방향지시등, 크루즈 취소, 내비 끊김이면 바로 끕니다. 차가 방향지시등을 켤 수 있는 차량(현대·기아 CAN-FD 카메라 SCC 중 주차 보조 SPAS 신호가 있는 차)에서만 동작합니다. 켜기는 다음 시동부터, 끄기는 바로 적용됩니다.",
+        "en": "Navigation turns and forks: when the connected navigation app (TMAP) announces a left or right turn, a fork or an exit, the turn signal on that side comes on within 100 m of that point and goes off when the wheel is back within 20 degrees after the turn or 30 m past the point (also in the outermost lane). This turn signal does not change lanes. Navigation turns, forks and lane changes: also on while openpilot actually moves into the next lane, off when it is done. Only with openpilot steering and in Drive; off at once when the driver touches the turn signal stalk, on the other turn signal, cruise cancel or lost navigation. Works only on vehicles whose turn signal openpilot can turn on (Hyundai and Kia CAN-FD with camera SCC and the parking assist SPAS frames). Turning it on applies from the next start, turning it off at once."
       },
       "access": "readWrite",
       "risk": "control",
@@ -345,8 +345,8 @@
       "defaultValue": 0,
       "title": {"ko": "도로 제한속도 프로필", "en": "Road speed limit profile"},
       "description": {
-        "ko": "도로 제한속도가 크루즈 설정속도보다 낮으면 그 속도로 줄이고, 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 순정 내비나 Carrot 링크의 지금 제한속도를 씁니다.",
-        "en": "Slows to the road speed limit when it is below your cruise set speed and selects how quickly to resume when the limit rises or ends. Uses the current limit from the stock navigation or the Carrot link."
+        "ko": "도로 제한속도가 크루즈 설정속도보다 낮으면 그 속도로 줄이고, 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다.",
+        "en": "Slows to the road speed limit when it is below your cruise set speed and selects how quickly to resume when the limit rises or ends. Uses the current limit from the stock navigation or the connected navigation app (TMAP)."
       },
       "access": "readWrite",
       "risk": "control",
@@ -374,8 +374,8 @@
       "defaultValue": 0,
       "title": {"ko": "과속방지턱 감속 프로필", "en": "Speed bump profile"},
       "description": {
-        "ko": "과속방지턱 앞 35km/h 도달 지점과 지난 뒤 복귀 성향을 설정합니다. Carrot 링크 내비 안내만 쓰고 고속도로에서는 쓰지 않습니다.",
-        "en": "Selects where to reach 35 km/h before a speed bump and how quickly to resume after it. Uses Carrot link guidance only, not on motorways."
+        "ko": "과속방지턱 앞 35km/h 도달 지점과 지난 뒤 복귀 성향을 설정합니다. 연결된 내비 앱(TMAP) 안내만 쓰고 고속도로에서는 쓰지 않습니다.",
+        "en": "Selects where to reach 35 km/h before a speed bump and how quickly to resume after it. Uses guidance from the connected navigation app (TMAP) only, not on motorways."
       },
       "access": "readWrite",
       "risk": "control",
@@ -491,8 +491,8 @@
       "defaultValue": 0,
       "title": {"ko": "내비 회전 감속", "en": "Navigation turn slowdown"},
       "description": {
-        "ko": "오픈파일럿이 속도를 제어할 때 Carrot 링크 내비 안내의 좌·우회전, 유턴, 회전교차로 앞에서 감속하고, 지나면 크루즈 설정속도 쪽으로 돌아옵니다. 설정은 P에 두고 완전히 정차하면 반영돼요.",
-        "en": "When openpilot controls speed, it slows before left and right turns, U-turns and roundabouts in the Carrot link guidance and returns toward your cruise set speed after them. Changes apply while stopped in Park."
+        "ko": "오픈파일럿이 속도를 제어할 때 연결된 내비 앱(TMAP) 안내의 좌·우회전, 유턴, 회전교차로 앞에서 감속하고, 지나면 크루즈 설정속도 쪽으로 돌아옵니다. 설정은 P에 두고 완전히 정차하면 반영돼요.",
+        "en": "When openpilot controls speed, it slows before left and right turns, U-turns and roundabouts in the guidance from the connected navigation app (TMAP) and returns toward your cruise set speed after them. Changes apply while stopped in Park."
       },
       "access": "readWrite",
       "risk": "control",

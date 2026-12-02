@@ -4,8 +4,8 @@ import json
 import pytest
 
 from openpilot.kovapilot.navigation.camera_input import CameraInput
-from openpilot.kovapilot.navigation.carrot_link import (
-  APP_TIMEOUT_NS, BUMP_SPEED_KPH, MAX_PACKET_BYTES, REAR_CAMERA_HOLD_M, CarrotApp, EventTracker, advertisement,
+from openpilot.kovapilot.navigation.kova_navi_udp import (
+  APP_TIMEOUT_NS, BUMP_SPEED_KPH, MAX_PACKET_BYTES, REAR_CAMERA_HOLD_M, KovaNaviApp, EventTracker, advertisement,
   lan_peer, parse_packet,
 )
 
@@ -24,8 +24,8 @@ def packet(**values) -> bytes:
   return json.dumps(document).encode()
 
 
-def app() -> CarrotApp:
-  return CarrotApp(EventTracker("carrot_app", "s1"))
+def app() -> KovaNaviApp:
+  return KovaNaviApp(EventTracker("kova_navi_app", "s1"))
 
 
 def inputs(events, received_ns):

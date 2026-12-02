@@ -17,6 +17,9 @@ _MANEUVERS = {
   **dict.fromkeys((51, 52, 53, 54, 55), "straight"),
 }
 NAVIGATION_FRESH_NS = 1_000_000_000  # navcamd publishes kovaNavigation at 5 Hz
+# KovaLink reads navigation.source by these words (road_scene.dart NavigationSource); kovaNavigation names them
+# kovaNaviV2 / kovaNaviLegacy since kova_rename_1202 (janpoo 2026-12-02 2B), the words sent stay byte for byte.
+KOVALINK_SOURCES = {"kovaNaviV2": "carrotV2", "kovaNaviLegacy": "carrotLegacy"}
 SETTING_KEY = "steering.lane_change_mode"
 # setting: the old on / off field for apps before the three modes (on = automatic); mode: the setting itself
 LEGACY_SETTING = {2: "on", 1: "off", 0: "off"}
@@ -39,11 +42,11 @@ def navigation_fields(navigation, now_ns: int) -> dict:
   try:
     source = str(navigation.source)
     received = int(navigation.lastReceivedMonoTime)
-    status = {"source": source if source in ("carrotV2", "carrotLegacy") else "none",
+    status = {"source": KOVALINK_SOURCES.get(source, "none"),
               "appVersion": str(navigation.appVersion) or None,
               "lastReceivedAgeMs": (now_ns - received) // 1_000_000 if 0 < received <= now_ns else None}
     fields = {"navigation": status}
-    if source != "carrotV2":
+    if source != "kovaNaviV2":
       return fields
     status.update(guidanceActive=bool(navigation.guidanceActive), offRoute=bool(navigation.offRoute))
     if 10 <= navigation.roadLimitKph <= 200:

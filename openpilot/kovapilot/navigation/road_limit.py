@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_PROFILE_KEY
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2, speed_ramp
-from openpilot.kovapilot.navigation.carrot_link import MAX_LIMIT_KPH, MIN_LIMIT_KPH
+from openpilot.kovapilot.navigation.kova_navi_udp import MAX_LIMIT_KPH, MIN_LIMIT_KPH
 from openpilot.kovapilot.navigation.vehicle_navi import CAMERA_DISTANCE_TIME_S, PASSED_REPORT_NS
 
 

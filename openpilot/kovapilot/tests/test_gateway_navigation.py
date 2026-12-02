@@ -42,7 +42,7 @@ def test_without_the_v2_app_only_the_connection_is_reported():
   nav = NavCamera(None, session="s")
   assert navigation_fields(navigation_reader(nav.navigation(SEC)), SEC) == {
     "navigation": {"source": "none", "appVersion": None, "lastReceivedAgeMs": None}}
-  legacy = navigation_reader({"source": "carrotLegacy", "lastReceivedMonoTime": SEC})
+  legacy = navigation_reader({"source": "kovaNaviLegacy", "lastReceivedMonoTime": SEC})
   assert navigation_fields(legacy, 2 * SEC) == {
     "navigation": {"source": "carrotLegacy", "appVersion": None, "lastReceivedAgeMs": 1000}}
   assert navigation_fields(None, SEC) == {}  # display only: never raises

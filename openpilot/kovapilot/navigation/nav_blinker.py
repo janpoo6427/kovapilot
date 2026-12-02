@@ -84,7 +84,7 @@ class Guidance:
 def navigation_live(navigation, received_ns: int, now_ns: int) -> bool:
   # received_ns is the message's logMonoTime: never later than now in modeld (a replay may order it a few ms after)
   try:
-    return (str(navigation.source) == "carrotV2" and not navigation.offRoute and received_ns > 0 and
+    return (str(navigation.source) == "kovaNaviV2" and not navigation.offRoute and received_ns > 0 and
             now_ns - received_ns <= NAVIGATION_TIMEOUT_NS)
   except (AttributeError, TypeError):
     return False
@@ -94,7 +94,7 @@ def guidance_from_navigation(navigation) -> Guidance | None:
   """Turn, fork or exit guidance from kovaNavigation (the current guide distance there follows wheel distance between
   reports); None for anything else."""
   try:
-    if str(navigation.source) != "carrotV2" or navigation.offRoute or not navigation.current.valid:
+    if str(navigation.source) != "kovaNaviV2" or navigation.offRoute or not navigation.current.valid:
       return None
     turn_type = int(navigation.current.turnType)
     side = TURN_TYPES.get(turn_type)
@@ -107,7 +107,7 @@ def guidance_from_navigation(navigation) -> Guidance | None:
 
 
 def nav_lane(navigation, received_ns: int, now_ns: int) -> tuple[int, int] | None:
-  """(lane count, current lane, 1 the leftmost) while navcamd reports fresh lane info (carrot_navi_v2 LANE_TIMEOUT_NS and
+  """(lane count, current lane, 1 the leftmost) while navcamd reports fresh lane info (kova_navi_v2 LANE_TIMEOUT_NS and
   the message itself within NAVIGATION_TIMEOUT_NS); None otherwise."""
   try:
     if not navigation_live(navigation, received_ns, now_ns) or not navigation.laneValid:

@@ -1,15 +1,15 @@
 """Cluster NAV icon: whether navigation info is being received (hudControl.navigationActive).
 
 Navigation info is the car navigation road info (kovaNavigation.vehicleNaviValid: a speed limit or camera within
-1 s, vehicle_navi.SIGNAL_TIMEOUT_NS) or a navigation app reporting to navcamd (kovaNavigation.source carrotV2 or
-carrotLegacy: a packet within 4 s, carrot_link.APP_TIMEOUT_NS). kovaNavigation itself comes every 200 ms; older than
+1 s, vehicle_navi.SIGNAL_TIMEOUT_NS) or a navigation app reporting to navcamd (kovaNavigation.source kovaNaviV2 or
+kovaNaviLegacy: a packet within 4 s, kova_navi_udp.APP_TIMEOUT_NS). kovaNavigation itself comes every 200 ms; older than
 1 s (navcamd stopped) counts as none. opendbc shows the NAV icon green only while openpilot longitudinal is engaged.
 """
 
 NAVIGATION_FRESH_NS = 1_000_000_000
 # a kovaNavigation logged this much after the carState of the same controls step still counts (controlsd runs at 100 Hz)
 NAVIGATION_AHEAD_NS = 100_000_000
-APP_SOURCES = ("carrotV2", "carrotLegacy")
+APP_SOURCES = ("kovaNaviV2", "kovaNaviLegacy")
 
 
 def navigation_active(navigation, navigation_mono_ns: int, now_ns: int) -> bool:

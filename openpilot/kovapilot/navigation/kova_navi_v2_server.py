@@ -12,7 +12,7 @@ import threading
 import time
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.kovapilot.navigation.carrot_navi_v2 import MAX_MESSAGE_BYTES, PORT, V2Receiver, protocol_error
+from openpilot.kovapilot.navigation.kova_navi_v2 import MAX_MESSAGE_BYTES, PORT, V2Receiver, protocol_error
 
 CONTROL_PATH = "/api/navi/ws/v2/control/{version}"
 JSON_PATH = "/api/navi/ws/v2/json/{session_id}/{name}"

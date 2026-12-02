@@ -180,11 +180,11 @@ class TestEstimatedDistanceCamera(unittest.TestCase):
     plain = CameraRuntime(3, decel_limit_mps2=0.5, jerk_limit_mps3=0.6, response_time_s=1.2)
     live = self.live(3)
     for runtime in (plain, live):
-      runtime.update(sourced_event(1, 900.0, "carrot_app"))
+      runtime.update(sourced_event(1, 900.0, "kova_navi_app"))
       self.assertIsNone(runtime.speed_cap(100_000_000, 27.8, 30.0))
       self.assertIsNone(runtime.cap_decel_mps2)
       self.assertFalse(runtime.policy.approaches["one"].estimated_distance)
-      runtime.update(sourced_event(2, 400.0, "carrot_app"))
+      runtime.update(sourced_event(2, 400.0, "kova_navi_app"))
     caps = [runtime.speed_cap(200_000_000, 27.8, 30.0) for runtime in (plain, live)]
     self.assertIsNotNone(caps[0])
     self.assertEqual(caps[0], caps[1])

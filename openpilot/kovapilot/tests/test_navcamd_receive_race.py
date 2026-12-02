@@ -4,7 +4,7 @@ The v2 server thread stamps items while navcamd steps; in segments 16-17 lastRec
 step time, the step saw no app, and the road limit was reported passed and started again as a new event every 20-60 s.
 
 KOVA: 받은 시각이 단계 시각보다 조금 늦어도(서버 스레드 경합) 앱이 끊긴 것으로 보지 않음 → 도로 제한이 지금 것 하나만 감."""
-from openpilot.kovapilot.navigation.carrot_navi_v2 import RECEIVED_AHEAD_NS, received_within
+from openpilot.kovapilot.navigation.kova_navi_v2 import RECEIVED_AHEAD_NS, received_within
 from openpilot.kovapilot.navigation.navcamd import NavCamera
 from openpilot.kovapilot.tests.test_navcamd_v2 import App, SEC
 
@@ -36,7 +36,7 @@ def test_road_limit_stays_one_event_when_an_item_arrives_during_the_step():
     events = road(nav.step(now))
     assert events == [("road-1", "present", 60)], (i, events)
     assert nav.v2_live
-  assert nav.navigation(now)["source"] == "carrotV2"
+  assert nav.navigation(now)["source"] == "kovaNaviV2"
 
 
 def test_road_limit_still_ends_when_the_app_stops():

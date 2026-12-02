@@ -23,7 +23,7 @@ from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.longitudinal.curve_slowdown import DECEL_MPS2, JERK_MPS3, LATERAL_ACCEL_MPS2, CurveLimits
 from openpilot.kovapilot.longitudinal.nav_turn import TURN_RADIUS_M, TURN_SAFE_S, estimate_turns, turn_points, turn_speed
 from openpilot.kovapilot.navigation.camera_profile import RECOVERY_ACCEL_MPS2, STOCK_NAVI_DECEL_MPS2
-from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot
+from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot
 from openpilot.kovapilot.navigation.navcamd import NavCamera, camera_message
 from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
 from openpilot.kovapilot.navigation.vehicle_navi import CAMERA_DISTANCE_TIME_S, HDA_INFO_4A3_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE
@@ -160,12 +160,12 @@ def batch(*rows, mono=SEC):
 
 
 def test_each_kind_follows_its_own_runtime():
-  assert camera_event_kind("carrot_app", "camera-1") == CAMERA_KIND
-  assert camera_event_kind("carrot_app", "section-2") == CAMERA_KIND
+  assert camera_event_kind("kova_navi_app", "camera-1") == CAMERA_KIND
+  assert camera_event_kind("kova_navi_app", "section-2") == CAMERA_KIND
   assert camera_event_kind(VEHICLE_SOURCE, "car-1") == CAMERA_KIND
-  assert camera_event_kind("carrot_app", "bump-3") == BUMP_KIND
+  assert camera_event_kind("kova_navi_app", "bump-3") == BUMP_KIND
   assert camera_event_kind(ROAD_LIMIT_SOURCE, "road-1") == ROAD_LIMIT_KIND
-  event = batch(("carrot_app", "camera-1", 300.0, 16.7), ("carrot_app", "bump-2", 200.0, 9.72),
+  event = batch(("kova_navi_app", "camera-1", 300.0, 16.7), ("kova_navi_app", "bump-2", 200.0, 9.72),
                 (VEHICLE_SOURCE, "car-1", 360.0, 16.7), (ROAD_LIMIT_SOURCE, "road-1", 300.0, 13.9))
   seen = {}
   for kind in (CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND, None):
@@ -383,7 +383,7 @@ def guide(turn_type=-1, distance=0.0):
   return SimpleNamespace(valid=turn_type >= 0, turnType=turn_type, distanceM=distance)
 
 
-def navigation(current=None, following=None, *, source="carrotV2", active=True, off_route=False):
+def navigation(current=None, following=None, *, source="kovaNaviV2", active=True, off_route=False):
   return SimpleNamespace(source=source, guidanceActive=active, offRoute=off_route, current=current or guide(),
                          next=following or guide())
 

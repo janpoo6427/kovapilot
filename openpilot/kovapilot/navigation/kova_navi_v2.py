@@ -7,14 +7,14 @@ carrot_navi.py). Only the JSON items used here are enabled; every image and the 
 render stay disabled, so the app sends no pictures.
 
 The protocol has no authentication: like UDP 7706, only private peers on the Wi-Fi
-subnet of the comma are accepted (carrot_link.lan_peer). This module is the protocol
-state; the aiohttp server lives in carrot_navi_v2_server.py.
+subnet of the comma are accepted (kova_navi_udp.lan_peer). This module is the protocol
+state; the aiohttp server lives in kova_navi_v2_server.py.
 """
 from dataclasses import dataclass, field
 import secrets
 import threading
 
-from openpilot.kovapilot.navigation.carrot_link import SDI_DEFAULTS, SdiItem, _integer, select_items
+from openpilot.kovapilot.navigation.kova_navi_udp import SDI_DEFAULTS, SdiItem, _integer, select_items
 
 
 PORT = 7714

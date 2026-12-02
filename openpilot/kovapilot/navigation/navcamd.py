@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Local navigation input: carrot-compatible app on Wi-Fi + stock navigation CAN.
 
-The app (carrot modified TMAP) speaks WebSocket v2 on TCP 7714 (carrot_navi_v2) or the legacy
-UDP 7706 JSON (carrot_link); both find the comma from the UDP 7705 advertisement and are
+The app (carrot modified TMAP) speaks WebSocket v2 on TCP 7714 (kova_navi_v2) or the legacy
+UDP 7706 JSON (kova_navi_udp); both find the comma from the UDP 7705 advertisement and are
 accepted only from the Wi-Fi subnet. When both report, v2 is followed.
 
 Publishes kovaCameraEvents for plannerd when plannerd consumes them this drive (openpilot
@@ -22,10 +22,10 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
                                                       read_profiles)
-from openpilot.kovapilot.navigation.carrot_link import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
-                                                       SDI_TIMEOUT_NS, CarrotApp, EventTracker, advertisement, lan_peer)
-from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot, V2Receiver, received_within
-from openpilot.kovapilot.navigation.carrot_navi_v2_server import V2Server
+from openpilot.kovapilot.navigation.kova_navi_udp import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
+                                                         SDI_TIMEOUT_NS, KovaNaviApp, EventTracker, advertisement, lan_peer)
+from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot, V2Receiver, received_within
+from openpilot.kovapilot.navigation.kova_navi_v2_server import V2Server
 from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE, \
   VehicleCameraTracker, decode_hda_info_4a3, decode_navi_hu
@@ -60,7 +60,7 @@ class NavCamera:
     session = session or secrets.token_hex(6)
     # UDP 7706 and WebSocket v2 describe the same app; they share one tracker so a camera
     # keeps its event id when the app switches protocol.
-    self.app = CarrotApp(EventTracker("carrot_app", session))
+    self.app = KovaNaviApp(EventTracker("kova_navi_app", session))
     self.v2 = v2 if v2 is not None else V2Receiver()
     self.v2_live = False
     self.v2_speed_ns: int | None = None  # reception time of the last speed item observed
@@ -169,7 +169,7 @@ class NavCamera:
     snapshot = self.snapshot
     legacy = self.app.connected(now_ns)
     received = [t for t in (snapshot.last_received_ns, self.app.last_packet_ns) if t is not None]
-    state = {"source": "carrotV2" if self.v2_live else ("carrotLegacy" if legacy else "none"),
+    state = {"source": "kovaNaviV2" if self.v2_live else ("kovaNaviLegacy" if legacy else "none"),
              "lastReceivedMonoTime": max(received) if received else 0}
     if self.vehicle_valid:
       state["vehicleNaviValid"] = True  # schema default false
@@ -185,7 +185,7 @@ class NavCamera:
       next=_guide(following, float(following.distance_m)),
     )
     if snapshot.lane_count:
-      # lane_current within 2 s (carrot_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
+      # lane_current within 2 s (kova_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
       state.update(laneValid=True, laneCount=snapshot.lane_count, currentLane=snapshot.current_lane)
     # the next traffic signal and junction while the app shows them, counted down like the guide point; schema default -1
     for name, key, distance in (("signal", "trafficSignalDistanceM", snapshot.signal_distance_m),

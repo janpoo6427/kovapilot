@@ -2,10 +2,10 @@ import ipaddress
 import json
 
 import openpilot.cereal.messaging as messaging
-from openpilot.kovapilot.navigation.carrot_navi_v2 import ITEM_TIMEOUT_NS, stream_handle
+from openpilot.kovapilot.navigation.kova_navi_v2 import ITEM_TIMEOUT_NS, stream_handle
 from openpilot.kovapilot.navigation.navcamd import NavCamera, navigation_message
 from openpilot.kovapilot.navigation.vehicle_navi import NaviWarning
-from openpilot.kovapilot.tests.test_carrot_navi_v2 import envelope, requirements
+from openpilot.kovapilot.tests.test_kova_navi_v2 import envelope, requirements
 
 SEC = 1_000_000_000
 WIFI = ipaddress.IPv4Network("192.168.43.0/24")
@@ -37,7 +37,7 @@ def legacy(**values):
   return json.dumps({"nRoadLimitSpeed": 60, "roadcate": 6, **values}).encode()
 
 
-def present(events, source="carrot_app"):
+def present(events, source="kova_navi_app"):
   return [(e["state"], round(e["distanceM"]), round(e["targetMps"] * 3.6)) for e in events if e["source"] == source]
 
 
@@ -64,14 +64,14 @@ def test_v2_wins_over_udp_7706_and_7706_takes_over_when_v2_stops():
   nav.step(0)
   assert nav.receive(legacy(nSdiType=1, nSdiSpeedLimit=80, nSdiDist=900), PHONE, SEC // 10, WIFI) == "accepted"
   assert present(nav.step(SEC // 10)) == [("present", 400, 60)]  # the 7706 camera is not followed twice
-  assert nav.navigation(SEC // 10)["source"] == "carrotV2"
+  assert nav.navigation(SEC // 10)["source"] == "kovaNaviV2"
   # v2 goes quiet: after the app timeout, 7706 is followed again
   later = 5 * SEC
   nav.step(later)
   assert not nav.v2_live
   nav.receive(legacy(nSdiType=1, nSdiSpeedLimit=80, nSdiDist=900), PHONE, later, WIFI)
   assert ("present", 900, 80) in present(nav.step(later + SEC // 10))
-  assert nav.navigation(later + SEC // 10)["source"] == "carrotLegacy"
+  assert nav.navigation(later + SEC // 10)["source"] == "kovaNaviLegacy"
 
 
 def test_stock_navigation_warning_waits_while_the_v2_app_reports():
@@ -99,7 +99,7 @@ def test_navigation_state_turn_by_turn_and_route():
   nav.update_speed(SEC + SEC // 5, 25.0)
   nav.step(SEC + SEC // 5)
   state = nav.navigation(SEC + SEC // 5)
-  assert state["source"] == "carrotV2" and state["appVersion"] == "11.2.3.3740" and state["lastReceivedMonoTime"] == SEC
+  assert state["source"] == "kovaNaviV2" and state["appVersion"] == "11.2.3.3740" and state["lastReceivedMonoTime"] == SEC
   assert (state["guidanceActive"], state["offRoute"], state["roadLimitKph"]) == (True, False, 80)
   assert (state["routeValid"], state["remainingDistanceM"], state["remainingTimeS"]) == (True, 12_300, 840)
   assert state["current"]["turnType"] == 101 and state["current"]["distanceM"] == 295.0  # 5 m driven since the report
@@ -111,7 +111,7 @@ def test_navigation_state_turn_by_turn_and_route():
   assert reader.which() == "kovaNavigation"
   nav_msg = reader.kovaNavigation
   assert (str(nav_msg.source), nav_msg.current.turnType, nav_msg.current.mainText, nav_msg.roadLimitKph) == (
-    "carrotV2", 101, "오른쪽 방향", 80)
+    "kovaNaviV2", 101, "오른쪽 방향", 80)
   # guidance goes away: a tombstone clears it
   app.send("guidance_current", None, 2 * SEC, present=False)
   nav.step(2 * SEC)
@@ -137,11 +137,11 @@ def test_v2_turn_by_turn_feeds_the_navigation_turn_signal():
   closer = guidance_from_navigation(messaging.log_from_bytes(navigation_message(nav.navigation(3 * SEC)).to_bytes()).kovaNavigation)
   assert closer.distance_m == 340.0
   # intersection turns light the turn signal too (janpoo 2026-11-30); the old app, no guide point or off route: nothing
-  turn = {"source": "carrotV2", "current": {"valid": True, "turnType": 12, "distanceM": 100.0}}
+  turn = {"source": "kovaNaviV2", "current": {"valid": True, "turnType": 12, "distanceM": 100.0}}
   assert guidance_from_navigation(messaging.log_from_bytes(navigation_message(turn).to_bytes()).kovaNavigation).side == LEFT
-  for state in ({"source": "carrotLegacy"}, {"source": "carrotV2"},
-                {"source": "carrotV2", "current": {"valid": True, "turnType": 14, "distanceM": 100.0}},  # U-turn
-                {"source": "carrotV2", "offRoute": True, "current": {"valid": True, "turnType": 101, "distanceM": 100.0}}):
+  for state in ({"source": "kovaNaviLegacy"}, {"source": "kovaNaviV2"},
+                {"source": "kovaNaviV2", "current": {"valid": True, "turnType": 14, "distanceM": 100.0}},  # U-turn
+                {"source": "kovaNaviV2", "offRoute": True, "current": {"valid": True, "turnType": 101, "distanceM": 100.0}}):
     assert guidance_from_navigation(messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation) is None
   assert guidance_from_navigation(None) is None
 

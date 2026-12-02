@@ -230,7 +230,7 @@ def test_missing_model_plan_holds():
   assert reasons == ("plan",)
 
 
-def navigation(distance, next_gap=None, *, turn=12, source="carrotV2", active=True):
+def navigation(distance, next_gap=None, *, turn=12, source="kovaNaviV2", active=True):
   return SimpleNamespace(source=source, guidanceActive=active, offRoute=False,
                          current=SimpleNamespace(valid=True, turnType=turn, distanceM=distance),
                          next=SimpleNamespace(valid=next_gap is not None, turnType=13, distanceM=next_gap or 0.0))
@@ -245,7 +245,7 @@ def test_turn_ahead_counts_down_and_expires():
   assert ahead.distance(2_200_000_000, 10.0) is None  # older than 1 s
   ahead.receive(navigation(300.0, 50.0, turn=11), 3_000_000_000)  # 11 is not a turn: the next one (350 m) counts
   assert ahead.distance(3_000_000_000, 10.0) == pytest.approx(350.0)
-  ahead.receive(navigation(80.0, source="carrotLegacy"), 3_100_000_000)
+  ahead.receive(navigation(80.0, source="kovaNaviLegacy"), 3_100_000_000)
   assert ahead.distance(3_100_000_000, 10.0) is None
 
 
@@ -265,7 +265,7 @@ def test_turn_ahead_12s_examples():
 # --- without navigation guidance (janpoo 2026-12-02 12:37, plan kova_cruiseplan2_1202 answer 1: no sudden push) ---------
 
 
-def nav_message(*, source="carrotV2", active=True, off_route=False, current=True, turn=101, distance=800.0, signal_m=None,
+def nav_message(*, source="kovaNaviV2", active=True, off_route=False, current=True, turn=101, distance=800.0, signal_m=None,
                 crossroad_m=None):
   """kovaNavigation as plannerd reads it; turn 101 (exit right) is not a turn, so it alone does not hold the raise."""
   msg = messaging.new_message("kovaNavigation")
@@ -292,7 +292,7 @@ def test_no_guidance_cases():
     return ahead.known(now)
   assert known(nav_message())
   assert not known(nav_message(active=False))  # guidance not started in the app
-  assert not known(nav_message(source="none")) and not known(nav_message(source="carrotLegacy"))  # no v2 app linked
+  assert not known(nav_message(source="none")) and not known(nav_message(source="kovaNaviLegacy"))  # no v2 app linked
   assert not known(nav_message(current=False))  # no guide point (navcamd drops it 4 s after the last one)
   assert not known(None)  # no kovaNavigation
   assert known(nav_message(), now=t0 + 1_000_000_000) and not known(nav_message(), now=t0 + 1_000_000_001)  # over 1 s old
