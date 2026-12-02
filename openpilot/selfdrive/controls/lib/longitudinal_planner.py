@@ -10,6 +10,7 @@ from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
+from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -86,6 +87,7 @@ class LongitudinalPlanner:
     self.approach_active = False
     self.a_lane_change_raise = None
     self.lane_change_plan = None
+    self.free_raise = FreeRoadRaise(dt)
     self.output_a_target = init_a
     self.output_should_stop = False
 
@@ -96,7 +98,7 @@ class LongitudinalPlanner:
   def update(self, sm, *, camera_speed_cap=None, camera_eligible=False, curve_speed_cap=None, curve_eligible=False,
              launch=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
              road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False,
-             lane_change_speed=None):
+             lane_change_speed=None, turn_ahead_m=None):
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
@@ -224,6 +226,19 @@ class LongitudinalPlanner:
       self.a_speed_cap = None
       self.speed_cap_source = None
       self.speed_cap_releasing = False
+
+    # KOVA: free road raise (kovapilot/longitudinal/free_accel.py, janpoo 2026-12-02): with no lead and the model only holding
+    # its speed, lift the model candidate towards the set speed after 3 s; any hold reason keeps the model value at once.
+    # The cruise candidate stays in the minimum, so the car never goes over the set speed.
+    capped = (self.a_speed_cap is not None or curve_offset < 0.0 or self.lane_change_plan is not None or
+              self.a_lane_change_raise is not None)
+    reasons = hold_reasons(a_e2e=output_a_target_e2e, should_stop_e2e=output_should_stop_e2e, model=sm['modelV2'],
+                           radar_state=sm['radarState'], capped=capped, turn_ahead_m=turn_ahead_m, v_ego=v_ego,
+                           standstill=sm['carState'].standstill)
+    a_e2e_raised = self.free_raise.update(enabled=caps_enabled, reasons=reasons, a_e2e=output_a_target_e2e, v_ego=v_ego,
+                                          v_cruise=v_cruise, personality=personality)
+    if a_e2e_raised != output_a_target_e2e:
+      candidates[2] = (a_e2e_raised, LongitudinalPlanSource.e2e, output_should_stop_e2e)
 
     approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel
     a_approach = self.update_approach(sm['radarState'], v_ego, personality, a_prev, approach_enabled,

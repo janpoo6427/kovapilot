@@ -16,6 +16,7 @@ from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
+from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
@@ -69,6 +70,8 @@ def main():
   nav_turn_preference = CurveSlowdownPreference(params, NAV_TURN_SLOWDOWN_KEY) if curve_supported else None
   nav_turn = None
   navigation_sock = messaging.sub_sock(NAVIGATION_SERVICE, conflate=True) if curve_supported else None
+  # The next navigation turn within 12 s keeps the free road raise off (longitudinal_planner, free_accel.py).
+  turn_ahead = TurnAhead() if curve_supported else None
   _report_curve_setting(False, curve_supported, NAV_TURN_SLOWDOWN_KEY)
   curve_limits = CurveLimits(decel_mps2=-A_CRUISE_MIN, jerk_mps3=min(J_CRUISE_VALS), response_s=CRUISE_ACCEL_RESPONSE_TIME + delay,
                              min_turn_speed_mps=MIN_MOVING_SPEED_MPS)
@@ -96,9 +99,13 @@ def main():
           navigation = messaging.recv_one_or_none(navigation_sock)
           if navigation is not None and nav_turn is not None:
             nav_turn.receive(navigation.kovaNavigation, navigation.logMonoTime)
+          if navigation is not None and turn_ahead is not None:
+            turn_ahead.receive(navigation.kovaNavigation, navigation.logMonoTime)
         except KjException:
           if nav_turn is not None:
             nav_turn.invalidate()
+          if turn_ahead is not None:
+            turn_ahead.invalidate()
       if radar_tracks_sock is not None:
         try:
           tracks = messaging.recv_one_or_none(radar_tracks_sock)
@@ -141,6 +148,7 @@ def main():
           curve_cap = curve.speed_cap(sm, cruise_speed)
         else:
           curve.invalidate()
+      turn_ahead_m = turn_ahead.distance(now_ns, sm['carState'].vEgo) if turn_ahead is not None else None
       longitudinal_planner.update(sm, camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,
                                   curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,
                                   camera_decel_mps2=camera.cap_decel_mps2 if camera is not None else None,
@@ -149,7 +157,7 @@ def main():
                                   road_limit_decel_mps2=road_limit.cap_decel_mps2 if road_limit is not None else None,
                                   bump_speed_cap=bump_cap, bump_eligible=bump is not None and cruise_speed is not None,
                                   nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible,
-                                  lane_change_speed=lane_change_speed)
+                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])
