@@ -16,8 +16,11 @@ from openpilot.selfdrive.ui.ui_state import UIStatus
 
 SOURCES = list(log.LongitudinalPlan.LongitudinalPlanSource.schema.enumerants)
 RECT = SimpleNamespace(x=0, y=0, width=72, height=240)
-BAR_W, BAR_H = 48, 8  # distance_4 drawn slimmer
+BAR_W, BAR_H = 48, 8  # distance_4 drawn slimmer, the last bar (next to the wheel)
 GREEN_W, GREEN_H = 72, 25  # distance_4_green, same scale as the bar
+# trapezoid (janpoo 12/03): the first bar is half the last, the ones between narrow evenly
+BAR_WS = {3: (24, 36, 48), 4: (24, 32, 40, 48)}
+GREEN_WS = {3: (36, 54, 72), 4: (36, 48, 60, 72)}
 CAR_Y, CAR_H = 100, 27
 WHEEL_TOP = RECT.height - 36 - 52 / 2  # 52 px steering wheel centered 36 px from the bottom
 FRAMES = 300  # lets the crossfade filters settle
@@ -88,8 +91,18 @@ def test_every_bar_is_the_largest_picture(levels):
     calls = bar_calls(levels, personality)
     white = [c for c in calls if not c.name.endswith("_green")]
     green = [c for c in calls if c.name.endswith("_green")]
-    assert [(c.name, c.w, c.h) for c in white] == [("distance_4", BAR_W, BAR_H)] * levels
-    assert [(c.name, c.w, c.h) for c in green] == [("distance_4_green", GREEN_W, GREEN_H)] * levels
+    assert [(c.name, c.w, c.h) for c in white] == [("distance_4", w, BAR_H) for w in BAR_WS[levels]]
+    assert [(c.name, c.w, c.h) for c in green] == [("distance_4_green", w, GREEN_H) for w in GREEN_WS[levels]]
+
+
+@pytest.mark.parametrize("levels", [3, 4])
+def test_bars_are_a_trapezoid(levels):
+  white = [c for c in bar_calls(levels, levels - 1) if not c.name.endswith("_green")]
+  widths = [c.w for c in sorted(white, key=lambda c: c.y)]
+  assert widths[-1] == BAR_W  # the bar next to the wheel keeps its width
+  assert widths[0] == BAR_W / 2  # the farthest one is half of it
+  steps = {b - a for a, b in zip(widths, widths[1:], strict=False)}
+  assert len(steps) == 1 and steps.pop() > 0  # widening evenly toward the wheel
 
 
 @pytest.mark.parametrize("levels", [3, 4])
@@ -99,7 +112,7 @@ def test_bars_stack_at_one_pitch_between_car_and_wheel(levels):
   assert len(pitches) == 1
   assert pitches.pop() >= BAR_H + 5  # same gap, at least 5 px between bars (janpoo 11/29: not crowded)
   assert ys[0] - BAR_H / 2 >= CAR_Y + CAR_H / 2  # below the lead car
-  assert ys[-1] + BAR_H / 2 + 8 <= WHEEL_TOP  # at least 8 px above the steering wheel
+  assert ys[-1] + BAR_H / 2 + 13 <= WHEEL_TOP  # at least 13 px above the steering wheel (janpoo 12/03: a bit more)
 
 
 def test_three_and_four_levels_share_the_pitch_and_top():
