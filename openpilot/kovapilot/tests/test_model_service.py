@@ -556,7 +556,13 @@ def test_failed_load_runs_the_comma_model_now_and_the_previous_big_model_next(ri
   assert doc["current"]["target"] == "comma" and doc["current"]["fallback"]["reason"] == "load_timeout"
   assert doc["current"]["fallback"]["intendedModelId"] == TEST_ID
   assert doc["next"]["kind"] == "revert" and doc["actions"]["unschedule"] == {"allowed": False, "reason": "revert_not_cancellable"}
-  assert _model(doc, TEST_ID)["unselectableReasons"][-1:] == ["trial_failed"]
+  # janpoo 12/02 20:00 1=B: no 'trial_failed' blocker any more, a failure history and a warning instead
+  failed = _model(doc, TEST_ID)
+  assert "trial_failed" not in failed["unselectableReasons"]
+  assert failed["trialHistory"]["failedBefore"] is True and failed["trialHistory"]["failureCount"] == 1
+  assert failed["trialHistory"]["failures"][-1]["code"] == "load_timeout"
+  assert failed["trialHistory"]["failures"][-1]["thisIgnition"] == "small_model"
+  assert failed["warning"]["code"] == "trial_failed_before"
   rig.park(svc)
   assert library.read_active(rig.root) is None  # back to the bundled model
   rig.ignition(svc)
@@ -747,3 +753,258 @@ def test_at_most_three_models_are_kept(rig):
     library.model_path(rig.root, sha).write_bytes(b"x")
   rig.park(svc)
   assert library.stored_models(rig.root) == [SHA]
+
+
+# --- kova_modelsel_fix_1202 (janpoo6427 2026-12-02 20:00 1=B, 2=A; checker 19:58) ------------------------------
+# 1=B: a model that failed its first-drive check here can be chosen again; the app gets the history and a warning,
+#      the new choice is checked again from the start with the same limits, failing again goes back again, and
+#      nothing schedules or tries it again by itself.
+# 2=A: before the eGPU ran once on the new code (egpuSeen) no eGPU model can be chosen, and the reason is in the list.
+# checker 19:58: a reader who is not the owner gets nothing offered per model either (the POST was already 403).
+def _fail_once_and_revert(rig, svc):
+  """Choose the test model, fail its first-drive check with 2 % dropped frames, and drive the revert."""
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 60, drop_every=50)
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "failed" and doc["apply"]["failure"]["code"] == "frame_drop"
+  assert doc["next"]["kind"] == "revert" and doc["next"]["modelId"] == "fairy-tale-e62c2ae9"
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 2)
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "reverted" and doc["current"]["modelId"] == "fairy-tale-e62c2ae9"
+  return doc
+
+
+def _nothing_happens_by_itself(rig, svc, active_sha):
+  """Ignitions, parking, a Gateway restart and a reboot: no plan appears, active.json stays."""
+  before = (rig.root / "active.json").read_bytes() if (rig.root / "active.json").exists() else None
+  for _ in range(3):
+    rig.park(svc, 30)
+    rig.ignition(svc)
+    rig.drive(svc, 30)
+    doc = svc.document(True)
+    assert doc["next"] is None
+    assert doc["job"] is None or doc["job"]["phase"] not in ("queued", "downloading", "paused", "verifying")
+  svc = rig.service()
+  rig.reboot()
+  svc = rig.service()
+  for _ in range(20):
+    rig.advance(30_000)
+    svc.tick()
+  rig.park(svc, 30)
+  rig.ignition(svc)
+  rig.drive(svc, 5)
+  doc = svc.document(True)
+  assert doc["next"] is None
+  assert doc["apply"]["state"] not in ("pending", "loading", "trial")
+  after = (rig.root / "active.json").read_bytes() if (rig.root / "active.json").exists() else None
+  assert after == before
+  assert (library.read_active(rig.root) or {}).get("sha256") == active_sha
+  state = json.loads((rig.root / STATE_FILE).read_text())
+  assert state["next"] is None
+  return svc
+
+
+def test_failed_model_can_be_chosen_again_and_is_checked_again_from_the_start(rig):
+  svc = rig.service()
+  _downloaded(rig, svc)
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 60, drop_every=50)
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "failed" and doc["apply"]["failure"]["code"] == "frame_drop"
+  model = _model(doc, TEST_ID)
+  history = model["trialHistory"]
+  assert history["failedBefore"] is True and history["failureCount"] == 1 and len(history["failures"]) == 1
+  first = history["failures"][0]
+  # when, why, how many percent
+  assert first["at"]["unixMs"] is not None and first["at"]["bootId"] == rig.boot
+  assert first["code"] == "frame_drop" and first["detail"] and first["thisIgnition"] == "same_model_continues"
+  assert first["frameDropPerc"] > 1.0 and first["slowFramePerc"] == 0.0
+  assert 30.0 <= first["maxExecutionMs"] <= 40.0 and first["passedSeconds"] >= 25
+  assert model["warning"] == {"code": "trial_failed_before", "message": model["warning"]["message"]}
+  assert "다시" in model["warning"]["message"]
+  # while this drive still runs it and the revert waits, it is the current model: not offered now
+  assert model["unselectableReasons"] == ["already_current"] and model["request"]["allowed"] is False
+  status, body = _choose(svc)
+  assert status == 409 and body["error"]["reason"] == "already_current"
+  doc = svc.document(True)
+  assert doc["next"]["kind"] == "revert" and doc["next"]["modelId"] == "fairy-tale-e62c2ae9"
+
+  # the revert runs; after it the failed model is offered again, with its warning
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 2)
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "reverted" and doc["current"]["modelId"] == "fairy-tale-e62c2ae9"
+  model = _model(doc, TEST_ID)
+  assert model["selectable"] is True and model["unselectableReasons"] == []
+  assert model["request"] == {"allowed": True, "reason": None, "meteredConsentAllowed": False}
+  assert model["warning"]["code"] == "trial_failed_before" and model["trialHistory"]["failureCount"] == 1
+
+  # not chosen: nothing tries it again by itself
+  svc = _nothing_happens_by_itself(rig, svc, None)
+  assert _model(svc.document(True), TEST_ID)["trialHistory"]["failureCount"] == 1
+
+  # chosen again: a new plan, checked from the start with the same limits
+  status, body = _choose(svc)
+  assert status == 200 and body["jobId"] is None and body["next"]["modelId"] == TEST_ID and body["next"]["kind"] == "switch"
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "pending" and doc["apply"]["expectedSourceSha256"] == SHA
+  assert doc["apply"]["failure"] is None and doc["apply"]["trial"] is None
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 1)
+  trial = svc.document(True)["apply"]["trial"]
+  assert svc.document(True)["apply"]["state"] == "trial"
+  assert trial["requiredSeconds"] == 600 and trial["ignitions"] == 1 and trial["passedSeconds"] <= 1
+  assert trial["frameDropPerc"] == 0.0 and trial["slowFramePerc"] == 0.0
+
+  # failing again goes back to the previous model again, and the history has both
+  rig.drive(svc, 60, drop_every=50)
+  doc = svc.document(True)
+  assert doc["apply"]["state"] == "failed" and doc["apply"]["failure"]["code"] == "frame_drop"
+  assert doc["next"]["kind"] == "revert" and doc["next"]["modelId"] == "fairy-tale-e62c2ae9"
+  history = _model(doc, TEST_ID)["trialHistory"]
+  assert history["failureCount"] == 2 and [f["code"] for f in history["failures"]] == ["frame_drop", "frame_drop"]
+  rig.park(svc)
+  assert library.read_active(rig.root) is None
+  rig.ignition(svc)
+  rig.drive(svc, 2)
+  assert svc.document(True)["apply"]["state"] == "reverted"
+  svc = _nothing_happens_by_itself(rig, svc, None)
+  state = json.loads((rig.root / STATE_FILE).read_text())
+  assert state["trialFailed"] == [SHA] and state["trialHistory"][SHA]["count"] == 2
+
+
+def test_failed_model_chosen_again_can_pass_and_keeps_its_history(rig):
+  svc = rig.service()
+  _downloaded(rig, svc)
+  _fail_once_and_revert(rig, svc)
+  assert _choose(svc)[0] == 200
+  rig.park(svc)
+  rig.ignition(svc)
+  rig.drive(svc, 300)
+  # not passed before the full 10 minutes of this new check (the earlier 60 s do not count)
+  assert svc.document(True)["apply"]["state"] == "trial"
+  rig.drive(svc, 310)
+  doc = svc.document(True)
+  assert doc["apply"]["verdict"] == "applied" and doc["current"]["modelId"] == TEST_ID and doc["next"] is None
+  assert doc["previous"]["modelId"] == "fairy-tale-e62c2ae9"
+  assert _model(doc, TEST_ID)["trialHistory"]["failureCount"] == 1
+  _nothing_happens_by_itself(rig, svc, SHA)
+
+
+def test_failed_load_chosen_again_fails_the_same_way_and_goes_back_again(rig):
+  svc = rig.service()
+  _downloaded(rig, svc)
+  for n in (1, 2):
+    rig.park(svc)
+    rig.ignition(svc, big_state="failed", failure="load_failed", running="local")
+    rig.drive(svc, 16, big=False)
+    doc = svc.document(True)
+    assert doc["apply"]["state"] == "failed" and doc["apply"]["failure"]["code"] == "load_failed"
+    assert doc["next"]["kind"] == "revert"
+    history = _model(doc, TEST_ID)["trialHistory"]
+    assert history["failureCount"] == n and history["failures"][-1]["frameDropPerc"] is None
+    rig.park(svc)
+    rig.ignition(svc)
+    rig.drive(svc, 2)
+    assert svc.document(True)["apply"]["state"] == "reverted"
+    if n == 1:
+      assert _choose(svc)[0] == 200
+  _nothing_happens_by_itself(rig, svc, None)
+
+
+def test_failure_history_keeps_the_last_five(rig):
+  svc = rig.service()
+  _downloaded(rig, svc)
+  for n in range(7):
+    if n:
+      assert _choose(svc)[0] == 200
+    rig.park(svc)
+    rig.ignition(svc, big_state="failed", failure="load_timeout", running="local")
+    rig.drive(svc, 16, big=False)
+    rig.park(svc)
+    rig.ignition(svc)
+    rig.drive(svc, 2)
+  history = _model(svc.document(True), TEST_ID)["trialHistory"]
+  assert history["failureCount"] == 7 and len(history["failures"]) == 5
+
+
+def test_state_file_without_the_history_still_shows_the_failure(rig):
+  # a state.json written by fd4615f7d: trialFailed only
+  svc = rig.service()
+  _seen_egpu(rig, svc)
+  state = json.loads((rig.root / STATE_FILE).read_text())
+  state.pop("trialHistory")
+  state["trialFailed"] = [SHA]
+  (rig.root / STATE_FILE).write_text(json.dumps(state))
+  svc = rig.service()
+  model = _model(svc.document(True), TEST_ID)
+  assert model["trialHistory"] == {"failedBefore": True, "failureCount": 1, "failures": []}
+  assert model["warning"]["code"] == "trial_failed_before" and model["selectable"] is True
+  assert not (rig.root / f"{STATE_FILE}.broken").exists()
+
+
+def test_never_failed_model_has_no_warning(rig):
+  svc = rig.service()
+  _seen_egpu(rig, svc)
+  model = _model(svc.document(True), TEST_ID)
+  assert model["trialHistory"] == {"failedBefore": False, "failureCount": 0, "failures": []}
+  assert model["warning"] is None
+
+
+def test_egpu_not_seen_blocks_every_egpu_model_with_its_reason_first(rig):
+  # 2=A: kept as it was; the reason is the first one for the official model, also on a metered network
+  svc = rig.service()
+  rig.device["networkMetered"] = True
+  doc = svc.document(True)
+  assert doc["hardware"]["egpuSeen"] is False
+  for model in doc["models"]:
+    assert model["selectable"] is False and "egpu_not_seen" in model["unselectableReasons"]
+  test = _model(doc, TEST_ID)
+  assert test["unselectableReasons"] == ["egpu_not_seen", "metered_network"]
+  assert test["request"] == {"allowed": False, "reason": "egpu_not_seen", "meteredConsentAllowed": False}
+  status, body = _choose(svc, allowMetered=True)
+  assert status == 409 and body["error"]["reason"] == "egpu_not_seen"
+  # the comma model on its own (no eGPU) does not unlock it
+  rig.ignition(svc, big_state="not_detected", running="local")
+  rig.drive(svc, 5, big=False)
+  rig.park(svc)
+  assert svc.document(True)["hardware"]["egpuSeen"] is False
+  assert _model(svc.document(True), TEST_ID)["request"]["reason"] == "egpu_not_seen"
+
+
+def test_reader_who_is_not_the_owner_is_offered_nothing_per_model(rig):
+  # checker 12/02 19:58: actions were off but models[].request.allowed could be true
+  svc = rig.service()
+  _seen_egpu(rig, svc)
+  owner, reader = svc.document(True), svc.document(False)
+  assert owner["revision"] == reader["revision"]
+  assert _model(owner, TEST_ID)["request"] == {"allowed": True, "reason": None, "meteredConsentAllowed": False}
+  for model in reader["models"]:
+    assert model["selectable"] is False and model["unselectableReasons"][0] == "not_authorized"
+    assert model["request"]["allowed"] is False and model["request"]["reason"] == "not_authorized"
+    assert model["request"]["meteredConsentAllowed"] is False
+  assert _model(reader, TEST_ID)["unselectableReasons"] == ["not_authorized"]
+  assert all(action == {"allowed": False, "reason": "not_authorized"} for action in reader["actions"].values())
+  # the other reasons still show after it
+  assert _model(reader, "fairy-tale-e62c2ae9")["unselectableReasons"] == ["not_authorized", "already_current"]
+  # metered: consent offered to the owner only
+  rig.device["networkMetered"] = True
+  owner, reader = svc.document(True), svc.document(False)
+  assert owner["revision"] == reader["revision"]
+  assert _model(owner, TEST_ID)["request"]["meteredConsentAllowed"] is True
+  assert _model(reader, TEST_ID)["request"] == {"allowed": False, "reason": "not_authorized", "meteredConsentAllowed": False}
+  assert _model(reader, TEST_ID)["unselectableReasons"] == ["not_authorized", "metered_network"]
+  # reading as a reader does not move the revision
+  rev = owner["revision"]
+  for _ in range(3):
+    svc.document(False)
+  assert svc.document(True)["revision"] == rev
+  status, body = svc.write("/v1/models/request", {"requestId": "r-1", "modelId": TEST_ID, "sha256": SHA, "schedule": True,
+                                                  "allowMetered": True, "expectedRevision": rev}, False)
+  assert status == 403 and body["error"]["code"] == "not_authorized" and svc.document(True)["job"] is None

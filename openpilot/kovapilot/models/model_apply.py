@@ -12,7 +12,11 @@ chooses another'):
   it (the existing 1 % rule disengages), the next ignition the previous big model. The previous model failing too is
   revert_failed and nothing changes by itself after that.
 - after 'applied' nothing changes the selection by itself (a later failed ignition only shows current.fallback).
+- a model that failed its check on this comma can be chosen again by the driver (janpoo6427 2026-12-02 20:00 1=B):
+  the app gets its failure history as a warning, the new choice is checked again from the start with the same limits,
+  and failing again goes back to the previous model again. Nothing schedules it again by itself.
 KOVA: 다음 시동 적용·판정·실패 복귀. 적용된 모델은 운전자가 새로 고르기 전까지 그대로(실패 표시만).
+KOVA: 첫 주행 검사에 실패한 모델도 다시 고를 수 있음(경고용 실패 기록), 다시 처음부터 같은 기준으로 검사, 저절로 다시 예약 안 함.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import copy
 from dataclasses import dataclass, field
 
 from openpilot.kovapilot.models import model_library as library
-from openpilot.kovapilot.models.model_state import empty_apply
+from openpilot.kovapilot.models.model_state import add_trial_failure, empty_apply
 
 SWAP_OFFROAD_MS = 10_000
 FALLBACK_STABLE_MS = 15_000
@@ -146,8 +150,16 @@ class Judge:
     _set(apply, "failed", verdict=verdict, reason=code,
          failure={"code": code, "at": obs.stamp, "detail": FAILURE_DETAIL[code], "frameDropPerc": numbers.get("frameDropPerc"),
                   "thisIgnition": this_ignition, "nextIgnition": "previous_model"})
-    if sha and sha not in state["trialFailed"]:
-      state["trialFailed"].append(sha)
+    if "slowFramePerc" in numbers:
+      apply["failure"]["slowFramePerc"] = numbers["slowFramePerc"]
+    if sha:
+      # janpoo 2026-12-02 20:00 1=B: kept as history for the app's warning; the model can be chosen again and is then
+      # checked again from the start with the same limits
+      trial = apply.get("trial") or {}
+      add_trial_failure(state, sha, {"at": obs.stamp, "code": code, "detail": FAILURE_DETAIL[code],
+                                     "frameDropPerc": numbers.get("frameDropPerc"), "slowFramePerc": numbers.get("slowFramePerc"),
+                                     "maxExecutionMs": trial.get("maxExecutionMs"), "passedSeconds": trial.get("passedSeconds"),
+                                     "thisIgnition": this_ignition})
     if apply.get("trial"):
       apply["trial"] = None
     work.pop("counts", None)
@@ -297,8 +309,7 @@ class Judge:
     drop = _percent(bucket["dropped"], bucket["frames"] + bucket["dropped"])
     slow = _percent(bucket["slow"], bucket["frames"])
     if drop > LIMIT_PERCENT or slow > LIMIT_PERCENT:
-      self._fail(state, obs, "frame_drop", "same_model_continues", frameDropPerc=drop)
-      state["apply"]["failure"]["slowFramePerc"] = slow
+      self._fail(state, obs, "frame_drop", "same_model_continues", frameDropPerc=drop, slowFramePerc=slow)
       return True
     return False
 

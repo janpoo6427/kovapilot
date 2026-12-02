@@ -43,6 +43,7 @@ ERROR_MESSAGES = {"invalid_request": "요청 모양이 틀렸습니다", "not_au
                   "already_applied": "이미 이번 시동에 올라갔습니다", "nothing_scheduled": "예약이 없습니다",
                   "insufficient_space": "공간이 모자랍니다", "models_unavailable": "모델 상태를 읽지 못했습니다"}
 RETRYABLE_ERRORS = {"models_changed", "job_running", "models_unavailable"}
+TRIAL_WARNING = "이 기기에서 첫 주행 검사에 실패했던 모델입니다. 다시 고르면 검사를 처음부터 다시 받고, 또 실패하면 이전 모델로 돌아갑니다."
 
 
 def error_body(code: str, **extra) -> dict:
@@ -278,8 +279,8 @@ class ModelService:
       reasons.append("nav_inputs_unsupported")
     if entry["target"] == "egpu" and not state["egpuSeen"]:
       reasons.append("egpu_not_seen")
-    if entry["sha256"] in state["trialFailed"]:
-      reasons.append("trial_failed")
+    # a model that failed its first-drive check here stays selectable (janpoo 2026-12-02 20:00 1=B): the app shows
+    # trialHistory and warning, the new choice is checked again from the start (model_apply.schedule)
     needs_download = stored not in ("builtin", "verified")
     job = state["job"]
     if job is not None and job["phase"] in ACTIVE_PHASES and (needs_download or job["sha256"] == entry["sha256"]):
@@ -398,6 +399,10 @@ class ModelService:
     for entry in self.catalog.models:
       stored = self._stored(entry)
       reasons = self._reasons(entry, state, stored, storage["freeBytes"], metered)
+      if not authorized:
+        # a reader who is not the owner: the same list, nothing offered (the POST is 403 too; checker 12/02 19:58)
+        reasons = ["not_authorized"] + reasons
+      history = self._trial_history(state, entry["sha256"])
       active_sha = self._shown_sha(state)
       previous_sha = (state["previous"] or {}).get("sha256", self.builtin_sha)
       models.append({
@@ -411,6 +416,8 @@ class ModelService:
         "request": {"allowed": not reasons, "reason": reasons[0] if reasons else None,
                     # 판4: only a metered network stands in the way, so the driver's consent (allowMetered) is enough
                     "meteredConsentAllowed": reasons == ["metered_network"]},
+        "trialHistory": history,
+        "warning": {"code": "trial_failed_before", "message": TRIAL_WARNING} if history["failedBefore"] else None,
       })
     previous = state["previous"]
     previous_sha = (previous or {}).get("sha256", self.builtin_sha)
@@ -443,6 +450,15 @@ class ModelService:
       "models": models,
     }
 
+  def _trial_history(self, state: dict, sha: str) -> dict:
+    """The failed first-drive checks of this model on this comma (when, why, how many percent), oldest first."""
+    failed = sha in state["trialFailed"]
+    entry = (state.get("trialHistory") or {}).get(sha)
+    items = entry.get("items") if isinstance(entry, dict) and isinstance(entry.get("items"), list) else []
+    count = entry.get("count") if isinstance(entry, dict) and type(entry.get("count")) is int else 0
+    return {"failedBefore": failed, "failureCount": max(count, len(items), 1 if failed else 0),
+            "failures": copy.deepcopy(items)}
+
   def _commit(self) -> str | None:
     try:
       return self.commit()
@@ -461,7 +477,7 @@ class ModelService:
       "current": {"modelId": current["modelId"], "fallback": None if current["fallback"] is None else current["fallback"]["reason"]},
       "catalog": document["catalog"]["version"],
       "models": [(m["modelId"], m["selectable"], m["request"]["allowed"], m["request"]["meteredConsentAllowed"],
-                  m["unselectableReasons"]) for m in document["models"]],
+                  m["unselectableReasons"], m["trialHistory"]["failureCount"]) for m in document["models"]],
       "actions": {k: v["allowed"] for k, v in document["actions"].items()},
       "enough": document["storage"]["enough"],
     }

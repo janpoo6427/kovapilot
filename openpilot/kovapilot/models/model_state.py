@@ -31,6 +31,7 @@ STATE_VERSION = 1
 REQUEST_KEEP_MS = 24 * 3600 * 1000
 REQUEST_KEEP_COUNT = 200
 JOBS_KEPT = 20
+TRIAL_HISTORY_KEPT = 5
 MAX_FILE_BYTES = 4 * 1024 * 1024
 
 APPLY_STATES = ("none", "pending", "loading", "trial", "applied", "failed", "reverting", "reverted", "revert_failed")
@@ -58,7 +59,12 @@ def default_state(active: dict | None) -> dict[str, Any]:
     "job": None,
     "jobs": [],
     "egpuSeen": False,
+    # sha256s that failed a first-drive check on this comma; kept as history only, they can be chosen again
+    # (janpoo 2026-12-02 20:00 1=B) and are checked again from the start
     "trialFailed": [],
+    # sha256 -> {count: all failed first-drive checks, items: the last TRIAL_HISTORY_KEPT (when, why, how many
+    # percent), oldest first}
+    "trialHistory": {},
   }
 
 
@@ -139,6 +145,9 @@ class StateStore:
       return state
     if document is None:
       return default_state(library.read_active(self.root))
+    if not isinstance(document.get("trialHistory"), dict):
+      # a state file from before the failure history (fd4615f7d): no history, the trialFailed list stays
+      document["trialHistory"] = {}
     return document
 
   def _load_requests(self) -> dict[str, Any]:
@@ -190,6 +199,19 @@ def find_request(requests: dict, request_id: str, digest: str, stamp: dict) -> t
         return "same", {"status": entry["status"], "body": entry["body"]}
       return "reused", None
   return "new", None
+
+
+def add_trial_failure(state: dict, sha: str, failure: dict) -> None:
+  """Keep a failed first-drive check of sha256 in the history (at most TRIAL_HISTORY_KEPT per model)."""
+  history = state.setdefault("trialHistory", {})
+  entry = history.get(sha)
+  if not isinstance(entry, dict) or not isinstance(entry.get("items"), list) or type(entry.get("count")) is not int:
+    entry = {"count": 0, "items": []}
+  entry["items"] = (entry["items"] + [copy.deepcopy(failure)])[-TRIAL_HISTORY_KEPT:]
+  entry["count"] += 1
+  history[sha] = entry
+  if sha not in state["trialFailed"]:
+    state["trialFailed"].append(sha)
 
 
 def save_request(requests: dict, request_id: str, digest: str, status: int, body: dict, stamp: dict) -> None:

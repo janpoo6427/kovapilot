@@ -106,6 +106,11 @@ def test_wifi_reader_who_is_not_the_owner_cannot_write(tmp_path, monkeypatch):
           assert response.status == 200
           doc = await response.json()
           assert doc["actions"]["cancel"] == {"allowed": False, "reason": "not_authorized"}
+          # checker 12/02 19:58: nothing offered per model either (the owner sees this model allowed)
+          model = next(m for m in doc["models"] if m["modelId"] == TEST_ID)
+          assert model["request"] == {"allowed": False, "reason": "not_authorized", "meteredConsentAllowed": False}
+          assert model["selectable"] is False and model["unselectableReasons"] == ["not_authorized"]
+          assert all(m["request"]["allowed"] is False for m in doc["models"])
         body = {"requestId": "w-1", "modelId": TEST_ID, "sha256": SHA, "expectedRevision": doc["revision"], "schedule": True}
         async with client.post("/v1/models/request", json=body) as response:
           assert response.status == 403
@@ -115,6 +120,8 @@ def test_wifi_reader_who_is_not_the_owner_cannot_write(tmp_path, monkeypatch):
   try:
     asyncio.run(check())
     assert svc.document(True)["job"] is None  # nothing happened, nothing stored
+    owner = next(m for m in svc.document(True)["models"] if m["modelId"] == TEST_ID)
+    assert owner["request"]["allowed"] is True
     assert svc.write("/v1/models/request", {"requestId": "w-1", "modelId": TEST_ID, "sha256": SHA, "schedule": True,
                                             "expectedRevision": svc.document(True)["revision"]}, True)[0] == 202
   finally:
