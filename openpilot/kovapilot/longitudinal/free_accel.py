@@ -18,6 +18,10 @@ With navigation guidance (guidance_known) and no reason for more than 3 s the ra
 see the junctions ahead, so the raise waits 5 s, climbs at half the acceleration (0.15 / 0.25 / 0.4 m/s^2), grows from
 the model value over 2 s at least and never faster than 0.15 m/s^3, and fades out over the last 5 km/h to the set
 speed. The hold reasons still stop it at once in both cases.
+The guidance is held (janpoo 12:51 plan kova_cruisefix3_1202): a guidance that goes missing counts as gone only after
+more than NAV_LOST_HOLD_S (one late kovaNavigation frame leaves the raise as it is), and when the held guidance changes
+while raising (gone after the hold, or back) the raise acceleration moves to the new one at NAV_SWITCH_RATE at most,
+never past what is left to the set speed. The hold reasons are not held: they stop the raise at once as before.
 The cruise states (engage, standby, SET) are not touched: this only changes one acceleration candidate.
 """
 from enum import IntEnum
@@ -47,6 +51,8 @@ NO_NAV_WAIT_S = 5.0
 NO_NAV_JERK = 0.15  # m/s^3 at most while the raise grows
 NO_NAV_RAMP_S = 2.0  # the raise acceleration is reached in this time at least
 NO_NAV_FADE_MPS = 5.0 / 3.6  # within 5 km/h of the set speed the raise fades out linearly
+NAV_LOST_HOLD_S = 1.0  # a missing guidance counts as gone only after more than this
+NAV_SWITCH_RATE = 0.15  # m/s^2 per second: the raise acceleration moves at most this when the held guidance changes
 
 
 def raise_accel(personality) -> float:
@@ -111,6 +117,9 @@ def guidance_known(navigation) -> bool:
 class FreeRoadRaise:
   def __init__(self, dt: float):
     self.dt = dt
+    # the held guidance (not cleared by reset: it follows the navigation, not the raise)
+    self.nav_known = False
+    self.nav_lost_frames = 0
     self.reset()
 
   def reset(self) -> None:
@@ -118,17 +127,29 @@ class FreeRoadRaise:
     self.wait_s = 0.0
     self.a_raise: float | None = None
     self.reasons: tuple[str, ...] = ("off",)
-    self.nav_known = False
+    self.raise_nav: bool | None = None  # the held guidance of the last raising frame
+    self.cap: float | None = None  # the raise acceleration target of the last raising frame
+    self.switching = False  # moving the target to the other guidance at NAV_SWITCH_RATE
+
+  def hold_nav(self, nav_known: bool) -> bool:
+    """Guidance back counts at once; guidance missing counts as gone after more than NAV_LOST_HOLD_S."""
+    if nav_known:
+      self.nav_known, self.nav_lost_frames = True, 0
+    elif self.nav_known:
+      self.nav_lost_frames += 1
+      if self.nav_lost_frames * self.dt > NAV_LOST_HOLD_S + 1e-9:
+        self.nav_known, self.nav_lost_frames = False, 0
+    return self.nav_known
 
   def update(self, *, enabled: bool, reasons: tuple[str, ...], a_e2e: float, v_ego: float, v_cruise: float,
              personality, nav_known: bool = False) -> float:
     """The model candidate: a_e2e, or lifted towards the set speed while raising."""
+    nav_known = self.hold_nav(nav_known)
     if not enabled or reasons:
       self.reset()
       self.reasons = reasons if enabled else ("off",)
       return a_e2e
     self.reasons = ()
-    self.nav_known = nav_known
     if self.state == RaiseState.off:
       self.state, self.wait_s = RaiseState.waiting, 0.0
     elif self.state == RaiseState.waiting:
@@ -138,18 +159,33 @@ class FreeRoadRaise:
     if self.state != RaiseState.raising:
       return a_e2e
     left = v_cruise - v_ego if isfinite(v_cruise) and isfinite(v_ego) else 0.0
+    accel = no_nav_raise_accel(personality)
     if nav_known:
       target = min(raise_accel(personality), left / SETTLE_TIME_S)
       step = RAISE_JERK * self.dt
     else:
-      accel = no_nav_raise_accel(personality)
       target = min(accel, accel * left / NO_NAV_FADE_MPS, left / SETTLE_TIME_S)
       step = min(NO_NAV_JERK, accel / NO_NAV_RAMP_S) * self.dt
+    if self.a_raise is not None and self.cap is not None and self.raise_nav is not None and nav_known != self.raise_nav:
+      self.switching = True
+    self.raise_nav = nav_known
+    reached = True
+    if self.switching:
+      # the held guidance changed while raising: no step in the raise acceleration (both ways), still settling on the set
+      # speed at once; done once the raise is on the new target
+      moved = min(max(target, self.cap - NAV_SWITCH_RATE * self.dt), self.cap + NAV_SWITCH_RATE * self.dt)
+      reached = moved == target
+      target = min(moved, left / SETTLE_TIME_S)
+      step = min(step, NAV_SWITCH_RATE * self.dt)
     if target <= 0.0:
       self.a_raise = None  # on or over the set speed: the model value as before
+      self.cap, self.switching = None, False
       return a_e2e
+    self.cap = target
     prev = self.a_raise if self.a_raise is not None else a_e2e
     self.a_raise = min(target, prev + step)
+    if self.switching and reached and self.a_raise >= target:
+      self.switching = False
     return max(a_e2e, self.a_raise)
 
 

@@ -229,7 +229,8 @@ class LongitudinalPlanner:
 
     # KOVA: free road raise (kovapilot/longitudinal/free_accel.py, janpoo 2026-12-02): with no lead and the model only holding
     # its speed, lift the model candidate towards the set speed after 3 s (without navigation guidance 5 s, half and gently,
-    # janpoo 2026-12-02 12:37); any hold reason keeps the model value at once.
+    # janpoo 2026-12-02 12:37; the guidance is held 1 s and a change moves at most 0.15 m/s^2 per second, 12:51);
+    # any hold reason keeps the model value at once.
     # The cruise candidate stays in the minimum, so the car never goes over the set speed.
     capped = (self.a_speed_cap is not None or curve_offset < 0.0 or self.lane_change_plan is not None or
               self.a_lane_change_raise is not None)
