@@ -13,6 +13,8 @@ it stays null when the file changed (inode, size or mtime) between the load and 
 KOVA kova_modelname_1202: sha256Full is the whole sha256 of that same hash (for the model name, vehicle/model_names.py).
 sourceSha256 (local only) is the sha256 of the onnx that pkl was built from, from the build record next to it, only when
 that record names exactly this sha256Full; else null. Hashed once per load: the Gateway never hashes model files.
+KOVA kova_modelsel_impl_1202: big may also hold selectedSha256 (the chosen downloaded model this modeld uses, absent for
+the bundled one) and failure (why the big model did not load: load_failed, load_timeout, sha_mismatch, egpu_absent).
 """
 from __future__ import annotations
 
@@ -119,6 +121,12 @@ class ModelProvenance:
     self._pending: list[tuple[str, Path, tuple | None]] = []
 
   # --- modeld events ---------------------------------------------------------------------------------------
+  def select(self, sha256: str | None) -> None:
+    """The chosen big model (kovapilot/models active.json) this modeld uses; nothing for the bundled one."""
+    if sha256 is None:
+      return
+    self._event(self.models[BIG].__setitem__, "selectedSha256", sha256)
+
   def big_unavailable(self, state: str) -> None:
     """The big model is not built here or no chestnut was found: it is not loaded."""
     self._event(self._set_state, BIG, state if state in ("not_built", "not_detected") else "not_loaded")
@@ -155,11 +163,15 @@ class ModelProvenance:
       except Exception:
         self._log_exception("model provenance hash start failed")
 
-  def failed(self, slot: str) -> None:
-    """The big model did not load or stopped running."""
+  def failed(self, slot: str, reason: str | None = None) -> None:
+    """The big model did not load (reason) or stopped running (no reason)."""
     def change():
       model = self.models[slot]
       model.update(loadedAt=None, state="failed" if slot == BIG else "not_loaded", **_NO_HASH)
+      if reason is not None and slot == BIG:
+        model["failure"] = reason
+      else:
+        model.pop("failure", None)
       if self.running == slot:
         self.running, self.running_since = None, None
     self._event(change)

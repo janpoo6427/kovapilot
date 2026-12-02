@@ -12,6 +12,9 @@ KOVA: 모델 이름은 sha256으로 이름표(model_names.json)에서만 찾음.
   loaded has the sha256 that record names.
 
 Stdlib only: the build runs this file as a script (`python3 model_names.py build-record <onnx> <pkl> <out>`).
+
+KOVA kova_modelsel_impl_1202: build record 2 adds the tool (tinygrad commit) and builtAt (time stamp), records 1 still
+read. A sha256 missing from model_names.json is also named from the model list (kovapilot/models/models_catalog.json).
 """
 from __future__ import annotations
 
@@ -27,7 +30,8 @@ from typing import Any
 
 TABLE_PATH = Path(__file__).with_name("model_names.json")
 TABLE_VERSION = 1
-BUILD_RECORD_VERSION = 1
+BUILD_RECORD_VERSION = 2
+BUILD_RECORD_VERSIONS = (1, 2)
 BUILD_RECORD_SUFFIX = ".kova_build.json"
 LOCAL_BUILD, EGPU_RELEASE = "local-build", "egpu-release"
 SOURCES = (LOCAL_BUILD, EGPU_RELEASE)
@@ -61,15 +65,31 @@ def build_record_path(pkl_path) -> Path:
   return pkl_path.with_name(pkl_path.name + BUILD_RECORD_SUFFIX)
 
 
-def write_build_record(onnx_path, pkl_path, out_path=None) -> dict:
+def _build_time() -> dict:
+  """Time stamp of the build (API_DRAFT 8장 나); never claimed synced."""
+  import datetime
+  import time
+  now = time.time()  # noqa: TID251 (a wall clock time stamp, null when the date is not valid)
+  valid = datetime.datetime(2025, 2, 21) < datetime.datetime.fromtimestamp(now) < datetime.datetime(2035, 1, 1)
+  try:
+    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip() or "unknown"
+  except OSError:
+    boot_id = "unknown"
+  return {"unixMs": int(now * 1000) if valid else None, "unixSynced": False,
+          "monotonicMs": time.monotonic_ns() // 1_000_000, "bootId": boot_id}
+
+
+def write_build_record(onnx_path, pkl_path, out_path=None, tool_commit: str | None = None) -> dict:
   """Hash the onnx and the pkl built from it and write the record next to the pkl (atomically)."""
   onnx_path, pkl_path = Path(onnx_path), Path(pkl_path)
   out_path = build_record_path(pkl_path) if out_path is None else Path(out_path)
   onnx_sha, onnx_size = file_sha256(onnx_path)
   pkl_sha, pkl_size = file_sha256(pkl_path)
+  commit = tool_commit if isinstance(tool_commit, str) and re.fullmatch(r"[0-9a-f]{40}", tool_commit) else None
   record = {"version": BUILD_RECORD_VERSION,
             "source": {"file": onnx_path.name, "sha256": onnx_sha, "size": onnx_size},
-            "output": {"file": pkl_path.name, "sha256": pkl_sha, "size": pkl_size}}
+            "output": {"file": pkl_path.name, "sha256": pkl_sha, "size": pkl_size},
+            "tool": {"name": "tinygrad", "commit": commit}, "builtAt": _build_time()}
   fd, tmp = tempfile.mkstemp(prefix=out_path.name + ".", dir=out_path.parent)
   try:
     with os.fdopen(fd, "w") as stream:
@@ -85,10 +105,7 @@ def write_build_record(onnx_path, pkl_path, out_path=None) -> dict:
   return record
 
 
-def read_build_source(pkl_path, pkl_sha256: str | None) -> str | None:
-  """sha256 of the onnx the pkl with this sha256 was built from, or None (no record, broken, or another build)."""
-  if not is_sha256(pkl_sha256):
-    return None
+def _read_record(pkl_path):
   path = build_record_path(pkl_path)
   try:
     with open(path, "rb") as stream:
@@ -98,7 +115,32 @@ def read_build_source(pkl_path, pkl_sha256: str | None) -> str | None:
     record = json.loads(raw)
   except (OSError, ValueError):
     return None
-  if not isinstance(record, dict) or record.get("version") != BUILD_RECORD_VERSION:
+  if not isinstance(record, dict) or record.get("version") not in BUILD_RECORD_VERSIONS:
+    return None
+  return record
+
+
+def read_build_record(pkl_path) -> dict | None:
+  """{"sourceSha256", "outputSha256", "tool", "builtAt"} of the build record (API_DRAFT hashLink.buildRecord), or None.
+  tool and builtAt are null in a record 1."""
+  record = _read_record(pkl_path)
+  if record is None:
+    return None
+  source, output = record.get("source"), record.get("output")
+  if not isinstance(source, dict) or not isinstance(output, dict) or not is_sha256(source.get("sha256")) or not is_sha256(output.get("sha256")):
+    return None
+  tool = record.get("tool") if isinstance(record.get("tool"), dict) else None
+  built = record.get("builtAt") if isinstance(record.get("builtAt"), dict) else None
+  return {"sourceSha256": source["sha256"], "outputSha256": output["sha256"],
+          "tool": None if tool is None else f"{tool.get('name')}@{tool.get('commit')}", "builtAt": built}
+
+
+def read_build_source(pkl_path, pkl_sha256: str | None) -> str | None:
+  """sha256 of the onnx the pkl with this sha256 was built from, or None (no record, broken, or another build)."""
+  if not is_sha256(pkl_sha256):
+    return None
+  record = _read_record(pkl_path)
+  if record is None:
     return None
   source, output = record.get("source"), record.get("output")
   if not isinstance(source, dict) or not isinstance(output, dict):
@@ -154,18 +196,44 @@ def load_table(path: Path = TABLE_PATH) -> dict[tuple[str, str], dict[str, Any]]
     return {}
 
 
+def _catalog_entry(source: str, sha256: str) -> dict[str, Any] | None:
+  """An eGPU model of the model list (PLAN 6장 9): named the same way, by its sha256 only."""
+  if source != EGPU_RELEASE:
+    return None
+  try:
+    from openpilot.kovapilot.models.catalog import load_catalog
+    entry = load_catalog().by_sha.get(sha256)
+  except Exception:
+    return None
+  if entry is None or entry["target"] != "egpu":
+    return None
+  evidence = entry.get("evidence") or {}
+  return {"displayName": entry["displayName"], "modelId": entry.get("checkpoint"), "source": EGPU_RELEASE,
+          "file": SOURCE_FILES[EGPU_RELEASE], "sha256": sha256, "size": entry.get("sizeBytes"),
+          "evidence": {"kind": "model-catalog", "repository": str(evidence.get("repository", "")),
+                       "commit": str(evidence.get("commit", "")), "title": str(evidence.get("title", "")),
+                       "url": "kovapilot/models/models_catalog.json", "catalogModelId": entry["modelId"]}}
+
+
 def lookup(source: str, sha256: str | None, table: dict | None = None) -> dict[str, Any] | None:
   if source not in SOURCES or not is_sha256(sha256):
     return None
+  explicit = table is not None
   table = load_table() if table is None else table
-  return table.get((source, sha256))
+  found = table.get((source, sha256))
+  if found is None and not explicit:
+    found = _catalog_entry(source, sha256)
+  return found
 
 
 def main(argv: list[str]) -> int:
+  tool_commit = None
+  if len(argv) == 6 and argv[0] == "build-record" and argv[4] == "--tool-commit":
+    tool_commit, argv = argv[5], argv[:4]
   if len(argv) == 4 and argv[0] == "build-record":
     # never fails the build: without a record the local model just shows no name
     try:
-      write_build_record(argv[1], argv[2], argv[3])
+      write_build_record(argv[1], argv[2], argv[3], tool_commit)
     except Exception as e:
       print(f"kova model build record not written: {e!r}", file=sys.stderr)
       try:

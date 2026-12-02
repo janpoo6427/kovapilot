@@ -523,7 +523,7 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
-               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None) -> web.Application:
+               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -573,4 +573,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
   app.router.add_post("/v1/device/restart", device_restart)
   app.router.add_post("/v1/owner/pair", owner_pair)
   app.router.add_post("/v1/owner/confirm", owner_confirm)
+  if models is not None:
+    # eGPU model choice for the next ignition (kova_modelsel_impl_1202, gateway/models_api.py)
+    from openpilot.kovapilot.gateway.models_api import attach as attach_models
+    attach_models(app, models)
   return app

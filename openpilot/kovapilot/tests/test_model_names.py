@@ -88,8 +88,12 @@ def test_build_record_ties_the_built_pkl_to_its_onnx(tmp_path):
   local, _ = _model_files(tmp_path)
   record = json.loads(build_record_path(local).read_text())
   assert build_record_path(local).name == "driving_tinygrad.pkl.kova_build.json"
-  assert record == {"version": 1, "source": {"file": "driving_supercombo.onnx", "sha256": ONNX_FULL, "size": len(ONNX_BYTES)},
-                    "output": {"file": "driving_tinygrad.pkl", "sha256": LOCAL_FULL, "size": local.stat().st_size}}
+  # kova_modelsel_impl_1202: record 2 adds the tool and the build time (test_model_names_v2.py)
+  built_at = record.pop("builtAt")
+  assert record == {"version": 2, "source": {"file": "driving_supercombo.onnx", "sha256": ONNX_FULL, "size": len(ONNX_BYTES)},
+                    "output": {"file": "driving_tinygrad.pkl", "sha256": LOCAL_FULL, "size": local.stat().st_size},
+                    "tool": {"name": "tinygrad", "commit": None}}
+  assert set(built_at) == {"unixMs", "unixSynced", "monotonicMs", "bootId"}
   assert read_build_source(local, LOCAL_FULL) == ONNX_FULL
   # a pkl rebuilt from another onnx (or changed by hand) is not the one the record names
   assert read_build_source(local, hashlib.sha256(b"another build").hexdigest()) is None

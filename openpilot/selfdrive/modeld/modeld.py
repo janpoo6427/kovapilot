@@ -45,6 +45,7 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, modeld_pkl_path, load_oob, wait_for_chestnut
+from openpilot.selfdrive.modeld.helpers import BigModelMismatch, check_big_model_file, selected_big_sha
 from openpilot.kovapilot.vehicle.model_provenance import BIG, LOCAL, ModelProvenance
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
@@ -257,6 +258,9 @@ def main(demo=False):
   params.remove("ChestnutActive")
   # KOVA kova_vehinfo_1201: record only what was loaded and runs, for the KovaLink vehicle info; never raises
   provenance = ModelProvenance(params)
+  # KOVA kova_modelsel_impl_1202: which chosen eGPU model this modeld uses (none = the bundled one)
+  big_sha = selected_big_sha()
+  provenance.select(big_sha)
   if not CHESTNUT:
     provenance.big_unavailable("not_detected" if BIG_BUILT else "not_built")
 
@@ -292,13 +296,22 @@ def main(demo=False):
   model = None
   if CHESTNUT:
     big_model = None
+    big_failure = "load_failed"
     def load_big():
-      nonlocal big_model
+      nonlocal big_model, big_failure
       try:
-        wait_for_chestnut()
+        try:
+          wait_for_chestnut()
+        except TimeoutError:
+          big_failure = "egpu_absent"
+          raise
+        check_big_model_file(modeld_pkl_path(True), big_sha)
         m = ModelState(cam_w, cam_h, True)
         m.warmup()
         big_model = m
+      except BigModelMismatch:
+        big_failure = "sha_mismatch"
+        cloudlog.exception("big model file is not the chosen model")
       except Exception:
         cloudlog.exception("big model load failed")
     provenance.begin_load(BIG, modeld_pkl_path(True))
@@ -307,7 +320,7 @@ def main(demo=False):
     loader.join(BIG_MODEL_TIMEOUT)
     model = big_model
     if model is None:
-      provenance.failed(BIG)
+      provenance.failed(BIG, "load_timeout" if loader.is_alive() else big_failure)
     else:
       provenance.loaded(BIG, modeld_pkl_path(True))
     if model is None and not params.get_bool("ChestnutRetry"):

@@ -55,6 +55,8 @@ def main() -> None:
   from openpilot.kovapilot.gateway.tailscale_install import choose_directory, install as install_tailscale
   from openpilot.kovapilot.gateway.telemetry import CerealTelemetry
   from openpilot.kovapilot.gateway.vehicle_info import DrivingModelName, vehicle_info as build_vehicle_info
+  from openpilot.kovapilot.gateway.models_api import ModelV2Feed
+  from openpilot.kovapilot.models.model_service import FrameCounter, ModelService
 
   settings_params = Params()
   device_state_params = Params()
@@ -94,6 +96,19 @@ def main() -> None:
   # the running model's name in every telemetry frame (and /v1/vpn/device), kova_modelname_1202
   telemetry.driving_model = DrivingModelName(device_state_params, telemetry.last_model_v2, is_offroad)
 
+  # eGPU model choice (kova_modelsel_impl_1202): downloads offroad, judges the next ignition, state in /data/kova_models
+  model_counter = FrameCounter()
+  model_feed = ModelV2Feed(model_counter)
+  models = None
+  try:
+    models = ModelService(device_state_params, offroad=is_offroad, parked=parked_or_offroad, device_state=model_feed.device_state,
+                          counter=model_counter, commit=lambda: vpn_device_info().get("commit"))
+  except Exception:
+    cloudlog.exception("KovaLink Gateway models unavailable")
+  else:
+    model_feed.start()
+    models.start()
+
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:
     owner_pairing = OwnerPairing(lan[0], is_offroad, partial(show_pairing_code, device_state_params))
@@ -117,7 +132,7 @@ def main() -> None:
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
-    owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update,
+    owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update, models=models,
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")
