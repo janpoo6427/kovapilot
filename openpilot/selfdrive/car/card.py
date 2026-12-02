@@ -15,6 +15,7 @@ from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAccelerato
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
@@ -183,7 +184,8 @@ class Car:
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(self.v_cruise_helper)
     self.resume_set_speed = ResumeSetSpeed()
-    self.kova_params = KovaParamsStore(ParamsKovaParamsBackend(self.params))
+    # read every 0.1 s by params_thread: the catalog and the saved values again only when their files changed (kova_cpu50_1202)
+    self.kova_params = CachedKovaValues(self.params)
     self._read_cruise_sync_settings(starting=True)
     if not REPLAY:
       try:

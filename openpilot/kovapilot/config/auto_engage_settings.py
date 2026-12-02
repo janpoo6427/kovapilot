@@ -3,13 +3,17 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY, KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY, KovaParamsError
+from openpilot.kovapilot.config.kova_params_cache import cached_values
 
 
 def read_auto_cruise(params) -> bool:
-  """engagement.auto_cruise (automatic cruise, formerly the automatic engagement)."""
+  """engagement.auto_cruise (automatic cruise, formerly the automatic engagement).
+
+  card asks every 0.1 s and selfdrived every second: the catalog and the saved values are read again only when their
+  files changed (kova_params_cache.py, kova_cpu50_1202)."""
   try:
-    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_CRUISE_KEY] == 1
+    return cached_values(params).values()[AUTO_CRUISE_KEY] == 1
   except (KovaParamsError, RuntimeError, OSError):
     return False
 
