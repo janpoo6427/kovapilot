@@ -54,7 +54,7 @@ def main() -> None:
   from openpilot.kovapilot.gateway.tailscale import Tailscale
   from openpilot.kovapilot.gateway.tailscale_install import choose_directory, install as install_tailscale
   from openpilot.kovapilot.gateway.telemetry import CerealTelemetry
-  from openpilot.kovapilot.gateway.vehicle_info import vehicle_info as build_vehicle_info
+  from openpilot.kovapilot.gateway.vehicle_info import DrivingModelName, vehicle_info as build_vehicle_info
 
   settings_params = Params()
   device_state_params = Params()
@@ -90,6 +90,9 @@ def main() -> None:
   def vehicle_info() -> dict:
     model_v2 = telemetry.model_v2()
     return build_vehicle_info(device_state_params, model_v2, offroad=is_offroad(), now_ns=time.monotonic_ns())
+
+  # the running model's name in every telemetry frame (and /v1/vpn/device), kova_modelname_1202
+  telemetry.driving_model = DrivingModelName(device_state_params, telemetry.last_model_v2, is_offroad)
 
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:

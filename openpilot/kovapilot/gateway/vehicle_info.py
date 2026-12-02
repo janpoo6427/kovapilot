@@ -8,19 +8,30 @@ Model evidence: a name is filled only when
   2. modelV2 arrived within 1 s and was sent after that model was loaded and started running, and
   3. modelV2.big matches the model the record says runs.
 A model file on disk or ChestnutActive alone is never runtime evidence.
+
+KOVA kova_modelname_1202 (janpoo6427 2026-12-02 09:38): each model also gets displayName (or null), nameStatus
+(verified/unknown) and provenance (file, sha256, source, evidence). The name comes only from the sha256 modeld recorded
+after the load (vehicle/model_names.py): the big pkl by its own sha256, the local pkl by the onnx sha256 its build
+record names. Nothing is hashed per request. The same running-model name goes to the telemetry frames (drivingModel).
+KOVA: 모델 표시 이름은 modeld가 로드 때 잰 sha256으로 이름표에서만 찾음(요청마다 다시 해싱 안 함). 못 찾으면 unknown.
 """
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
+from openpilot.kovapilot.vehicle.model_names import EGPU_RELEASE, LOCAL_BUILD, SOURCE_FILES, is_sha256, lookup
 from openpilot.kovapilot.vehicle.model_provenance import (BIG, LOCAL, PARAM as PROVENANCE_PARAM, RECORD_VERSION, SHA_PREFIX_LENGTH,
                                                           SLOTS, STATES, process_start_time)
 
 SCHEMA_VERSION = 1
 MODEL_V2_FRESH_NS = 1_000_000_000
 MODEL_FILES = {LOCAL: "driving_tinygrad.pkl", BIG: "big_driving_tinygrad.pkl"}
+MODEL_SOURCES = {LOCAL: LOCAL_BUILD, BIG: EGPU_RELEASE}
+VERIFIED, UNKNOWN = "verified", "unknown"
+DRIVING_MODEL_INTERVAL_NS = 1_000_000_000
 _SHA = re.compile(rf"[0-9a-f]{{{SHA_PREFIX_LENGTH}}}")
 # fingerprinting found no supported car (opendbc car_helpers)
 _NOT_A_VEHICLE = ("", "MOCK")
@@ -152,6 +163,14 @@ def _valid_record(record) -> bool:
       return False
     if model.get("loadedAt") is not None and type(model["loadedAt"]) is not int:
       return False
+    # kova_modelname_1202 fields (absent in records of an older modeld: no display name then)
+    for key in ("sha256Full", "sourceSha256"):
+      if model.get(key) is not None and not is_sha256(model[key]):
+        return False
+    if model.get("sha256Full") is not None and model["sha256Full"][:SHA_PREFIX_LENGTH] != model.get("sha256"):
+      return False
+    if model.get("sourceSha256") is not None and (slot != LOCAL or model.get("sha256Full") is None):
+      return False
   running = record.get("running")
   if running is not None and record[running]["state"] != "running":
     return False
@@ -160,14 +179,36 @@ def _valid_record(record) -> bool:
   return True
 
 
+def _no_name() -> dict:
+  return {"displayName": None, "nameStatus": UNKNOWN, "provenance": None}
+
+
 def _unknown_models(running: str, fresh: bool, big_state: str = "unknown", local_state: str = "unknown") -> dict:
   return {"running": running, "modelV2Fresh": fresh,
-          "local": {"name": None, "state": local_state}, "big": {"name": None, "state": big_state}}
+          "local": {"name": None, "state": local_state, **_no_name()}, "big": {"name": None, "state": big_state, **_no_name()},
+          "displayName": None, "nameStatus": UNKNOWN}
+
+
+def _named(slot: str, model: dict, names: dict | None) -> dict:
+  """displayName, nameStatus and provenance of a model modeld loaded and hashed (no file is read here)."""
+  full = model.get("sha256Full")
+  if full is None:
+    return _no_name()
+  source = MODEL_SOURCES[slot]
+  source_sha = model.get("sourceSha256") if slot == LOCAL else None
+  entry = lookup(source, source_sha if slot == LOCAL else full, names)
+  provenance = {"file": model["file"], "sha256": full, "source": source,
+                "sourceFile": SOURCE_FILES[LOCAL_BUILD] if slot == LOCAL else None, "sourceSha256": source_sha,
+                "modelId": entry.get("modelId") if entry else None, "evidence": dict(entry["evidence"]) if entry else None}
+  if entry is None:
+    return {"displayName": None, "nameStatus": UNKNOWN, "provenance": provenance}
+  return {"displayName": entry["displayName"], "nameStatus": VERIFIED, "provenance": provenance}
 
 
 def running_models(params, model_v2: tuple[int, bool] | None, *, offroad: bool, now_ns: int,
-                   start_time: Callable[[int], int | None] = process_start_time) -> dict[str, Any]:
-  """models block. model_v2 = (logMonoTime, big) of the last modelV2 received, or None."""
+                   start_time: Callable[[int], int | None] = process_start_time, names: dict | None = None) -> dict[str, Any]:
+  """models block. model_v2 = (logMonoTime, big) of the last modelV2 received, or None. names: the name table
+  (model_names.parse_table), the bundled model_names.json when None."""
   if offroad:
     # modeld runs only onroad
     return _unknown_models("none", False, "not_loaded", "not_loaded")
@@ -198,18 +239,69 @@ def running_models(params, model_v2: tuple[int, bool] | None, *, offroad: bool, 
     model = record[name]
     state = model["state"]
     has_name = state in ("running", "loaded") and model["file"] is not None and model["sha256"] is not None
-    return {"name": f"{model['file']}@{model['sha256']}" if has_name else None, "state": state}
+    return {"name": f"{model['file']}@{model['sha256']}" if has_name else None, "state": state,
+            **(_named(name, model, names) if has_name else _no_name())}
 
-  return {"running": running, "modelV2Fresh": True, "local": slot(LOCAL), "big": slot(BIG)}
+  models = {"running": running, "modelV2Fresh": True, "local": slot(LOCAL), "big": slot(BIG)}
+  models.update(displayName=models[running]["displayName"], nameStatus=models[running]["nameStatus"])
+  return models
+
+
+def driving_model_summary(models: dict | None) -> dict[str, Any]:
+  """The running model as the telemetry frames carry it: {running, displayName, nameStatus}."""
+  try:
+    running = models["running"]
+    display_name, status = models["displayName"], models["nameStatus"]
+    if running not in (*SLOTS, "none", "unknown") or status not in (VERIFIED, UNKNOWN):
+      raise ValueError(running)
+    if status == VERIFIED and not isinstance(display_name, str):
+      raise ValueError(display_name)
+  except (KeyError, TypeError, ValueError):
+    running, display_name, status = "unknown", None, UNKNOWN
+  return {"running": running, "displayName": display_name if status == VERIFIED else None, "nameStatus": status}
+
+
+class DrivingModelName:
+  """Running model name for the telemetry frames (up to 20 Hz, several clients): worked out at most once a second
+  from the same evidence as /v1/vehicle-info, never raises. Reads only the modeld record, never a model file."""
+
+  def __init__(self, params, model_v2: Callable[[], tuple[int, bool] | None], offroad: Callable[[], bool], *,
+               clock: Callable[[], int] = time.monotonic_ns, start_time: Callable[[int], int | None] = process_start_time,
+               names: dict | None = None, interval_ns: int = DRIVING_MODEL_INTERVAL_NS):
+    self.params = params
+    self.model_v2 = model_v2
+    self.offroad = offroad
+    self.clock = clock
+    self.start_time = start_time
+    self.names = names
+    self.interval_ns = interval_ns
+    self._at: int | None = None
+    self._value: dict[str, Any] | None = None
+
+  def __call__(self) -> dict[str, Any]:
+    try:
+      now = int(self.clock())
+    except Exception:
+      return driving_model_summary(None)
+    if self._value is not None and self._at is not None and 0 <= now - self._at < self.interval_ns:
+      return dict(self._value)
+    try:
+      models = running_models(self.params, self.model_v2(), offroad=self.offroad(), now_ns=now,
+                              start_time=self.start_time, names=self.names)
+    except Exception:
+      models = None
+    self._at, self._value = now, driving_model_summary(models)
+    return dict(self._value)
 
 
 def vehicle_info(params, model_v2: tuple[int, bool] | None, *, offroad: bool, now_ns: int,
-                 start_time: Callable[[int], int | None] = process_start_time, catalog: dict | None = None) -> dict[str, Any]:
+                 start_time: Callable[[int], int | None] = process_start_time, catalog: dict | None = None,
+                 names: dict | None = None) -> dict[str, Any]:
   name, source, car_params = selected_vehicle(params)
   return {
     "schemaVersion": SCHEMA_VERSION,
     "selectedVehicleName": name,
     "vehicleSource": source,
     "supportedFeatures": supported_features(params, car_params, catalog),
-    "models": running_models(params, model_v2, offroad=offroad, now_ns=now_ns, start_time=start_time),
+    "models": running_models(params, model_v2, offroad=offroad, now_ns=now_ns, start_time=start_time, names=names),
   }

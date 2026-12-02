@@ -7,9 +7,12 @@ KOVA: modeld가 무엇을 불러와 돌리는지 기록만 함(모델 계산·�
 Record (param KovaModelProvenance, cleared on manager start):
   {"version": 1, "generation": <new per modeld start>, "pid": <modeld pid>, "pidStartTime": </proc/<pid>/stat starttime>,
    "running": "big" | "local" | null, "runningSince": <time.monotonic_ns()> | null,
-   "local": {"file", "sha256", "state", "loadedAt"}, "big": {"file", "sha256", "state", "loadedAt"}}
+   "local": {"file", "sha256", "sha256Full", "sourceSha256", "state", "loadedAt"}, "big": {... the same}}
 sha256 is the first 12 hex characters of the file modeld loaded, hashed in a low-priority thread after the loads;
 it stays null when the file changed (inode, size or mtime) between the load and the hash.
+KOVA kova_modelname_1202: sha256Full is the whole sha256 of that same hash (for the model name, vehicle/model_names.py).
+sourceSha256 (local only) is the sha256 of the onnx that pkl was built from, from the build record next to it, only when
+that record names exactly this sha256Full; else null. Hashed once per load: the Gateway never hashes model files.
 """
 from __future__ import annotations
 
@@ -20,6 +23,8 @@ import time
 import uuid
 from pathlib import Path
 
+from openpilot.kovapilot.vehicle.model_names import read_build_source
+
 PARAM = "KovaModelProvenance"
 RECORD_VERSION = 1
 SHA_PREFIX_LENGTH = 12
@@ -29,6 +34,7 @@ LOCAL_STATES = ("running", "loaded", "not_loaded")
 BIG_STATES = ("running", "loading", "failed", "not_detected", "not_built", "not_loaded")
 STATES = {LOCAL: LOCAL_STATES, BIG: BIG_STATES}
 _HASH_CHUNK = 1 << 20
+_NO_HASH = {"sha256": None, "sha256Full": None, "sourceSha256": None}
 
 
 def process_start_time(pid: int) -> int | None:
@@ -54,6 +60,12 @@ def _identity(path: Path) -> tuple[int, int, int, int] | None:
 
 def file_sha256_prefix(path: Path, identity: tuple[int, int, int, int] | None) -> str | None:
   """sha256 prefix of path, or None when it cannot be read or is no longer the file seen before the load."""
+  sha = file_sha256(path, identity)
+  return None if sha is None else sha[:SHA_PREFIX_LENGTH]
+
+
+def file_sha256(path: Path, identity: tuple[int, int, int, int] | None) -> str | None:
+  """Whole sha256 of path, or None when it cannot be read or is no longer the file seen before the load."""
   if identity is None or _identity(path) != identity:
     return None
   digest = hashlib.sha256()
@@ -67,7 +79,7 @@ def file_sha256_prefix(path: Path, identity: tuple[int, int, int, int] | None) -
     return None
   if _identity(path) != identity:
     return None
-  return digest.hexdigest()[:SHA_PREFIX_LENGTH]
+  return digest.hexdigest()
 
 
 def _lower_thread_priority() -> None:
@@ -80,11 +92,13 @@ def _lower_thread_priority() -> None:
 class ModelProvenance:
   """Collects what modeld loaded and writes the whole record after each change. Never raises."""
 
-  def __init__(self, params, *, pid: int | None = None, clock=time.monotonic_ns, hasher=file_sha256_prefix,
-               start_hash=None, hash_in_thread: bool = True, start_time=process_start_time, log=None):
+  def __init__(self, params, *, pid: int | None = None, clock=time.monotonic_ns, hasher=file_sha256,
+               start_hash=None, hash_in_thread: bool = True, start_time=process_start_time, log=None,
+               build_source=read_build_source):
     self.params = params
     self.clock = clock
     self.hasher = hasher
+    self.build_source = build_source
     if start_hash is None:
       start_hash = self._hash_in_thread if hash_in_thread else self._hash_now
     self.start_hash = start_hash
@@ -99,7 +113,8 @@ class ModelProvenance:
     self.generation = uuid.uuid4().hex
     self.running: str | None = None
     self.running_since: int | None = None
-    self.models = {slot: {"file": None, "sha256": None, "state": "not_loaded", "loadedAt": None} for slot in SLOTS}
+    self.models = {slot: {"file": None, "sha256": None, "sha256Full": None, "sourceSha256": None, "state": "not_loaded",
+                          "loadedAt": None} for slot in SLOTS}
     self._identities: dict[str, tuple | None] = {}
     self._pending: list[tuple[str, Path, tuple | None]] = []
 
@@ -112,7 +127,7 @@ class ModelProvenance:
     """Called before the file is opened: remember which file it was."""
     def change():
       model = self.models[slot]
-      model.update(file=Path(path).name, sha256=None, loadedAt=None)
+      model.update(file=Path(path).name, loadedAt=None, **_NO_HASH)
       self._identities[slot] = _identity(Path(path))
       if slot == BIG:
         model["state"] = "loading"
@@ -122,7 +137,7 @@ class ModelProvenance:
     """The model in path finished loading (and warming up)."""
     def change():
       model = self.models[slot]
-      model.update(file=Path(path).name, sha256=None, loadedAt=self.clock())
+      model.update(file=Path(path).name, loadedAt=self.clock(), **_NO_HASH)
       if model["state"] != "running":
         model["state"] = "loaded"
       return self._identities.get(slot)
@@ -144,7 +159,7 @@ class ModelProvenance:
     """The big model did not load or stopped running."""
     def change():
       model = self.models[slot]
-      model.update(sha256=None, loadedAt=None, state="failed" if slot == BIG else "not_loaded")
+      model.update(loadedAt=None, state="failed" if slot == BIG else "not_loaded", **_NO_HASH)
       if self.running == slot:
         self.running, self.running_since = None, None
     self._event(change)
@@ -192,13 +207,15 @@ class ModelProvenance:
         self._log_exception("model provenance write failed")
       self.write_failed = True
 
-  def _hash_done(self, slot: str, path: Path, loaded_at: int | None, sha: str | None) -> None:
+  def _hash_done(self, slot: str, path: Path, loaded_at: int | None, sha: str | None, source_sha: str | None = None) -> None:
     def change():
       model = self.models[slot]
       # only for the same load: a later load, failure or a different file keeps its own record
       if sha is None or model["loadedAt"] != loaded_at or model["file"] != path.name or model["state"] not in ("running", "loaded"):
         return
-      model["sha256"] = sha
+      model["sha256"] = sha[:SHA_PREFIX_LENGTH]
+      model["sha256Full"] = sha if len(sha) == 64 else None
+      model["sourceSha256"] = source_sha if model["sha256Full"] is not None else None
     self._event(change)
 
   def _hash_now(self, slot: str, path: Path, identity) -> None:
@@ -208,7 +225,14 @@ class ModelProvenance:
       sha = self.hasher(path, identity)
     except Exception:
       sha = None
-    self._hash_done(slot, path, loaded_at, sha)
+    source_sha = None
+    if slot == LOCAL and sha is not None:
+      # the onnx this pkl was built from (build record next to it, written by the build)
+      try:
+        source_sha = self.build_source(path, sha)
+      except Exception:
+        source_sha = None
+    self._hash_done(slot, path, loaded_at, sha, source_sha)
 
   def _hash_in_thread(self, slot: str, path: Path, identity) -> None:
     def work():

@@ -123,11 +123,19 @@
     "modelV2Fresh": false,
     "local": {
       "name": null,
-      "state": "not_loaded"
+      "state": "not_loaded",
+      "displayName": null,
+      "nameStatus": "unknown",
+      "provenance": null
     },
     "big": {
       "name": null,
-      "state": "not_loaded"
-    }
+      "state": "not_loaded",
+      "displayName": null,
+      "nameStatus": "unknown",
+      "provenance": null
+    },
+    "displayName": null,
+    "nameStatus": "unknown"
   }
 }

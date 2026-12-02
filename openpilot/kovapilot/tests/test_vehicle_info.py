@@ -21,15 +21,37 @@ from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_KEY
 from openpilot.kovapilot.gateway.vehicle_info import running_models, selected_vehicle, vehicle_info
 from openpilot.kovapilot.tests.test_gateway_app import MemoryBackend
 from openpilot.kovapilot.tests.test_native_longitudinal_ioniq9 import _ioniq9_car_params
+from openpilot.kovapilot.vehicle.model_names import parse_table, write_build_record
 from openpilot.kovapilot.vehicle.model_provenance import (BIG, LOCAL, PARAM, ModelProvenance, file_sha256_prefix,
                                                           process_start_time)
 
 FIXTURES = Path(__file__).with_name("fixtures")
 LOCAL_BYTES = b"kova local driving model (test)\n"
 BIG_BYTES = b"kova big driving model (test)\n"
+ONNX_BYTES = b"kova local driving onnx (test)\n"
 MODELD_PID, MODELD_START = 4321, 987_654
-LOCAL_SHA = hashlib.sha256(LOCAL_BYTES).hexdigest()[:12]
-BIG_SHA = hashlib.sha256(BIG_BYTES).hexdigest()[:12]
+LOCAL_FULL = hashlib.sha256(LOCAL_BYTES).hexdigest()
+BIG_FULL = hashlib.sha256(BIG_BYTES).hexdigest()
+ONNX_FULL = hashlib.sha256(ONNX_BYTES).hexdigest()
+LOCAL_SHA = LOCAL_FULL[:12]
+BIG_SHA = BIG_FULL[:12]
+TEST_EVIDENCE = {"kind": "test", "repository": "kovapilot/tests", "commit": "0" * 40, "title": "test model",
+                 "url": "https://example.invalid/test-model"}
+# a name table for the test files above (the bundled model_names.json names the real models)
+TEST_NAMES = parse_table({"version": 1, "models": [
+  {"displayName": "KOVA test local model", "modelId": "test-local/1", "source": "local-build", "file": "driving_supercombo.onnx",
+   "sha256": ONNX_FULL, "size": len(ONNX_BYTES), "evidence": TEST_EVIDENCE},
+  {"displayName": "KOVA test big model", "modelId": "test-big/1", "source": "egpu-release", "file": "big_driving_tinygrad.pkl",
+   "sha256": BIG_FULL, "size": len(BIG_BYTES), "evidence": TEST_EVIDENCE}]})
+NEW_SLOT_KEYS = ("displayName", "nameStatus", "provenance")
+
+
+def _core(models):
+  """The models block as before kova_modelname_1202 (those fields keep their meaning)."""
+  core = {key: value for key, value in models.items() if key not in ("displayName", "nameStatus")}
+  for slot in (LOCAL, BIG):
+    core[slot] = {key: value for key, value in models[slot].items() if key not in NEW_SLOT_KEYS}
+  return core
 
 
 class FakeParams:
@@ -69,10 +91,15 @@ def _alive(pid):
   return MODELD_START if pid == MODELD_PID else None
 
 
-def _model_files(tmp_path):
+def _model_files(tmp_path, build_record=True):
   local, big = tmp_path / "driving_tinygrad.pkl", tmp_path / "big_driving_tinygrad.pkl"
   local.write_bytes(LOCAL_BYTES)
   big.write_bytes(BIG_BYTES)
+  if build_record:
+    # what the build writes next to the pkl it compiled (selfdrive/modeld/SConscript)
+    onnx = tmp_path / "driving_supercombo.onnx"
+    onnx.write_bytes(ONNX_BYTES)
+    write_build_record(onnx, local)
   return local, big
 
 
@@ -101,10 +128,11 @@ def _car(params=None, *, current=True):
   return FakeParams(values)
 
 
-def _response(params, model_v2, *, offroad, now_ns, start_time=_alive):
+def _response(params, model_v2, *, offroad, now_ns, start_time=_alive, names=TEST_NAMES):
   """The real HTTP response of the Gateway app for these inputs."""
   app = create_app(KovaParamsStore(MemoryBackend()), lambda: offroad,
-                   vehicle_info=lambda: vehicle_info(params, model_v2, offroad=offroad, now_ns=now_ns, start_time=start_time))
+                   vehicle_info=lambda: vehicle_info(params, model_v2, offroad=offroad, now_ns=now_ns, start_time=start_time,
+                                                     names=names))
 
   async def get():
     async with TestClient(TestServer(app)) as client:
@@ -133,7 +161,9 @@ def test_fixture_big_running(tmp_path):
   body = _response(params, (t, True), offroad=False, now_ns=t + 200_000_000)
   assert body == _fixture("vehicle_info_big_running.json")
   assert body["models"]["big"]["name"] == f"big_driving_tinygrad.pkl@{BIG_SHA}"
-  assert body["models"]["local"] == {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "loaded"}
+  assert _core(body["models"])["local"] == {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "loaded"}
+  assert body["models"]["displayName"] == body["models"]["big"]["displayName"] == "KOVA test big model"
+  assert body["models"]["nameStatus"] == "verified"
 
 
 def test_fixture_big_failed_then_local_running(tmp_path):
@@ -142,7 +172,8 @@ def test_fixture_big_failed_then_local_running(tmp_path):
   t = _after(params)
   body = _response(params, (t, False), offroad=False, now_ns=t + 50_000_000)
   assert body == _fixture("vehicle_info_big_failed_local_running.json")
-  assert body["models"]["big"] == {"name": None, "state": "failed"}
+  assert _core(body["models"])["big"] == {"name": None, "state": "failed"}
+  assert body["models"]["displayName"] == "KOVA test local model" and body["models"]["nameStatus"] == "verified"
 
 
 def test_fixture_offroad(tmp_path):
@@ -152,8 +183,9 @@ def test_fixture_offroad(tmp_path):
   # modeld (only onroad) and its last modelV2 are not evidence offroad
   body = _response(params, (t, True), offroad=True, now_ns=t + 100_000_000)
   assert body == _fixture("vehicle_info_offroad.json")
-  assert body["models"] == {"running": "none", "modelV2Fresh": False,
-                            "local": {"name": None, "state": "not_loaded"}, "big": {"name": None, "state": "not_loaded"}}
+  assert _core(body["models"]) == {"running": "none", "modelV2Fresh": False,
+                                   "local": {"name": None, "state": "not_loaded"}, "big": {"name": None, "state": "not_loaded"}}
+  assert body["models"]["displayName"] is None and body["models"]["nameStatus"] == "unknown"
 
 
 def test_fixtures_match_the_contract_shape():
@@ -162,7 +194,15 @@ def test_fixtures_match_the_contract_shape():
     assert set(body) == {"schemaVersion", "selectedVehicleName", "vehicleSource", "supportedFeatures", "models"}
     assert body["schemaVersion"] == 1
     assert body["vehicleSource"] in ("auto_fingerprint", "last_route", "unknown")
-    assert set(body["models"]) == {"running", "modelV2Fresh", "local", "big"}
+    # kova_modelname_1202 adds displayName/nameStatus beside the earlier fields
+    assert set(body["models"]) == {"running", "modelV2Fresh", "local", "big", "displayName", "nameStatus"}
+    for slot in ("local", "big"):
+      model = body["models"][slot]
+      assert set(model) == {"name", "state", "displayName", "nameStatus", "provenance"}
+      assert model["nameStatus"] in ("verified", "unknown")
+      assert (model["displayName"] is not None) == (model["nameStatus"] == "verified")
+      if model["provenance"] is not None:
+        assert set(model["provenance"]) == {"file", "sha256", "source", "sourceFile", "sourceSha256", "modelId", "evidence"}
     for feature in body["supportedFeatures"]:
       assert set(feature) == {"id", "name", "state", "reason"}
       assert feature["state"] in ("supported", "unsupported", "unknown")
@@ -174,9 +214,9 @@ def test_local_only_runs_and_big_not_built(tmp_path):
   _modeld(params, tmp_path, "local_only", Clock())
   t = _after(params)
   models = running_models(params, (t, False), offroad=False, now_ns=t + 1, start_time=_alive)
-  assert models == {"running": "local", "modelV2Fresh": True,
-                    "local": {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "running"},
-                    "big": {"name": None, "state": "not_built"}}
+  assert _core(models) == {"running": "local", "modelV2Fresh": True,
+                           "local": {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "running"},
+                           "big": {"name": None, "state": "not_built"}}
 
 
 def test_big_fails_while_running_then_local(tmp_path):
@@ -192,8 +232,8 @@ def test_big_fails_while_running_then_local(tmp_path):
   t = record["runningSince"] + 1
   models = running_models(params, (t, False), offroad=False, now_ns=t + 1, start_time=_alive)
   assert models["running"] == "local"
-  assert models["local"] == {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "running"}
-  assert models["big"] == {"name": None, "state": "failed"}
+  assert _core(models)["local"] == {"name": f"driving_tinygrad.pkl@{LOCAL_SHA}", "state": "running"}
+  assert _core(models)["big"] == {"name": None, "state": "failed"}
 
 
 def test_modeld_restart_changes_pid_or_start_time_so_no_name(tmp_path):
@@ -202,8 +242,8 @@ def test_modeld_restart_changes_pid_or_start_time_so_no_name(tmp_path):
   t = _after(params)
   for start_time in (lambda pid: None, lambda pid: MODELD_START + 1):
     models = running_models(params, (t, True), offroad=False, now_ns=t + 1, start_time=start_time)
-    assert models == {"running": "unknown", "modelV2Fresh": True,
-                      "local": {"name": None, "state": "unknown"}, "big": {"name": None, "state": "unknown"}}
+    assert _core(models) == {"running": "unknown", "modelV2Fresh": True,
+                             "local": {"name": None, "state": "unknown"}, "big": {"name": None, "state": "unknown"}}
 
 
 def test_model_v2_before_load_or_stale_or_big_mismatch_gives_no_name(tmp_path):
@@ -228,8 +268,8 @@ def test_loading_big_model_shows_loading_without_names(tmp_path):
   prov = ModelProvenance(params, pid=MODELD_PID, clock=Clock(), hash_in_thread=False, start_time=_alive)
   prov.begin_load(BIG, big)
   models = running_models(params, None, offroad=False, now_ns=prov.clock(), start_time=_alive)
-  assert models == {"running": "unknown", "modelV2Fresh": False,
-                    "local": {"name": None, "state": "unknown"}, "big": {"name": None, "state": "loading"}}
+  assert _core(models) == {"running": "unknown", "modelV2Fresh": False,
+                           "local": {"name": None, "state": "unknown"}, "big": {"name": None, "state": "loading"}}
 
 
 @pytest.mark.parametrize("broken", [None, "not json", [], {"version": 2}, {"version": 1, "pid": "4321"}])
@@ -239,7 +279,7 @@ def test_broken_or_missing_record_gives_unknown(tmp_path, broken):
   t = _after(params)
   record = deepcopy(params.values[PARAM])
   params.values[PARAM] = broken
-  assert running_models(params, (t, True), offroad=False, now_ns=t + 1, start_time=_alive) == {
+  assert _core(running_models(params, (t, True), offroad=False, now_ns=t + 1, start_time=_alive)) == {
     "running": "unknown", "modelV2Fresh": True, "local": {"name": None, "state": "unknown"}, "big": {"name": None, "state": "unknown"}}
   # a record that claims two running models or a wrong file or hash is rejected too
   for change in (lambda r: r["local"].update(state="running"), lambda r: r["big"].update(file="other.pkl"),
@@ -261,8 +301,9 @@ def test_no_hash_means_running_without_name(tmp_path):
   prov.start_hashes()
   t = _after(params)
   models = running_models(params, (t, False), offroad=False, now_ns=t + 1, start_time=_alive)
-  assert models["running"] == "local" and models["local"] == {"name": None, "state": "running"}
-  assert models["big"] == {"name": None, "state": "not_detected"}
+  assert models["running"] == "local" and _core(models)["local"] == {"name": None, "state": "running"}
+  assert _core(models)["big"] == {"name": None, "state": "not_detected"}
+  assert models["local"]["nameStatus"] == "unknown" and models["local"]["provenance"] is None
 
 
 # --- vehicle name and features ----------------------------------------------------------------------------------
@@ -524,7 +565,10 @@ def test_modeld_records_local_only(monkeypatch, tmp_path):
   params, records = _run_modeld(monkeypatch, tmp_path, chestnut=False)
   record = params.values[PARAM]
   assert record["running"] == "local" and record["local"]["sha256"] == LOCAL_SHA
-  assert record["big"] == {"file": None, "sha256": None, "state": "not_built", "loadedAt": None}
+  assert record["big"] == {"file": None, "sha256": None, "sha256Full": None, "sourceSha256": None, "state": "not_built",
+                           "loadedAt": None}
+  # kova_modelname_1202: the whole sha256 and the onnx from the build record next to the pkl
+  assert record["local"]["sha256Full"] == LOCAL_FULL and record["local"]["sourceSha256"] == ONNX_FULL
   import os
   assert record["pid"] == os.getpid() and record["pidStartTime"] == process_start_time(os.getpid())
 
@@ -534,6 +578,7 @@ def test_modeld_records_big_running_and_runtime_fallback(monkeypatch, tmp_path):
   assert [r["big"]["state"] for r in records][:1] == ["loading"]
   record = params.values[PARAM]
   assert record["running"] == "big" and record["big"]["sha256"] == BIG_SHA and record["local"]["state"] == "loaded"
+  assert record["big"]["sha256Full"] == BIG_FULL and record["big"]["sourceSha256"] is None
   assert params.values.get("ChestnutActive") is True
 
   params, records = _run_modeld(monkeypatch, tmp_path, chestnut=True, big_fails_running=True)

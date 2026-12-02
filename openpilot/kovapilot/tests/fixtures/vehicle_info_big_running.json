@@ -123,11 +123,47 @@
     "modelV2Fresh": true,
     "local": {
       "name": "driving_tinygrad.pkl@1b174e480cf1",
-      "state": "loaded"
+      "state": "loaded",
+      "displayName": "KOVA test local model",
+      "nameStatus": "verified",
+      "provenance": {
+        "file": "driving_tinygrad.pkl",
+        "sha256": "1b174e480cf176ade4f207ed3030d520a923b945e0bd7d6c1eed66c0896b53c9",
+        "source": "local-build",
+        "sourceFile": "driving_supercombo.onnx",
+        "sourceSha256": "9929d7d059d8125b0b2c6352b357a4a6f63acdb8acae8067f522dee5289911c6",
+        "modelId": "test-local/1",
+        "evidence": {
+          "kind": "test",
+          "repository": "kovapilot/tests",
+          "commit": "0000000000000000000000000000000000000000",
+          "title": "test model",
+          "url": "https://example.invalid/test-model"
+        }
+      }
     },
     "big": {
       "name": "big_driving_tinygrad.pkl@c78979e64873",
-      "state": "running"
-    }
+      "state": "running",
+      "displayName": "KOVA test big model",
+      "nameStatus": "verified",
+      "provenance": {
+        "file": "big_driving_tinygrad.pkl",
+        "sha256": "c78979e6487311973ae55060180cb05067f9bbc58db503e7bbbfa1fa73d6aa22",
+        "source": "egpu-release",
+        "sourceFile": null,
+        "sourceSha256": null,
+        "modelId": "test-big/1",
+        "evidence": {
+          "kind": "test",
+          "repository": "kovapilot/tests",
+          "commit": "0000000000000000000000000000000000000000",
+          "title": "test model",
+          "url": "https://example.invalid/test-model"
+        }
+      }
+    },
+    "displayName": "KOVA test big model",
+    "nameStatus": "verified"
   }
 }

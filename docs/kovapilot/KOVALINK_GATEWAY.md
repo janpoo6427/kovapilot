@@ -221,6 +221,48 @@ and `modelV2.big` matches; otherwise names are `null` and states `unknown`.
 Offroad: `running: none`, `modelV2Fresh: false`, both `not_loaded`. Example
 responses: `openpilot/kovapilot/tests/fixtures/vehicle_info_*.json`.
 
+Model display names (kova_modelname_1202, janpoo6427 2026-12-02; added beside
+the fields above, which keep their meaning):
+
+- `models.local` / `models.big` also carry `displayName` (string or `null`),
+  `nameStatus` (`verified` or `unknown`) and `provenance` (object or `null`).
+- `models.displayName` / `models.nameStatus` are those of the running model
+  (`null` / `unknown` while `running` is `none` or `unknown`).
+- `nameStatus: verified` only when the model has a `name` under the evidence
+  above and the sha256 modeld recorded after the load is in
+  `openpilot/kovapilot/vehicle/model_names.json`: the big model by the sha256
+  of `big_driving_tinygrad.pkl` itself (`source: egpu-release`), the local
+  model by the sha256 of the `driving_supercombo.onnx` it was built from
+  (`source: local-build`), read from `driving_tinygrad.pkl.kova_build.json`
+  that the build writes, and only when that record names the sha256 of the
+  pkl modeld loaded. A file name, a setting or a path never gives a name.
+  Everything else is `displayName: null`, `nameStatus: unknown`.
+- `provenance` (only for a model with a `name` whose whole sha256 modeld
+  recorded): `file`, `sha256` (64 hex, the loaded file), `source`
+  (`local-build` or `egpu-release`), `sourceFile` (`driving_supercombo.onnx`
+  for local, else `null`), `sourceSha256` (the onnx sha256 for local, `null`
+  when there is no matching build record, always `null` for big), `modelId`
+  and `evidence` (`kind`, `repository`, `commit`, `title`, `url`, and the
+  table's other evidence fields; both `null` when the sha256 is not in the table).
+- Model files are hashed once by modeld after each load; requests and
+  telemetry frames never hash or read a model file.
+
+```json
+"models": {
+  "running": "big", "modelV2Fresh": true,
+  "local": {"name": "driving_tinygrad.pkl@<first 12 hex>", "state": "loaded",
+            "displayName": "Cheddar Model", "nameStatus": "verified",
+            "provenance": {"file": "driving_tinygrad.pkl", "sha256": "<sha256 of the pkl built on this comma>",
+                           "source": "local-build", "sourceFile": "driving_supercombo.onnx",
+                           "sourceSha256": "350a47ea…", "modelId": "c8198a2a-…/16384",
+                           "evidence": {"kind": "upstream-commit", "repository": "commaai/openpilot",
+                                        "commit": "b3ab22efe…", "title": "Cheddar Model  (#39255)", "url": "https://github.com/commaai/openpilot/commit/b3ab22efe…"}}},
+  "big": {"name": "big_driving_tinygrad.pkl@e62c2ae933bd", "state": "running",
+          "displayName": "Fairy Tale Model", "nameStatus": "verified", "provenance": {"…": "…"}},
+  "displayName": "Fairy Tale Model", "nameStatus": "verified"
+}
+```
+
 If Git cannot inspect the working tree, status and previews return
 `dirtyKnown: false`. Previews compare committed snapshots and can show the
 file count with local changes still unknown.
@@ -318,6 +360,12 @@ Telemetry frames also carry, display only:
 - `autoLaneChange`: `setting` (`on`/`off`/`unknown`), `laneChange` (modelV2 lane change state),
   `direction`, `auto` (`modelV2.meta.kovaAutoLaneChange` when the build has it, else `unknown`),
   `blindSpotLeft`/`blindSpotRight` and `blindSpotFresh` (`null` when the build has no such field).
+- `drivingModel` (kova_modelname_1202): `{"running": "big" | "local" | "none" | "unknown",
+  "displayName": string | null, "nameStatus": "verified" | "unknown"}`, the running model of
+  `GET /v1/vehicle-info` (same evidence and name table), worked out at most once a second. A frame
+  without it comes from an older kovapilot (show no name). `GET /v1/vpn/device` carries it in its
+  `telemetry` frame too. Example: `"drivingModel": {"running": "big", "displayName": "Fairy Tale Model",
+  "nameStatus": "verified"}`.
 
 `GET /v1/git/status` also returns `restartEnabled`. `POST /v1/device/restart`
 sets `DoReboot`, the same request as the device's Reboot button, and returns
