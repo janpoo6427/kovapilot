@@ -1,4 +1,4 @@
-"""Free road raise (janpoo 2026-12-02 10:34, 11:12, 11:17): climb to the set speed when nothing ahead slows the car.
+"""Free road raise (janpoo 2026-12-02 10:34, 11:12, 11:17, 12:37): climb to the set speed when nothing ahead slows the car.
 
 The planner takes the smallest of the lead MPC, the cruise, the driving model (e2e) and the speed caps
 (longitudinal_planner.py). The model does not know the set speed, so with no lead and the model only holding its
@@ -13,7 +13,11 @@ state (off / waiting / raising) over one set of hold reasons; any reason keeps t
   cap       a curve slowdown, a speed cap (camera, road limit, bump, navigation turn, lane change) or a lane change;
   turn      the next navigation turn is within 12 s at the current speed;
   slow      under 3 m/s or standing (the launch profile drives the start).
-With no reason for more than 3 s the raise starts at the cruise jerk limit of 0.6 m/s^3.
+With navigation guidance (guidance_known) and no reason for more than 3 s the raise starts at the cruise jerk limit of
+0.6 m/s^3. Without guidance (janpoo 12:37, answer 1: the raise must not feel like a sudden push) the turn reason cannot
+see the junctions ahead, so the raise waits 5 s, climbs at half the acceleration (0.15 / 0.25 / 0.4 m/s^2), grows from
+the model value over 2 s at least and never faster than 0.15 m/s^3, and fades out over the last 5 km/h to the set
+speed. The hold reasons still stop it at once in both cases.
 The cruise states (engage, standby, SET) are not touched: this only changes one acceleration candidate.
 """
 from enum import IntEnum
@@ -35,11 +39,23 @@ PLAN_TIME_S = 6.0
 PLAN_DROP_MPS = 3.0 / 3.6
 WAIT_S = 3.0
 TURN_TIME_S = 12.0  # janpoo 11:17 A: 40 km/h about 130 m, 80 km/h about 270 m
+# Without navigation guidance (janpoo 12:37, plan kova_cruiseplan2_1202 answer 1 and replay (c)): half the acceleration
+NO_NAV_RAISE_ACCEL = {Personality.aggressive: 0.4, Personality.standard: 0.25, Personality.relaxed: 0.15,
+                      Personality.moreRelaxed: 0.15}
+NO_NAV_RAISE_ACCEL_DEFAULT = 0.25
+NO_NAV_WAIT_S = 5.0
+NO_NAV_JERK = 0.15  # m/s^3 at most while the raise grows
+NO_NAV_RAMP_S = 2.0  # the raise acceleration is reached in this time at least
+NO_NAV_FADE_MPS = 5.0 / 3.6  # within 5 km/h of the set speed the raise fades out linearly
 
 
 def raise_accel(personality) -> float:
   # the selfdriveState field reads as a capnp enum: compare, do not hash
   return next((accel for level, accel in RAISE_ACCEL.items() if personality == level), RAISE_ACCEL_DEFAULT)
+
+
+def no_nav_raise_accel(personality) -> float:
+  return next((accel for level, accel in NO_NAV_RAISE_ACCEL.items() if personality == level), NO_NAV_RAISE_ACCEL_DEFAULT)
 
 
 class RaiseState(IntEnum):
@@ -81,6 +97,17 @@ def hold_reasons(*, a_e2e: float, should_stop_e2e: bool, model, radar_state, cap
   return tuple(reasons)
 
 
+def guidance_known(navigation) -> bool:
+  """The navigation guidance the turn reason relies on: the WebSocket v2 app linked, guiding, on the route, with a
+  current guide point (navcamd drops it 4 s after the last guidance_current, carrot_navi_v2.ITEM_TIMEOUT_NS).
+  Not guiding, no app (or only the legacy UDP app), no guide point, off route, no message: no guidance."""
+  try:
+    return (str(navigation.source) == "carrotV2" and bool(navigation.guidanceActive) and not navigation.offRoute and
+            bool(navigation.current.valid))
+  except AttributeError:
+    return False
+
+
 class FreeRoadRaise:
   def __init__(self, dt: float):
     self.dt = dt
@@ -91,30 +118,38 @@ class FreeRoadRaise:
     self.wait_s = 0.0
     self.a_raise: float | None = None
     self.reasons: tuple[str, ...] = ("off",)
+    self.nav_known = False
 
   def update(self, *, enabled: bool, reasons: tuple[str, ...], a_e2e: float, v_ego: float, v_cruise: float,
-             personality) -> float:
+             personality, nav_known: bool = False) -> float:
     """The model candidate: a_e2e, or lifted towards the set speed while raising."""
     if not enabled or reasons:
       self.reset()
       self.reasons = reasons if enabled else ("off",)
       return a_e2e
     self.reasons = ()
+    self.nav_known = nav_known
     if self.state == RaiseState.off:
       self.state, self.wait_s = RaiseState.waiting, 0.0
     elif self.state == RaiseState.waiting:
       self.wait_s += self.dt
-      if self.wait_s > WAIT_S:
+      if self.wait_s > (WAIT_S if nav_known else NO_NAV_WAIT_S):
         self.state = RaiseState.raising
     if self.state != RaiseState.raising:
       return a_e2e
     left = v_cruise - v_ego if isfinite(v_cruise) and isfinite(v_ego) else 0.0
-    target = min(raise_accel(personality), left / SETTLE_TIME_S)
+    if nav_known:
+      target = min(raise_accel(personality), left / SETTLE_TIME_S)
+      step = RAISE_JERK * self.dt
+    else:
+      accel = no_nav_raise_accel(personality)
+      target = min(accel, accel * left / NO_NAV_FADE_MPS, left / SETTLE_TIME_S)
+      step = min(NO_NAV_JERK, accel / NO_NAV_RAMP_S) * self.dt
     if target <= 0.0:
       self.a_raise = None  # on or over the set speed: the model value as before
       return a_e2e
     prev = self.a_raise if self.a_raise is not None else a_e2e
-    self.a_raise = min(target, prev + RAISE_JERK * self.dt)
+    self.a_raise = min(target, prev + step)
     return max(a_e2e, self.a_raise)
 
 
@@ -135,12 +170,18 @@ class TurnAhead:
     self.navigation, self.received_ns = navigation, received_ns
     self.anchor_odo_m = self.odo_m
 
+  def fresh(self, now_ns: int) -> bool:
+    return self.received_ns is not None and 0 <= now_ns - self.received_ns <= GUIDANCE_TIMEOUT_NS
+
+  def known(self, now_ns: int) -> bool:
+    """Navigation guidance within 1 s (guidance_known); a missing or older kovaNavigation is no guidance."""
+    return self.navigation is not None and self.fresh(now_ns) and guidance_known(self.navigation)
+
   def distance(self, now_ns: int, v_ego: float) -> float | None:
     if self.last_ns is not None and 0 < now_ns - self.last_ns <= MAX_INPUT_AGE_NS and isfinite(v_ego) and v_ego > 0:
       self.odo_m += v_ego * (now_ns - self.last_ns) / 1e9
     self.last_ns = now_ns
-    fresh = self.received_ns is not None and 0 <= now_ns - self.received_ns <= GUIDANCE_TIMEOUT_NS
-    points = turn_points(self.navigation) if fresh else None
+    points = turn_points(self.navigation) if self.fresh(now_ns) else None
     if not points:
       return None
     travelled = self.odo_m - self.anchor_odo_m

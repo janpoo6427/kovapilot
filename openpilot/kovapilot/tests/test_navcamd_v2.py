@@ -2,7 +2,7 @@ import ipaddress
 import json
 
 import openpilot.cereal.messaging as messaging
-from openpilot.kovapilot.navigation.carrot_navi_v2 import stream_handle
+from openpilot.kovapilot.navigation.carrot_navi_v2 import ITEM_TIMEOUT_NS, stream_handle
 from openpilot.kovapilot.navigation.navcamd import NavCamera, navigation_message
 from openpilot.kovapilot.navigation.vehicle_navi import NaviWarning
 from openpilot.kovapilot.tests.test_carrot_navi_v2 import envelope, requirements
@@ -178,3 +178,49 @@ def test_v2_lane_current_feeds_the_lane_position():
     state = nav.navigation(t)
     got = (state["laneCount"], state["currentLane"]) if state.get("laneValid") else None
     assert got == expected, value
+
+
+def test_v2_traffic_signal_and_crossroad_are_recorded_and_counted_down():
+  # janpoo 2026-12-02 12:37 A: kovaNavigation records the distances; no control reads them
+  nav = NavCamera(None, session="s")
+  app = App(nav)
+  app.send("guidance_current", {"distance_m": 400, "turn_type": 101}, SEC)
+  app.send("navigation_status", {"mode": "guiding", "guidance_active": True, "off_route": False}, SEC)
+  app.send("traffic_signal", {"visible": True, "distance_m": 150}, SEC)
+  app.send("crossroad", {"visible": True, "distance_m": 90}, SEC)
+  nav.update_speed(SEC, 10.0)
+  nav.step(SEC)
+  nav.update_speed(SEC + SEC // 5, 10.0)  # 2 m driven since the report
+  nav.step(SEC + SEC // 5)
+  state = nav.navigation(SEC + SEC // 5)
+  assert (state["trafficSignalDistanceM"], state["crossroadDistanceM"]) == (148.0, 88.0)
+  reader = messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation
+  assert (reader.trafficSignalDistanceM, reader.crossroadDistanceM) == (148.0, 88.0)
+  app.send("traffic_signal", {"visible": False}, 2 * SEC)  # the signal is no longer shown: none (-1), the junction stays
+  nav.step(2 * SEC)
+  state = nav.navigation(2 * SEC)
+  assert "trafficSignalDistanceM" not in state and state["crossroadDistanceM"] == 88.0
+  reader = messaging.log_from_bytes(navigation_message(state).to_bytes()).kovaNavigation
+  assert (reader.trafficSignalDistanceM, reader.crossroadDistanceM) == (-1.0, 88.0)
+  empty = NavCamera(None, session="t").navigation(0)  # no app
+  reader = messaging.log_from_bytes(navigation_message(empty).to_bytes()).kovaNavigation
+  assert (reader.trafficSignalDistanceM, reader.crossroadDistanceM) == (-1.0, -1.0)
+
+
+def test_v2_guide_point_older_than_4s_is_no_guidance_for_the_raise():
+  from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
+
+  nav = NavCamera(None, session="s")
+  app = App(nav)
+  app.send("guidance_current", {"distance_m": 400, "turn_type": 101}, SEC)
+  app.send("navigation_status", {"mode": "guiding", "guidance_active": True, "off_route": False}, SEC)
+
+  def known(t):
+    nav.step(t)
+    ahead = TurnAhead()
+    ahead.receive(messaging.log_from_bytes(navigation_message(nav.navigation(t)).to_bytes()).kovaNavigation, t)
+    return ahead.known(t)
+  assert known(SEC)
+  app.send("navigation_status", {"mode": "guiding", "guidance_active": True, "off_route": False}, 4 * SEC)  # app still there
+  assert known(SEC + ITEM_TIMEOUT_NS)
+  assert not known(SEC + ITEM_TIMEOUT_NS + 1)  # no guide point for over 4 s

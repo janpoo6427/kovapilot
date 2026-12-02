@@ -46,7 +46,7 @@ def test_manifest_lists_the_whole_catalog_and_enables_only_the_json_items_used()
   assert sorted(s["stream_handle"] for s in streams) == list(range(1, 29))
   enabled = {s["name"] for s in streams if s["enabled"]}
   assert enabled == ENABLED == {"guidance_current", "guidance_next", "speed", "route", "navigation_status",
-                                "lane_current"}
+                                "lane_current", "traffic_signal", "crossroad"}
   assert all(s["kind"] == "json" for s in streams if s["enabled"])  # no PNG, no map render
   assert {s["params"]["theme"] for s in streams if s["name"].startswith("crossroad_")} == {"auto"}
   assert all(s["params"]["delivery_mode"] == "on_change_with_heartbeat" for s in streams if s["kind"] == "json")
@@ -283,3 +283,31 @@ def test_server_thread_on_a_real_socket():
   finally:
     server.stop()
   assert not server._thread.is_alive()
+
+
+def test_traffic_signal_and_crossroad_distances_while_visible():
+  # janpoo 2026-12-02 12:37 A: received and recorded in kovaNavigation only
+  receiver, session = negotiated()
+  sockets = {name: object() for name in ("traffic_signal", "crossroad")}
+  for name, sock in sockets.items():
+    receiver.open_item(sock, session, name)
+  receiver.item(sockets["traffic_signal"], session, "traffic_signal",
+                envelope(session, "traffic_signal", 1, {"visible": True, "distance_m": 120, "last_update_age_ms": 300,
+                                                         "lights": {"red": {"on": True, "remain_sec": 12}}}), SEC)
+  receiver.item(sockets["crossroad"], session, "crossroad",
+                envelope(session, "crossroad", 1, {"visible": True, "distance_m": 85, "image_code": 3}), SEC)
+  snap = receiver.snapshot(SEC)
+  assert (snap.signal_distance_m, snap.signal_received_ns, snap.crossroad_distance_m, snap.crossroad_received_ns) == (
+    120, SEC, 85, SEC)
+  snap = receiver.snapshot(SEC + ITEM_TIMEOUT_NS)
+  assert (snap.signal_distance_m, snap.crossroad_distance_m) == (120, 85)
+  snap = receiver.snapshot(SEC + ITEM_TIMEOUT_NS + 1)  # no repeat for over 4 s
+  assert (snap.signal_distance_m, snap.signal_received_ns, snap.crossroad_distance_m, snap.crossroad_received_ns) == (
+    None, None, None, None)
+  for sequence, value in enumerate(({"visible": False, "distance_m": 50}, {"visible": True}, {"visible": True, "distance_m": -3},
+                                    {"visible": "yes", "distance_m": 40}, {"distance_m": 40}), start=2):
+    receiver.item(sockets["traffic_signal"], session, "traffic_signal", envelope(session, "traffic_signal", sequence, value),
+                  6 * SEC)
+    assert receiver.snapshot(6 * SEC).signal_distance_m is None, value
+  receiver.item(sockets["crossroad"], session, "crossroad", envelope(session, "crossroad", 2, present=False), 6 * SEC)
+  assert receiver.snapshot(6 * SEC).crossroad_distance_m is None

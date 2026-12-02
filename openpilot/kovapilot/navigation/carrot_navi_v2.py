@@ -33,8 +33,10 @@ RENDER_NAMES = ("map_main",)
 CATALOG = tuple([("json", n) for n in JSON_NAMES] + [("image", n) for n in IMAGE_NAMES] +
                 [("render", n) for n in RENDER_NAMES])
 # Turn-by-turn, road speed limit, cameras and bumps, remaining route, guidance state and
-# the road category carrot uses to ignore bumps on motorways.
-ENABLED = frozenset(("guidance_current", "guidance_next", "speed", "route", "navigation_status", "lane_current"))
+# the road category carrot uses to ignore bumps on motorways. traffic_signal and crossroad give the distance to the
+# next signal and junction, recorded in kovaNavigation only (janpoo 2026-12-02 12:37 A: no control reads them yet).
+ENABLED = frozenset(("guidance_current", "guidance_next", "speed", "route", "navigation_status", "lane_current",
+                     "traffic_signal", "crossroad"))
 # Heartbeat mode repeats an unchanged value every second, so a camera ahead of a stopped
 # car stays fresh as with UDP 7706 (on_change alone goes quiet).
 JSON_PARAMS = {"delivery_mode": "on_change_with_heartbeat", "interval_ms": 1000, "stale_timeout_ms": 10000}
@@ -155,6 +157,14 @@ def received_within(now_ns: int, received_ns: int, timeout_ns: int) -> bool:
   return -RECEIVED_AHEAD_NS <= now_ns - received_ns <= timeout_ns
 
 
+def point_distance(value) -> int | None:
+  """distance_m of a traffic_signal or crossroad value while visible (carrot_navi_api.md 5.2); None otherwise."""
+  value = _dict(value)
+  if value.get("visible") is not True:
+    return None
+  return _count(value.get("distance_m"), MAX_DISTANCE_M)
+
+
 def road_limit_kph(speed) -> int:
   """speed.road_limit_kph is already validated by the app: 10..200 in steps of 10; 0 unknown."""
   limit = _count(_dict(speed).get("road_limit_kph"), 200)
@@ -224,6 +234,11 @@ class Snapshot:
   lane_count: int = 0
   current_lane: int = 0
   lane_received_ns: int | None = None
+  # traffic_signal / crossroad within ITEM_TIMEOUT_NS while visible, m from the report; None when not known. Recorded only.
+  signal_distance_m: int | None = None
+  signal_received_ns: int | None = None
+  crossroad_distance_m: int | None = None
+  crossroad_received_ns: int | None = None
 
 
 def parse_lane(value) -> tuple[int, int]:
@@ -380,6 +395,9 @@ class V2Receiver:
       lane = self.records.get("lane_current")
       lane_fresh = lane is not None and lane.present and received_within(now_ns, lane.received_ns, LANE_TIMEOUT_NS)
       lane_count, current_lane = parse_lane(lane.value) if lane_fresh else (0, 0)
+      signal, crossroad = fresh("traffic_signal"), fresh("crossroad")
+      signal_m = point_distance(signal.value) if signal is not None and signal.present else None
+      crossroad_m = point_distance(crossroad.value) if crossroad is not None and crossroad.present else None
       return Snapshot(
         connected=True, app_version=self.app_version, peer=self.peer, last_received_ns=self.last_received_ns,
         speed_sequence=speed.sequence if speed is not None else None,
@@ -394,4 +412,6 @@ class V2Receiver:
         remaining_time_s=_count(route_value.get("remain_time_sec"), MAX_TIME_S) or 0,
         lane_count=lane_count, current_lane=current_lane,
         lane_received_ns=lane.received_ns if lane_count else None,
+        signal_distance_m=signal_m, signal_received_ns=signal.received_ns if signal_m is not None else None,
+        crossroad_distance_m=crossroad_m, crossroad_received_ns=crossroad.received_ns if crossroad_m is not None else None,
       )

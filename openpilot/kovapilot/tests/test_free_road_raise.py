@@ -1,7 +1,9 @@
 """Free road raise (janpoo 2026-12-02 10:34, 11:12 A, 11:17 A): with no lead and the model only holding its speed the
 planner climbs to the set speed after 3 s, at 0.3 / 0.5 / 0.8 m/s^2 by personality, never over the set speed, and keeps
 the model value at once for each hold reason (model braking or stop, model speed plan drop, lead, curve or speed cap,
-navigation turn within 12 s)."""
+navigation turn within 12 s). Without navigation guidance (janpoo 12:37) it waits 5 s, climbs at half the acceleration,
+grows at most 0.15 m/s^3 and fades out over the last 5 km/h; the traffic signal and crossroad distances are recorded only."""
+import inspect
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,6 +11,7 @@ import pytest
 from opendbc.car.structs import car
 
 from openpilot.cereal import log
+import openpilot.cereal.messaging as messaging
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.longitudinal import free_accel as fa
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
@@ -38,7 +41,7 @@ V0_DEFAULT = 48 / 3.6
 
 
 def drive(*, seconds=20.0, v0=V0_DEFAULT, set_kph=56.0, personality=P.standard, model_accel=0.0, event=None,
-          turn_ahead=None, delay_s=0.2):
+          turn_ahead=None, delay_s=0.2, nav_known=True):
   """Closed loop: the planner output becomes the car's acceleration after delay_s. event(t, sm) may change the inputs.
   Returns per frame (t, v, output accel, model candidate after the raise, state)."""
   cp = car.CarParams.new_message(openpilotLongitudinalControl=True, pcmCruise=False, longitudinalActuatorDelay=delay_s)
@@ -56,7 +59,7 @@ def drive(*, seconds=20.0, v0=V0_DEFAULT, set_kph=56.0, personality=P.standard, 
     ta = turn_ahead(t, v) if turn_ahead is not None else None
     if event is not None:
       event(t, sm)
-    planner.update(sm, now_ns=1_000_000_000 + i * DT_NS, turn_ahead_m=ta)
+    planner.update(sm, now_ns=1_000_000_000 + i * DT_NS, turn_ahead_m=ta, nav_known=nav_known)
     a = float(planner.output_a_target)
     rows.append((t, v, a, planner.free_raise.a_raise, planner.free_raise.state))
     pipe = [a] + pipe[:-1]
@@ -205,7 +208,7 @@ def test_disengaged_or_gas_resets():
   sm = planner_inputs(vEgo=kph(45), vCruise=80.0)
   for i in range(int(5.0 / DT_MDL)):
     set_model(sm, kph(45))
-    planner.update(sm, now_ns=1_000_000_000 + i * DT_NS)
+    planner.update(sm, now_ns=1_000_000_000 + i * DT_NS, nav_known=True)
   assert planner.free_raise.state == fa.RaiseState.raising
   sm["controlsState"].longControlState = "off"
   planner.update(sm, now_ns=2_000_000_000)
@@ -254,3 +257,198 @@ def test_turn_ahead_12s_examples():
   assert "turn" in fa.hold_reasons(model=sm["modelV2"], turn_ahead_m=265.0, v_ego=kph(80), **base)
   assert "turn" not in fa.hold_reasons(model=sm["modelV2"], turn_ahead_m=270.0, v_ego=kph(80), **base)
   assert np.isclose(kph(40) * fa.TURN_TIME_S, 133.3, atol=0.1)
+
+
+# --- without navigation guidance (janpoo 2026-12-02 12:37, plan kova_cruiseplan2_1202 answer 1: no sudden push) ---------
+
+
+def nav_message(*, source="carrotV2", active=True, off_route=False, current=True, turn=101, distance=800.0, signal_m=None,
+                crossroad_m=None):
+  """kovaNavigation as plannerd reads it; turn 101 (exit right) is not a turn, so it alone does not hold the raise."""
+  msg = messaging.new_message("kovaNavigation")
+  nav = msg.kovaNavigation
+  nav.source = source
+  nav.guidanceActive, nav.offRoute = active, off_route
+  nav.current.valid = current
+  nav.current.turnType = turn if current else -1
+  nav.current.distanceM = distance
+  if signal_m is not None:
+    nav.trafficSignalDistanceM = signal_m
+  if crossroad_m is not None:
+    nav.crossroadDistanceM = crossroad_m
+  return messaging.log_from_bytes(msg.to_bytes()).kovaNavigation
+
+
+def test_no_guidance_cases():
+  t0 = 1_000_000_000
+
+  def known(navigation, now=t0):
+    ahead = fa.TurnAhead()
+    if navigation is not None:
+      ahead.receive(navigation, t0)
+    return ahead.known(now)
+  assert known(nav_message())
+  assert not known(nav_message(active=False))  # guidance not started in the app
+  assert not known(nav_message(source="none")) and not known(nav_message(source="carrotLegacy"))  # no v2 app linked
+  assert not known(nav_message(current=False))  # no guide point (navcamd drops it 4 s after the last one)
+  assert not known(None)  # no kovaNavigation
+  assert known(nav_message(), now=t0 + 1_000_000_000) and not known(nav_message(), now=t0 + 1_000_000_001)  # over 1 s old
+  assert not known(nav_message(off_route=True))
+  assert not fa.guidance_known(None) and not fa.guidance_known(SimpleNamespace())
+
+
+@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.15), (P.standard, 0.25), (P.aggressive, 0.4),
+                                               (P.moreRelaxed, 0.15)])
+def test_no_guidance_waits_5s_and_climbs_at_half(personality, accel):
+  rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=20.0, nav_known=False)
+  start = first_raise(rows)
+  assert start is not None and fa.NO_NAV_WAIT_S < start <= fa.NO_NAV_WAIT_S + 2 * DT_MDL
+  assert all(a_raise is None for t, _, _, a_raise, _ in rows if t < start)
+  assert max(r[2] for r in rows) == pytest.approx(accel, abs=0.005)
+  assert fa.no_nav_raise_accel(personality) == pytest.approx(fa.raise_accel(personality) / 2)
+
+
+@pytest.mark.parametrize("personality", [P.relaxed, P.standard, P.aggressive])
+@pytest.mark.parametrize("model_accel", [0.0, -0.25, 0.1])
+def test_no_guidance_raise_grows_at_most_0_15_per_second(personality, model_accel):
+  rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=16.0, nav_known=False, model_accel=model_accel)
+  start = first_raise(rows)
+  assert start is not None
+  steps = [(b[2] - a[2]) / DT_MDL for a, b in zip(rows, rows[1:], strict=False) if b[4] == fa.RaiseState.raising]
+  assert max(steps) <= fa.NO_NAV_JERK + 1e-6
+  raises = [(b[3] - (a[3] if a[3] is not None else b[3])) / DT_MDL for a, b in zip(rows, rows[1:], strict=False)
+            if b[3] is not None]
+  assert max(raises) <= fa.NO_NAV_JERK + 1e-6
+  accel = fa.no_nav_raise_accel(personality)
+  assert max(raises) <= accel / fa.NO_NAV_RAMP_S + 1e-6  # from 0 to the raise acceleration in 2 s at least
+  if model_accel <= 0.0:
+    reached = next(t for t, _, _, a_raise, _ in rows if a_raise is not None and a_raise >= accel - 1e-9)
+    assert reached - start >= fa.NO_NAV_RAMP_S - DT_MDL - 1e-9
+
+
+@pytest.mark.parametrize("personality", [P.relaxed, P.standard])
+def test_no_guidance_never_over_set_speed_and_fades_out(personality):
+  accel = fa.no_nav_raise_accel(personality)
+  for set_kph in (30.0, 56.0, 100.0):
+    for gap in (2.0, 8.0, 20.0):
+      rows = drive(v0=kph(set_kph - gap), set_kph=set_kph, personality=personality, seconds=60.0, nav_known=False)
+      assert max(v for _, v, *_ in rows) <= kph(set_kph) + 0.01
+      for _, v, _, a_raise, _ in rows:  # within 5 km/h the raise is at most its share of what is left
+        assert a_raise is None or a_raise <= accel * max(0.0, kph(set_kph) - v) / fa.NO_NAV_FADE_MPS + 1e-6
+      if gap <= 8.0:
+        assert rows[-1][1] >= kph(set_kph - 1.0)  # it settles on the set speed
+
+
+def test_no_guidance_aggressive_overshoot_not_more_than_the_model_boost(monkeypatch):
+  for set_kph in (56.0, 100.0):
+    raised = max(v for _, v, *_ in drive(v0=kph(set_kph - 2), set_kph=set_kph, personality=P.aggressive, seconds=30.0,
+                                         nav_known=False))
+    with monkeypatch.context() as m:
+      m.setattr(fa, "NO_NAV_WAIT_S", 1e9)
+      before = max(v for _, v, *_ in drive(v0=kph(set_kph - 2), set_kph=set_kph, personality=P.aggressive, seconds=30.0,
+                                           nav_known=False))
+    assert raised <= before + 0.01
+
+
+@pytest.mark.parametrize("name", list(HOLDS))
+def test_no_guidance_hold_reason_stops_raise_at_once(name):
+  # the hold reasons are not softened: the same frame goes back to the model value
+  event, turn = HOLDS[name]
+  t_on = 9.0
+  rows = drive(v0=kph(40), set_kph=80.0, seconds=11.0, nav_known=False,
+               event=(lambda t, sm: event(t, sm) if t >= t_on and event else None),
+               turn_ahead=(lambda t, v: turn(t, v) if t >= t_on and turn else None))
+  before = [r for r in rows if r[0] < t_on]
+  assert before[-1][4] == fa.RaiseState.raising and before[-1][3] == pytest.approx(0.25)
+  first = next(r for r in rows if r[0] >= t_on)
+  assert first[4] == fa.RaiseState.off and first[3] is None
+  assert first[2] <= 0.0 + 1e-6
+
+
+class RaiseBefore:
+  """FreeRoadRaise.update of ade198ae8 (before the guidance split), kept here to compare bit for bit."""
+  def __init__(self, dt):
+    self.dt = dt
+    self.reset()
+
+  def reset(self):
+    self.state = fa.RaiseState.off
+    self.wait_s = 0.0
+    self.a_raise = None
+    self.reasons = ("off",)
+
+  def update(self, *, enabled, reasons, a_e2e, v_ego, v_cruise, personality, **_):
+    if not enabled or reasons:
+      self.reset()
+      self.reasons = reasons if enabled else ("off",)
+      return a_e2e
+    self.reasons = ()
+    if self.state == fa.RaiseState.off:
+      self.state, self.wait_s = fa.RaiseState.waiting, 0.0
+    elif self.state == fa.RaiseState.waiting:
+      self.wait_s += self.dt
+      if self.wait_s > 3.0:
+        self.state = fa.RaiseState.raising
+    if self.state != fa.RaiseState.raising:
+      return a_e2e
+    left = v_cruise - v_ego if np.isfinite(v_cruise) and np.isfinite(v_ego) else 0.0
+    target = min(fa.raise_accel(personality), left / 2.0)
+    if target <= 0.0:
+      self.a_raise = None
+      return a_e2e
+    prev = self.a_raise if self.a_raise is not None else a_e2e
+    self.a_raise = min(target, prev + 0.6 * self.dt)
+    return max(a_e2e, self.a_raise)
+
+
+def test_with_guidance_bit_for_bit_as_before(monkeypatch):
+  import random
+  rng = random.Random(1202)
+  new, old = fa.FreeRoadRaise(DT_MDL), RaiseBefore(DT_MDL)
+  personalities = [P.relaxed, P.standard, P.aggressive, P.moreRelaxed]
+  for _ in range(20000):
+    kw = {"enabled": rng.random() > 0.02, "reasons": () if rng.random() > 0.05 else ("lead",),
+          "a_e2e": rng.uniform(-0.3, 0.4), "v_ego": rng.uniform(3.0, 30.0), "v_cruise": rng.uniform(3.0, 31.0),
+          "personality": rng.choice(personalities)}
+    assert new.update(nav_known=True, **kw) == old.update(**kw)
+    assert (new.state, new.wait_s, new.a_raise, new.reasons) == (old.state, old.wait_s, old.a_raise, old.reasons)
+  # closed loop through the planner, with the hold reasons
+  import openpilot.selfdrive.controls.lib.longitudinal_planner as lpm
+  cases = [{}, {"personality": P.aggressive}, {"personality": P.relaxed, "v0": kph(54)}, {"event": model_brake},
+           {"event": lambda t, sm: lead(t, sm) if 5.0 <= t < 5.5 else None},
+           {"turn_ahead": lambda t, v: v * 11.0 if t >= 6.0 else None}]
+  for case in cases:
+    now = drive(seconds=14.0, nav_known=True, **case)
+    with monkeypatch.context() as m:
+      m.setattr(lpm, "FreeRoadRaise", RaiseBefore)
+      before = drive(seconds=14.0, nav_known=True, **case)
+    assert now == before
+
+
+def test_signal_and_crossroad_distances_are_recorded_but_do_not_change_the_raise():
+  import openpilot.selfdrive.controls.lib.longitudinal_planner as lpm
+  import openpilot.selfdrive.controls.plannerd as plannerd
+  for module in (fa, lpm, plannerd):
+    source = inspect.getsource(module)
+    assert "trafficSignalDistanceM" not in source and "crossroadDistanceM" not in source
+
+  def run(navigation):
+    cp = car.CarParams.new_message(openpilotLongitudinalControl=True, pcmCruise=False, longitudinalActuatorDelay=0.2)
+    planner = LongitudinalPlanner(cp, init_v=kph(40))
+    sm = planner_inputs(vEgo=kph(40), vCruise=80.0)
+    ahead, out = fa.TurnAhead(), []
+    for i in range(int(12.0 / DT_MDL)):
+      now = 1_000_000_000 + i * DT_NS
+      if i % 4 == 0:
+        ahead.receive(navigation, now)
+      set_model(sm, kph(40))
+      planner.update(sm, now_ns=now, turn_ahead_m=ahead.distance(now, kph(40)), nav_known=ahead.known(now))
+      out.append((float(planner.output_a_target), planner.free_raise.a_raise, int(planner.free_raise.state)))
+    return out
+  for active in (True, False):
+    plain, marked = nav_message(active=active), nav_message(active=active, signal_m=30.0, crossroad_m=20.0)
+    assert (plain.trafficSignalDistanceM, plain.crossroadDistanceM) == (-1.0, -1.0)
+    assert (marked.trafficSignalDistanceM, marked.crossroadDistanceM) == (30.0, 20.0)
+    raised = run(plain)
+    assert raised == run(marked)
+    assert any(state == fa.RaiseState.raising for *_, state in raised)

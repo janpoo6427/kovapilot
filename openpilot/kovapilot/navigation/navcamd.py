@@ -67,6 +67,8 @@ class NavCamera:
     self.v2_sdi_ns: int | None = None
     self.snapshot = Snapshot()
     self.guide_anchor: tuple[int, float] | None = None  # (reception ns, odo m) of the current guide point
+    # (reception ns, odo m) of the traffic_signal and crossroad distances (kovaNavigation, recorded only)
+    self.point_anchors: dict[str, tuple[int, float]] = {}
     self.vehicle = VehicleCameraTracker(VEHICLE_SOURCE, session)
     # Road limit events only while plannerd follows them (navigation.road_speed_limit_profile).
     self.road_limit = RoadLimitTracker(session) if road_limit else None
@@ -118,6 +120,11 @@ class NavCamera:
       self.guide_anchor = None
     elif self.guide_anchor is None or self.guide_anchor[0] != snapshot.current_received_ns:
       self.guide_anchor = snapshot.current_received_ns, self.odo_m
+    for name, received in (("signal", snapshot.signal_received_ns), ("crossroad", snapshot.crossroad_received_ns)):
+      if received is None:
+        self.point_anchors.pop(name, None)
+      elif name not in self.point_anchors or self.point_anchors[name][0] != received:
+        self.point_anchors[name] = received, self.odo_m
 
     legacy = self.app.connected(now_ns)
     connected = legacy or self.v2_live
@@ -180,6 +187,12 @@ class NavCamera:
     if snapshot.lane_count:
       # lane_current within 2 s (carrot_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
       state.update(laneValid=True, laneCount=snapshot.lane_count, currentLane=snapshot.current_lane)
+    # the next traffic signal and junction while the app shows them, counted down like the guide point; schema default -1
+    for name, key, distance in (("signal", "trafficSignalDistanceM", snapshot.signal_distance_m),
+                                ("crossroad", "crossroadDistanceM", snapshot.crossroad_distance_m)):
+      anchor = self.point_anchors.get(name)
+      if distance is not None and anchor is not None:
+        state[key] = max(0.0, distance - (self.odo_m - anchor[1]))
     return state
 
 

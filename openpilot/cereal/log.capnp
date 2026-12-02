@@ -2635,6 +2635,10 @@ struct KovaNavigation {
   laneValid @12 :Bool;
   laneCount @13 :UInt8;
   currentLane @14 :UInt8;
+  # traffic_signal / crossroad of the app within 4 s while visible, m, counted down with the wheel distance since the report;
+  # -1 none. Recorded only (janpoo 2026-12-02 12:37 A): no control reads them yet.
+  trafficSignalDistanceM @15 :Float32 = -1.0;
+  crossroadDistanceM @16 :Float32 = -1.0;
 
   struct Guide {
     valid @0 :Bool;

@@ -149,6 +149,8 @@ def main():
         else:
           curve.invalidate()
       turn_ahead_m = turn_ahead.distance(now_ns, sm['carState'].vEgo) if turn_ahead is not None else None
+      # navigation guidance within 1 s (free_accel.guidance_known); without it the raise waits longer and climbs gently
+      nav_known = turn_ahead.known(now_ns) if turn_ahead is not None else False
       longitudinal_planner.update(sm, camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,
                                   curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,
                                   camera_decel_mps2=camera.cap_decel_mps2 if camera is not None else None,
@@ -157,7 +159,7 @@ def main():
                                   road_limit_decel_mps2=road_limit.cap_decel_mps2 if road_limit is not None else None,
                                   bump_speed_cap=bump_cap, bump_eligible=bump is not None and cruise_speed is not None,
                                   nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible,
-                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m)
+                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m, nav_known=nav_known)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])
