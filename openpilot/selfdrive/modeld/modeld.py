@@ -37,6 +37,7 @@ from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.kovapilot.lateral.auto_lane_change import AutoLaneChange
+from openpilot.kovapilot.lateral.lane_centering import LaneCentering, corrected_curvature
 from openpilot.kovapilot.navigation.nav_blinker import NavBlinker
 from openpilot.kovapilot.hud.lane_display import lane_change_available
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
@@ -368,6 +369,7 @@ def main(demo=False):
   DH = DesireHelper()
   ALC = AutoLaneChange(CP, params)
   NB = NavBlinker(CP, params)
+  LCN = LaneCentering(params)  # KOVA steering.lane_centering (kovapilot/lateral/lane_centering.py)
   last_curvature = None  # modelV2.action.desiredCurvature sent the frame before (the return limits its change)
 
   while True:
@@ -499,6 +501,12 @@ def main(demo=False):
       modelv2_send.modelV2.meta.kovaLaneChangeBlocked = ALC.lane_change_blocked(DH.lane_change_state, DH.lane_change_direction)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableLeft = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.left)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableRight = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.right)
+      # KOVA steering.lane_centering: a small curvature toward the ego lane centre on top of the model curvature (prev_action
+      # keeps the model's own); 0.0 and the curvature untouched with the setting off; the return below still overwrites it
+      centering = LCN.update_modeld(sm, modelv2_send.modelV2, driver_cs, DH.lane_change_state, ALC, v_ego)
+      LCN.publish(modelv2_send.modelV2.meta)
+      if centering != 0.0:
+        modelv2_send.modelV2.action.desiredCurvature = corrected_curvature(action.desiredCurvature, centering)
       return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego, last_curvature)
       if return_curvature is not None:
         modelv2_send.modelV2.action.desiredCurvature = return_curvature

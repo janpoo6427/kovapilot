@@ -1,0 +1,558 @@
+"""KOVA lane centering (steering.lane_centering, kovapilot/lateral/lane_centering.py), kova_lanemode2_1202.
+
+The carrot Rust centering tests (ajouatom/openpilot 1792e639 controlsd/src/centering.rs) ported to the 20 Hz modeld step,
+the KOVA conditions one by one, the setting 0 (curvature untouched), the return after a cancelled lane change, the cluster
+LKA icon hold and the setting.
+
+KOVA: carrot Rust 가운데 보정 시험을 20 Hz로 옮김 + 끄는 조건 하나하나 + 메뉴 0 + 복귀 + LKA 아이콘 + 메뉴."""
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from openpilot.kovapilot.lateral import lane_centering as lc
+from openpilot.kovapilot.lateral.lane_centering import (ACCEL_MAX, ACCEL_RATE_MAX, CURVE_CAP_GAIN, DT, CenteringIcon, Centering,
+                                                       Inputs, LaneCentering, Sample, State, corrected_curvature)
+
+ROOT = Path(__file__).resolve().parents[2]
+CTRL_STEPS = 5  # controls (car) steps of 0.01 s per 20 Hz model frame in the closed-loop sims
+
+# modelV2's x grid is quadratic in index up to ~192 m
+XS = np.array([192. * (i / 32.) ** 2 for i in range(33)])
+
+
+def straight(centre, path):
+  """A straight lane 3.5 m wide whose centre is `centre` m right of the car, the model's path `path` m right everywhere."""
+  return np.full(33, centre - 1.75), np.full(33, centre + 1.75), np.full(33, float(path))
+
+
+def curve(curvature, inside):
+  """A curve of `curvature` (+ right, the same side as + y): lane centre and car on it, the path `inside` m to the inside."""
+  c = curvature * XS * XS / 2.
+  return c - 1.75, c + 1.75, c + inside * math.copysign(1., curvature) * np.minimum(XS / 10., 1.)
+
+
+def sample(speed, lines, **kw):
+  s = Sample(strength=1., allowed=True, speed=speed, model_curvature=0., lane_x=XS, left_y=lines[0], right_y=lines[1],
+             left_prob=0.9, right_prob=0.9, path_x=XS, path_y=lines[2])
+  for k, v in kw.items():
+    setattr(s, k, v)
+  return s
+
+
+def settle(c, s, seconds):
+  out = 0.
+  for _ in range(int(round(seconds / DT))):
+    out = c.update(s)
+  return out
+
+
+# *** carrot centering.rs tests ***
+
+def test_steers_toward_the_centre_when_the_model_holds_beside_it():
+  # carrot 00000ccb without a lead: centre 0.19 m beside the car and the path; the correction follows the centre's side
+  for side in (-1., 1.):
+    lines = straight(0.19 * side, 0.)
+    c = Centering()
+    curvature = settle(c, sample(70. / 3.6, lines), 1.5)
+    assert curvature * side > 0., curvature
+    # 2 s lookahead at 70 km/h: 2 x 0.19 / 2^2 = 0.095 m/s^2, plus a little integral
+    assert 0.09 < c.accel * side < 0.12, c.accel
+
+
+def test_steers_out_of_a_curve_the_model_cuts_and_past_the_straight_cap():
+  # 50 km/h on a 150 m radius (1.29 m/s^2), the path 0.5 m inside
+  speed = 50. / 3.6
+  for k in (1. / 150., -1. / 150.):
+    c = Centering()
+    correction = settle(c, sample(speed, curve(k, 0.5), model_curvature=k), 3.)
+    assert correction * k < 0., (k, correction)  # toward the outside
+    road = abs(k) * speed ** 2
+    assert abs(c.accel) > ACCEL_MAX, c.accel
+    assert abs(c.accel) <= ACCEL_MAX + CURVE_CAP_GAIN * road + 1e-12, c.accel
+
+
+def test_a_path_that_jitters_from_frame_to_frame_moves_the_correction_slowly():
+  # a curve the model cuts 0.4 m inside, its path jumping +-0.12 m from one 20 Hz frame to the next (carrot PHEV 0000000f seg 14)
+  speed, k, strength = 46. / 3.6, 1. / 120., 1.5
+  c = Centering()
+  seed = 12345
+  accels = []
+  for frame in range(400):
+    seed = (seed * 1103515245 + 12345) & 0xFFFFFFFF
+    jitter = ((seed >> 16) / 65535. - 0.5) * 0.24
+    c.update(sample(speed, curve(k, 0.4 + jitter), strength=strength, model_curvature=k))
+    if frame >= 200:
+      accels.append(c.accel)
+  fastest = max(abs(b - a) / DT for a, b in zip(accels, accels[1:], strict=False))
+  assert fastest <= ACCEL_RATE_MAX * strength + 1e-9, fastest
+  steady = Centering()
+  settle(steady, sample(speed, curve(k, 0.4), strength=strength, model_curvature=k), 20.)
+  assert abs(np.mean(accels) - steady.accel) < 0.03, (np.mean(accels), steady.accel)
+
+
+def test_a_curve_driven_on_its_centre_gets_next_to_nothing():
+  c = Centering()
+  settle(c, sample(50. / 3.6, curve(1. / 150., 0.), model_curvature=1. / 150.), 3.)
+  assert abs(c.accel) < ACCEL_MAX / 20., c.accel
+
+
+def test_a_path_far_off_the_lane_on_a_straight_is_still_taken_for_bad_lines():
+  assert settle(Centering(), sample(70. / 3.6, straight(-0.8, 0.)), 3.) == 0.
+
+
+def test_a_centred_path_and_car_get_nothing():
+  assert settle(Centering(), sample(70. / 3.6, straight(0., 0.)), 3.) == 0.
+
+
+def test_the_correction_never_exceeds_its_lateral_acceleration_cap():
+  c = Centering()
+  speed = 50. / 3.6
+  curvature = settle(c, sample(speed, straight(-0.55, 0.)), 30.)
+  assert abs(c.accel) <= ACCEL_MAX + 1e-12
+  assert abs(curvature * speed ** 2) <= ACCEL_MAX + 1e-12
+
+
+def test_ramps_in_over_a_second_and_out_when_conditions_end():
+  lines = straight(-0.19, 0.)
+  c = Centering()
+  first = c.update(sample(70. / 3.6, lines))
+  full = settle(c, sample(70. / 3.6, lines), 1.)
+  assert abs(first) < abs(full) * 0.05, (first, full)
+  off = sample(70. / 3.6, lines, allowed=False)
+  half = settle(c, off, 0.25)
+  assert 0. < abs(half) < abs(full) * 0.6
+  assert settle(c, off, 0.3) == 0.
+
+
+def test_does_nothing_when_switched_off_slow_curved_or_unsure_of_the_lane():
+  lines = straight(-0.19, 0.)
+  wide = (np.full(33, -3.), lines[1], lines[2])
+  for why, s in (("off", sample(70. / 3.6, lines, strength=0.)),
+                 ("slow", sample(25. / 3.6, lines)),
+                 ("a curve tighter than 50 m", sample(50. / 3.6, lines, model_curvature=0.03)),
+                 ("faint line", sample(70. / 3.6, lines, left_prob=0.3)),
+                 ("lane too wide", sample(70. / 3.6, wide)),
+                 ("not allowed", sample(70. / 3.6, lines, allowed=False))):
+    assert settle(Centering(), s, 3.) == 0., why
+
+
+def simulate(strength, model_seconds, seconds):
+  """carrot simulate(): a model that steers by pure pursuit toward its own line 0.19 m beside the lane centre, a first-order
+  steering lag of 0.25 s, 70 km/h. The car moves at 100 Hz, the model and the centring run at 20 Hz (modeld). Returns the
+  car's offset from the centre after `seconds` and the largest overshoot to the other side."""
+  v = 70. / 3.6
+  preferred = 0.19
+  look = v * model_seconds
+  y, psi, curvature = preferred, 0., 0.
+  c = Centering()
+  overshoot = 0.
+  target = 0.
+  dt = DT / CTRL_STEPS
+  for step in range(int(round(seconds / dt))):
+    if step % CTRL_STEPS == 0:
+      left = -y - psi * XS - 1.75
+      right = -y - psi * XS + 1.75
+      frac = np.minimum(XS / look, 1.)
+      path = (preferred - y) * frac - psi * XS * (1. - frac)
+      model = 2. * ((preferred - y) - psi * look) / look ** 2
+      s = Sample(strength=strength, allowed=True, speed=v, model_curvature=model, lane_x=XS, left_y=left, right_y=right,
+                 left_prob=0.9, right_prob=0.9, path_x=XS, path_y=path)
+      target = model + c.update(s)
+    curvature += (target - curvature) * dt / 0.25
+    psi += v * curvature * dt
+    y += v * psi * dt
+    overshoot = max(overshoot, -y)
+  return y, overshoot
+
+
+def simulate_curve(strength, curvature, speed, inside, model_seconds, lag, seconds, start=None):
+  """carrot simulate_curve(_from): a model that cuts a curve of `curvature` toward its own line `inside` m to the inside,
+  pure pursuit `model_seconds` ahead, a first-order steering lag of `lag` s; the car at 100 Hz, the model and the centring
+  at 20 Hz. Returns the car's offset toward the inside after `seconds` and the furthest it went toward the outside."""
+  start = inside if start is None else start
+  sign = math.copysign(1., curvature)
+  preferred = inside * sign
+  look = speed * model_seconds
+  y, psi, steer = start * sign, 0., curvature
+  c = Centering()
+  outside = 0.
+  target = curvature
+  dt = DT / CTRL_STEPS
+  for step in range(int(round(seconds / dt))):
+    if step % CTRL_STEPS == 0:
+      centre = -y - psi * XS + curvature * XS * XS / 2.
+      path = centre + y + (preferred - y) * np.minimum(XS / look, 1.)
+      model = curvature + 2. * ((preferred - y) - psi * look) / look ** 2
+      s = Sample(strength=strength, allowed=True, speed=speed, model_curvature=model, lane_x=XS, left_y=centre - 1.75,
+                 right_y=centre + 1.75, left_prob=0.9, right_prob=0.9, path_x=XS, path_y=path)
+      target = model + c.update(s)
+    steer += (target - steer) * dt / lag
+    psi += speed * (steer - curvature) * dt
+    y += speed * psi * dt
+    outside = max(outside, -y * sign)
+  return y * sign, outside
+
+
+def test_a_model_that_cuts_a_firm_curve_is_drawn_toward_the_centre():
+  # carrot 00000cdf segment 11: 50 km/h, a 150 m radius (1.29 m/s^2), the model 0.35 m inside, 30 s, both directions
+  speed = 50. / 3.6
+  for k in (1. / 150., -1. / 150.):
+    off, _ = simulate_curve(0., k, speed, 0.35, 1.5, 0.3, 30.)
+    assert abs(off - 0.35) < 0.02, off
+    on, outside = simulate_curve(1., k, speed, 0.35, 1.5, 0.3, 30.)
+    raised, outside_raised = simulate_curve(2., k, speed, 0.35, 1.5, 0.3, 30.)
+    assert on < 0.6 * off, on
+    assert raised < on, (raised, on)
+    # 100 % (the setting 1) stays inside the centre: never more than 5 cm past it toward the outside
+    assert outside < 0.05, outside
+    assert outside_raised < 0.12, outside_raised
+
+
+def test_a_hard_cut_with_sure_lines_is_held_inside_the_lane():
+  # carrot PHEV 0000000f seg 64: 55 km/h, a 95 m radius, the model heading 1.6 m inside, the car starting on the centre
+  speed = 55. / 3.6
+  for k in (1. / 95., -1. / 95.):
+    off, _ = simulate_curve(0., k, speed, 1.6, 1.5, 0.3, 30., start=0.)
+    assert off > 1.5, off
+    on, outside = simulate_curve(1.5, k, speed, 1.6, 1.5, 0.3, 30., start=0.)
+    assert on < 0.7, on
+    assert outside < 0.05, outside
+
+
+def test_unsure_lines_keep_the_tight_limits():
+  lines = curve(1. / 95., 1.2)
+  s = sample(55. / 3.6, lines, model_curvature=1. / 95., left_prob=0.55, right_prob=0.55)
+  assert settle(Centering(), s, 3.) == 0.
+  assert settle(Centering(), sample(55. / 3.6, lines, model_curvature=1. / 95., left_prob=0.8, right_prob=0.8), 3.) != 0.
+
+
+def test_a_lane_the_model_swaps_for_its_neighbour_holds_the_correction_off():
+  here = curve(1. / 150., 0.4)
+  nxt = (here[0] - 0.8, here[1] - 0.8, here[2])
+  at = lambda lines: sample(55. / 3.6, lines, model_curvature=1. / 150.)  # noqa: E731
+  c = Centering()
+  settle(c, at(here), 3.)
+  assert abs(c.accel) > 0.05
+  after = settle(c, at(nxt), 0.5)
+  chasing = settle(Centering(), at(nxt), 3.)
+  assert abs(after) < abs(chasing) * 0.5, (after, chasing)
+
+
+def test_a_slower_or_quicker_steering_lag_changes_little():
+  # 0.2-0.6 s of steering lag must not undo the correction or swing the car out of the curve
+  speed = 50. / 3.6
+  for lag in (0.2, 0.3, 0.45, 0.6):
+    for k in (1. / 150., -1. / 150.):
+      on, outside = simulate_curve(1., k, speed, 0.35, 1.5, lag, 30.)
+      assert on < 0.15 and outside < 0.05, (lag, k, on, outside)
+
+
+def test_a_model_holding_beside_the_centre_is_brought_to_it_without_swinging_past():
+  uncorrected, _ = simulate(0., 1.5, 30.)
+  assert abs(uncorrected - 0.19) < 0.01, uncorrected
+  corrected, overshoot = simulate(1., 1.5, 30.)
+  assert abs(corrected) < 0.05, corrected
+  assert overshoot < 0.05, overshoot
+
+
+def test_a_stiffer_model_needs_and_gets_more_from_a_higher_setting():
+  default, _ = simulate(1., 1., 30.)
+  raised, overshoot = simulate(2., 1., 30.)
+  assert abs(raised) < abs(default), (raised, default)
+  assert raised < 0.12 and overshoot < 0.05, (raised, overshoot)
+
+
+def test_time_values_are_seconds_at_20_hz():
+  assert DT == 0.05
+  c = Centering()
+  lines = straight(-0.19, 0.)
+  for _ in range(19):
+    c.update(sample(70. / 3.6, lines))
+  assert c.blend < 1.
+  c.update(sample(70. / 3.6, lines))
+  assert c.blend == pytest.approx(1.)  # ramp in: 1 s = 20 frames
+  off = sample(70. / 3.6, lines, allowed=False)
+  for _ in range(10):
+    c.update(off)
+  assert c.blend == 0.  # ramp out: 0.5 s = 10 frames
+
+
+# *** KOVA conditions (LaneCentering) ***
+
+def inputs(**kw):
+  lines = straight(0.3, 0.)
+  i = Inputs(lat_active=True, v_ego=70. / 3.6, steering_pressed=False, driver_blinker=False, lane_change=False,
+             auto_lane_change=False, returning=False, nav_turn_signal=False, desire=0., model_curvature=0., lane_x=XS,
+             left_y=lines[0], right_y=lines[1], left_prob=0.9, right_prob=0.9, path_x=XS, path_y=lines[2])
+  for k, v in kw.items():
+    setattr(i, k, v)
+  return i
+
+
+def run(lcn, i, seconds):
+  out = []
+  for _ in range(int(round(seconds / DT))):
+    out.append(lcn.step(i))
+  return out
+
+
+def test_centre_right_of_the_car_gives_a_curvature_to_the_right():
+  # modelV2 y and the openpilot curvature both grow to the right (auto_lane_change.return_curvature)
+  lcn = LaneCentering(setting=1)
+  out = run(lcn, inputs(), 3.)
+  assert out[-1] > 0. and lcn.accel > 0.
+  assert lcn.state == State.active
+  lcn = LaneCentering(setting=1)
+  lines = straight(-0.3, 0.)
+  out = run(lcn, inputs(left_y=lines[0], right_y=lines[1]), 3.)
+  assert out[-1] < 0.
+
+
+BLOCKS = (
+  ("steering_pressed", True, "steering", lc.DRIVER_STEER_HOLD_S),
+  ("driver_blinker", True, "blinker", lc.LANE_CHANGE_HOLD_S),
+  ("lane_change", True, "lane_change", lc.LANE_CHANGE_HOLD_S),
+  ("auto_lane_change", True, "lane_change", lc.LANE_CHANGE_HOLD_S),
+  ("returning", True, "returning", lc.LANE_CHANGE_HOLD_S),
+  ("nav_turn_signal", True, "nav_turn_signal", lc.LANE_CHANGE_HOLD_S),
+  ("desire", 0.25, "desire", lc.LANE_CHANGE_HOLD_S),
+)
+
+
+@pytest.mark.parametrize("field,value,reason,hold", BLOCKS)
+def test_each_condition_takes_it_out_within_half_a_second_and_holds_after(field, value, reason, hold):
+  lcn = LaneCentering(setting=1)
+  run(lcn, inputs(), 3.)
+  assert lcn.state == State.active
+  blocked = run(lcn, inputs(**{field: value}), 2.)
+  assert lcn.reason == reason
+  assert all(x == 0. for x in blocked[int(round(lc.RAMP_OUT_S / DT)) - 1:]), blocked
+  assert abs(blocked[0]) > 0.
+  assert lcn.state == State.idle
+  # after it ends: nothing for the hold, then it ramps in again
+  after = run(lcn, inputs(), hold)
+  assert all(x == 0. for x in after), (field, after)
+  assert lcn.reason.endswith("_hold")
+  again = run(lcn, inputs(), 2.)
+  assert again[-1] > 0. and lcn.reason == ""
+
+
+def test_desire_below_the_carrot_threshold_does_not_block():
+  lcn = LaneCentering(setting=1)
+  assert run(lcn, inputs(desire=0.19), 3.)[-1] > 0.
+
+
+def test_not_steering_resets_at_once():
+  # always-on steering without cruise is latActive too: the same; without latActive it is 0 at once (carrot resets it)
+  lcn = LaneCentering(setting=1)
+  run(lcn, inputs(), 3.)
+  assert run(lcn, inputs(lat_active=False), DT) == [0.]
+  assert lcn.reason == "lat" and lcn.state == State.idle and lcn.centering.blend == 0. and lcn.centering.integral == 0.
+
+
+@pytest.mark.parametrize("why,kw", (
+  ("slow", {"v_ego": 29. / 3.6}),
+  ("faint line", {"left_prob": 0.45}),
+  ("sharp curve", {"model_curvature": 1. / 45.}),
+  ("curve tighter than 80 m with unsure lines", {"model_curvature": 1. / 70., "left_prob": 0.55, "right_prob": 0.55}),
+))
+def test_carrot_geometry_conditions(why, kw):
+  lcn = LaneCentering(setting=1)
+  run(lcn, inputs(), 3.)
+  out = run(lcn, inputs(**kw), 1.)
+  assert out[-1] == 0., why
+  assert lcn.state == State.idle
+
+
+def test_setting_off_is_exactly_zero_and_untouched():
+  lcn = LaneCentering(setting=0)
+  assert all(x == 0. for x in run(lcn, inputs(), 3.))
+  assert lcn.state == State.off and lcn.accel == 0.
+  for k in (0.0, 1e-4, -3.3e-3, 0.0123456789):
+    assert corrected_curvature(k, 0.) is k  # the same value, bit for bit
+  assert corrected_curvature(1e-3, 1e-4) == pytest.approx(1.1e-3)
+
+
+def test_setting_read_once_a_second(monkeypatch):
+  values = iter([1] * 100)
+  monkeypatch.setattr(lc, "read_setting", lambda params: next(values))
+  lcn = LaneCentering(params=object())
+  assert lcn.setting == 1
+  calls = []
+  monkeypatch.setattr(lc, "read_setting", lambda params: calls.append(1) or 0)
+  for _ in range(lc.SETTING_POLL_FRAMES - 1):
+    lcn.poll_setting()
+  assert lcn.setting == 1 and calls == []
+  lcn.poll_setting()
+  assert lcn.setting == 0 and calls == [1]
+
+
+def test_read_setting_never_raises():
+  assert lc.read_setting(None) == lc.SETTING_DEFAULT == 0
+
+
+def _model_msg(centre=0.3, prob=0.9, k=0.0):
+  from openpilot.cereal import messaging
+  msg = messaging.new_message('modelV2')
+  md = msg.modelV2
+  lines = md.init('laneLines', 4)
+  for n, y in enumerate((centre - 5.25, centre - 1.75, centre + 1.75, centre + 5.25)):
+    lines[n].x = XS.tolist()
+    lines[n].y = (y + k * XS * XS / 2.).tolist()
+  md.laneLineProbs = [0.5, prob, prob, 0.5]
+  md.position.x = XS.tolist()
+  md.position.y = (k * XS * XS / 2.).tolist()
+  md.action.desiredCurvature = k
+  md.meta.desireState = [1.] + [0.] * 7
+  return msg
+
+
+class _SM(dict):
+  pass
+
+
+def _sm(lat_active=True):
+  from openpilot.cereal import messaging
+  cc = messaging.new_message('carControl')
+  cc.carControl.latActive = lat_active
+  return _SM(carControl=cc.carControl)
+
+
+def _cs(**kw):
+  from openpilot.cereal import messaging
+  cs = messaging.new_message('carState').carState
+  for k, v in kw.items():
+    setattr(cs, k, v)
+  return cs
+
+
+class _ALC:
+  def __init__(self, returning=False):
+    from openpilot.cereal import log
+    self.returning = returning
+    self.active_dir = log.LaneChangeDirection.none
+
+
+def test_update_modeld_with_a_model_message_and_meta():
+  from openpilot.cereal import log
+  lcn = LaneCentering(setting=1)
+  msg = _model_msg()
+  out = 0.
+  for _ in range(60):
+    out = lcn.update_modeld(_sm(), msg.modelV2, _cs(), log.LaneChangeState.off, _ALC(), 70. / 3.6)
+  assert out > 0.
+  lcn.publish(msg.modelV2.meta)
+  assert msg.modelV2.meta.kovaLaneCentering == log.KovaLaneCentering.active
+  assert msg.modelV2.meta.kovaLaneCenteringAccel == pytest.approx(lcn.accel, rel=1e-6)
+  # each modeld condition
+  for why, args in (("lane change", (_sm(), _cs(), log.LaneChangeState.preLaneChange, _ALC())),
+                    ("returning", (_sm(), _cs(), log.LaneChangeState.off, _ALC(returning=True))),
+                    ("blinker", (_sm(), _cs(leftBlinker=True), log.LaneChangeState.off, _ALC())),
+                    ("steering", (_sm(), _cs(steeringPressed=True), log.LaneChangeState.off, _ALC())),
+                    ("not steering", (_sm(False), _cs(), log.LaneChangeState.off, _ALC()))):
+    lcn = LaneCentering(setting=1)
+    for _ in range(60):
+      lcn.update_modeld(_sm(), msg.modelV2, _cs(), log.LaneChangeState.off, _ALC(), 70. / 3.6)
+    sm, cs, state, alc = args
+    outs = [lcn.update_modeld(sm, msg.modelV2, cs, state, alc, 70. / 3.6) for _ in range(12)]
+    assert outs[-1] == 0., why
+  # the navigation turn signal and the model desire
+  lcn = LaneCentering(setting=1)
+  for _ in range(60):
+    lcn.update_modeld(_sm(), msg.modelV2, _cs(), log.LaneChangeState.off, _ALC(), 70. / 3.6)
+  msg.modelV2.meta.kovaTurnSignal = log.KovaTurnSignal.left
+  outs = [lcn.update_modeld(_sm(), msg.modelV2, _cs(), log.LaneChangeState.off, _ALC(), 70. / 3.6) for _ in range(12)]
+  assert outs[-1] == 0. and lcn.reason == "nav_turn_signal"
+  msg.modelV2.meta.kovaTurnSignal = log.KovaTurnSignal.none
+  msg.modelV2.meta.desireState = [0.7, 0., 0., 0.3, 0., 0., 0., 0.]
+  lcn.update_modeld(_sm(), msg.modelV2, _cs(), log.LaneChangeState.off, _ALC(), 70. / 3.6)
+  assert lcn.reason == "desire"
+
+
+def test_update_modeld_off_reads_nothing():
+  lcn = LaneCentering(setting=0)
+  assert lcn.update_modeld(None, None, None, None, None, 20.) == 0.
+  assert lcn.state == State.off
+
+
+def test_modeld_order_and_return_overwrite():
+  # modeld: the correction after the model curvature (prev_action = action, uncorrected) and before the return, which still
+  # overwrites desiredCurvature; applied only when not 0 (setting 0: the curvature is never written)
+  src = (ROOT / "selfdrive/modeld/modeld.py").read_text()
+  a = src.index("prev_action = action\n")
+  b = src.index("centering = LCN.update_modeld(sm, modelv2_send.modelV2, driver_cs, DH.lane_change_state, ALC, v_ego)")
+  c = src.index("if centering != 0.0:\n        modelv2_send.modelV2.action.desiredCurvature = corrected_curvature(action.desiredCurvature, centering)")
+  d = src.index("return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego, last_curvature)")
+  e = src.index("if return_curvature is not None:\n        modelv2_send.modelV2.action.desiredCurvature = return_curvature")
+  f = src.index("DH.update(driver_cs, sm['carControl'].latActive, lane_change_prob, ALC)")
+  g = src.index("modelv2_send.modelV2.meta.kovaTurnSignal = NB.update(")
+  assert a < f < g < b < c < d < e
+  assert src.count("modelv2_send.modelV2.action.desiredCurvature =") == 2
+
+
+def test_returning_keeps_the_return_curvature():
+  # while returning the correction is 0 and the return overwrites the curvature anyway
+  lcn = LaneCentering(setting=1)
+  run(lcn, inputs(), 3.)
+  outs = run(lcn, inputs(returning=True), 1.)
+  assert outs[-1] == 0.
+  model, ret = 0.001, -0.002
+  desired = corrected_curvature(model, outs[-1])
+  desired = ret if ret is not None else desired
+  assert desired == ret
+
+
+# *** cluster LKA icon (hudControl.laneCentering) ***
+
+def test_icon_green_after_more_than_a_second_gray_after_more_than_a_second():
+  icon = CenteringIcon()
+  frames = int(round(lc.ICON_HOLD_S / 0.01))
+  assert not icon.update(True, False)
+  out = [icon.update(True, True) for _ in range(frames + 1)]
+  assert not any(out[:frames]) and out[frames]
+  # a short rest (under 1 s) keeps it green
+  assert all(icon.update(True, False) for _ in range(frames - 1))
+  assert icon.update(True, True)
+  out = [icon.update(True, False) for _ in range(frames + 1)]
+  assert all(out[:frames]) and not out[frames]
+  # short acting under 1 s keeps it gray
+  assert not any(icon.update(True, True) for _ in range(frames))
+
+
+def test_icon_gray_with_the_setting_off_and_off_without_steering():
+  icon = CenteringIcon()
+  assert not any(icon.update(True, False) for _ in range(500))  # setting off: never active
+  for _ in range(200):
+    icon.update(True, True)
+  assert icon.green
+  assert not icon.update(False, True)  # not steering: off (the camera's icon goes out, opendbc)
+  assert not icon.update(True, True)  # from the start of steering gray again until 1 s
+
+
+def test_controlsd_fills_the_hud_field():
+  src = (ROOT / "selfdrive/controls/controlsd.py").read_text()
+  assert "hudControl.laneCentering = self.lane_centering_icon.update(" in src
+  assert "model.meta.kovaLaneCentering == log.KovaLaneCentering.active" in src
+
+
+# *** setting and log ***
+
+def test_setting_in_the_catalog():
+  catalog = json.loads((ROOT / "kovapilot/config/kova_params.json").read_text())
+  setting = {s["key"]: s for s in catalog["settings"]}["steering.lane_centering"]
+  assert setting["groupId"] == "steering"
+  assert (setting["type"], setting["control"], setting["options"], setting["defaultValue"]) == ("enum", "switch", [0, 1], 0)
+  assert setting["applyPolicy"] == "immediate"
+
+
+def test_log_fields():
+  from openpilot.cereal import log, messaging
+  msg = messaging.new_message('modelV2')
+  msg.modelV2.meta.kovaLaneCentering = "fading"
+  msg.modelV2.meta.kovaLaneCenteringAccel = -0.12
+  assert msg.modelV2.meta.kovaLaneCentering == log.KovaLaneCentering.fading
+  for value, name in lc.STATE_NAMES.items():
+    assert getattr(log.KovaLaneCentering, name) == value, name

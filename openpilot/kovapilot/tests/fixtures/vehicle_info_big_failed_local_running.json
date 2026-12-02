@@ -28,6 +28,12 @@
       "reason": null
     },
     {
+      "id": "steering.lane_centering",
+      "name": "차로 가운데 보정",
+      "state": "supported",
+      "reason": null
+    },
+    {
       "id": "steering.lane_change_mode",
       "name": "차선 변경",
       "state": "unsupported",

@@ -422,6 +422,14 @@ enum KovaAutoLaneChange {
   edgeLane @4;   # navigation reports the leftmost / rightmost lane: no automatic start towards that side
 }
 
+# KOVA lane centering (steering.lane_centering, kovapilot/lateral/lane_centering.py)
+enum KovaLaneCentering {
+  off @0;     # setting off
+  idle @1;    # nothing added: a condition is not met
+  active @2;  # the correction acts (also while ramping in)
+  fading @3;  # a condition ended, the correction ramps out
+}
+
 # KOVA automatic turn signal (steering.auto_blinker, kovapilot/navigation/nav_blinker.py): the side openpilot lights
 enum KovaTurnSignal {
   none @0;
@@ -1171,6 +1179,9 @@ struct ModelDataV2 {
     kovaLaneChangeAvailableRight @13 :Bool;
     # KOVA: openpilot lights the turn signal on that side (steering.auto_blinker); controlsd passes it in CarControl
     kovaTurnSignal @14 :KovaTurnSignal;
+    # KOVA steering.lane_centering: its state and the lateral acceleration it adds to desiredCurvature (m/s^2, + right)
+    kovaLaneCentering @15 :KovaLaneCentering;
+    kovaLaneCenteringAccel @16 :Float32;
 
 
     deprecated :group {
