@@ -33,6 +33,8 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.radartracksd import publish_radar_tracks, radar_in_card
+from opendbc.can import native as can_native
 
 REPLAY = "REPLAY" in os.environ
 
@@ -75,13 +77,19 @@ class Car:
   CI: CarInterfaceBase
   RI: RadarInterfaceBase
   CP: car.CarParams
+  # KOVA kova_cpu50impl_1202: __init__ sets these (radartracksd decodes the radar unless this card does); a Car made without
+  # __init__ keeps the earlier behaviour: the radar here, radarTracks on self.pm
+  decode_radar: bool = True
+  radar_pm: messaging.PubMaster | None = None
 
-  def __init__(self, CI=None, RI=None) -> None:
+  def __init__(self, CI=None, RI=None, decode_radar: bool | None = None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     # selfdrived sends onroadEvents every second and on every change, so gas press/release changes make its
     # average rate look too high; skip only that average-rate check (alive and valid still gate cruise sync)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'], ignore_avg_freq=['onroadEvents'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'])
+    # KOVA kova_cpu50impl_1202: radarTracks come from radartracksd (its own process); card adds this publisher itself only
+    # when it decodes the radar (see below), one publisher per service
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -131,6 +139,13 @@ class Car:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
+
+    # KOVA kova_cpu50impl_1202: the radar is decoded by radartracksd from CarParams; card keeps it (RI made above, from the
+    # CarParams before the change) only for a passive car, whose radar bus came from the safety configs just replaced
+    self.decode_radar = radar_in_card(self.CP) if decode_radar is None else decode_radar
+    if self.decode_radar:
+      self.radar_pm = messaging.PubMaster(['radarTracks'])
+    cloudlog.event("card_radar", in_card=self.decode_radar, can_backend=can_native.BACKEND)
 
     # always-on lateral (steering.always_on) is chosen once per session, before pandad sets panda safety
     apply_always_on_lateral(self.CP, read_always_on_steering(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
@@ -218,8 +233,8 @@ class Car:
     # Update carState from CAN
     CS = self.CI.update(can_list)
 
-    # Update radar tracks from CAN
-    RD: structs.RadarDataT | None = self.RI.update(can_list)
+    # Update radar tracks from CAN (KOVA: in radartracksd unless card decodes the radar, kova_cpu50impl_1202)
+    RD: structs.RadarDataT | None = self.RI.update(can_list) if self.decode_radar else None
 
     self.sm.update(0)
 
@@ -293,11 +308,7 @@ class Car:
     self.pm.send('carState', cs_send)
 
     if RD is not None:
-      tracks_msg = messaging.new_message('radarTracks')
-      # only CAN errors are invalid like carState, selfdrived handles the radar's own errors
-      tracks_msg.valid = not RD.errors.canError
-      tracks_msg.radarTracks = RD
-      self.pm.send('radarTracks', tracks_msg)
+      publish_radar_tracks(self.radar_pm if self.radar_pm is not None else self.pm, RD)
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl):
     """control update loop, driven by carControl"""

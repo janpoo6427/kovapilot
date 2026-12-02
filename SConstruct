@@ -280,6 +280,9 @@ SConscript(['panda/SConscript'])
 # Build rednose library
 SConscript(['rednose_repo/rednose/SConscript'])
 
+# KOVA kova_cpu50impl_1202: C loops for the opendbc CAN parser and packer (opendbc_repo/opendbc/can/can_native_pyx.pyx)
+SConscript(['opendbc_repo/opendbc/can/SConscript'])
+
 # Build system services
 SConscript([
   'openpilot/system/loggerd/SConscript',

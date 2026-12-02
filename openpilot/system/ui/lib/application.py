@@ -21,7 +21,9 @@ from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATIONS_DIR, multilang
 from openpilot.common.realtime import Ratekeeper
 
-_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
+# KOVA kova_cpu50impl_1202 (janpoo 12/02 21:50 "1. 20장"): 20 frames a second on every device, like carrot and the comma 3X ('tizi',
+# already 20). Widgets build their filters with 1 / target_fps once, so the rate stays the same onroad and offroad
+_DEFAULT_FPS = int(os.getenv("FPS", 20))
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
 FPS_DROP_THRESHOLD = 0.9  # FPS drop threshold for triggering a warning
 FPS_CRITICAL_THRESHOLD = 0.5  # Critical threshold for triggering strict actions
@@ -315,8 +317,9 @@ class GuiApplication:
         self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
         self._ffmpeg_thread.start()
 
-      # four display runs slightly faster than 60 FPS, let it dictate rate so we don't drift and drop frames
-      vblank_control = HARDWARE.get_device_type() == 'mici'
+      # four display runs slightly faster than 60 FPS, let it dictate rate so we don't drift and drop frames (only at 60 or more;
+      # below that raylib's timer waits between its refreshes, KOVA kova_cpu50impl_1202)
+      vblank_control = HARDWARE.get_device_type() == 'mici' and fps >= 60
       rl.set_target_fps(0 if OFFSCREEN or vblank_control else fps)
 
       self._target_fps = fps

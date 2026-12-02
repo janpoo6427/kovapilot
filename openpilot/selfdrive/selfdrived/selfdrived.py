@@ -658,7 +658,7 @@ class SelfdriveD:
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  config_realtime_process(5, Priority.CTRL_HIGH)  # KOVA kova_cpu50impl_1202: core 5 with the UI (nice 19 onroad), card has core 4
   s = SelfdriveD()
   s.run()
 

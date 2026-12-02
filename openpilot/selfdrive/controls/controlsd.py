@@ -282,7 +282,7 @@ class Controls:
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  config_realtime_process(6, Priority.CTRL_HIGH)  # KOVA kova_cpu50impl_1202: core 6 with plannerd, radard, radartracksd, camerad; card has core 4
   controls = Controls()
   controls.run()
 
