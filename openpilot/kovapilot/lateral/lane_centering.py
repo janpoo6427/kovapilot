@@ -21,6 +21,13 @@ car and 2.0 m of path offset (these curve allowances grow with the road's latera
 of more than 0.7 m of the lane centre at the car point between two model frames (the model swapping lanes) holds it off
 for 1 s.
 
+KOVA keeps the car inside (kova_lanemode3_1202, janpoo 2026-12-02 12:49 decision 1 A): when the car already is past the
+lane centre to the left (the centre line side) or, in a curve (the road's lateral acceleration over 0.5 m/s^2), to its
+outside, the correction toward that side is cut to 0 in that same frame (not through the 0.5 s smoothing) and the
+integral does not grow toward that side; the correction back toward the centre stays as it is. The car's side is the
+car offset 5 m ahead (car_offset, the one the integral uses). carrot pulls on there: the open-loop replay of
+kova_lanemode2_1202 counted 576 curve and 6,469 centre line side frames of it.
+
 KOVA conditions on top (LaneCentering): steering active (carControl.latActive; always-on steering without cruise the
 same), no driver steering (and 1 s after), no turn signal of the driver (also while a lane change waits), no lane change
 in progress or by the automatic lane change, no return after a cancelled lane change (AutoLaneChange.returning), no
@@ -81,6 +88,11 @@ LANE_JUMP = 0.7
 LANE_JUMP_HOLD_S = 1.
 ACCEL_TAU_S = 0.5
 ACCEL_RATE_MAX = 0.4  # m/s^2 per second
+
+# KOVA: a side of the lane is the outside of a curve above this road lateral acceleration (|model curvature| x v^2)
+OUTSIDE_CURVE_ACCEL = 0.5
+LEFT = -1.
+RIGHT = 1.
 
 # KOVA holds after the condition ends
 DRIVER_STEER_HOLD_S = 1.0
@@ -196,9 +208,28 @@ def offsets(sample: Sample) -> tuple[float, float] | None:
   return None
 
 
+def outer_sides(sample: Sample, car: float | None) -> tuple[float, ...]:
+  """KOVA: the sides (LEFT -1, RIGHT +1) the car already is past the lane centre on, toward which nothing may pull: the
+  left (centre line side) when the car is left of the centre, the outside of a curve (road lateral acceleration over
+  OUTSIDE_CURVE_ACCEL) when the car is on that side of the centre. car: car_offset() (+ when the centre is to the right of
+  the car); None (no lane lines at the car) gives none."""
+  if car is None or not math.isfinite(car):
+    return ()
+  position = -car  # the car from the lane centre, + right
+  sides = []
+  if position < 0.:
+    sides.append(LEFT)
+  if abs(sample.model_curvature * sample.speed ** 2) > OUTSIDE_CURVE_ACCEL:
+    outside = -math.copysign(1., sample.model_curvature)
+    if position * outside > 0. and outside not in sides:
+      sides.append(outside)
+  return tuple(sides)
+
+
 class Centering:
   """carrot Centering: blend, integral, the lane centre last frame (lane swap), the hold after a swap and the lateral
-  acceleration added (m/s^2, + right)."""
+  acceleration added (m/s^2, + right). KOVA: cut (the correction toward an outer side cut to 0 this frame) and
+  integral_held (the integral kept from growing toward one)."""
 
   def __init__(self, dt: float = DT):
     self.dt = dt
@@ -208,6 +239,8 @@ class Centering:
     self.hold = 0.
     self.accel = 0.
     self.acting = False  # the conditions held this frame (offsets found, no hold)
+    self.cut = False
+    self.integral_held = False
 
   def update(self, sample: Sample) -> float:
     """The curvature to add to the model's this frame."""
@@ -216,6 +249,9 @@ class Centering:
     if car is not None and self.last_car is not None and abs(car - self.last_car) > LANE_JUMP:
       self.hold = LANE_JUMP_HOLD_S
     self.last_car = car
+    sides = outer_sides(sample, car)
+    self.cut = False
+    self.integral_held = False
     held = self.hold > 0.
     self.hold = max(self.hold - dt, 0.)
     found = offsets(sample) if sample.strength > 0. and not held else None
@@ -225,7 +261,11 @@ class Centering:
       self.blend = min(self.blend + dt / RAMP_IN_S, 1.)
       scale = min(sample.strength, STRENGTH_MAX)
       limit = INTEGRAL_MAX * scale
-      self.integral = float(np.clip(self.integral + INTEGRAL_GAIN * scale * car * dt, -limit, limit))
+      integral = float(np.clip(self.integral + INTEGRAL_GAIN * scale * car * dt, -limit, limit))
+      if any((integral - self.integral) * side > 0. for side in sides):  # KOVA: no wind-up toward an outer side
+        integral = self.integral
+        self.integral_held = True
+      self.integral = integral
       look = lookahead(sample.speed)
       pursuit = 2. * path * sample.speed ** 2 / look ** 2
       cap = (ACCEL_MAX + CURVE_CAP_GAIN * curve_accel(sample)) * scale
@@ -240,6 +280,9 @@ class Centering:
       self.integral *= math.exp(-dt / INTEGRAL_LEAK_S)
       if sample.strength <= 0.:
         self.integral = 0.
+    if self.blend > 0. and any(self.accel * side > 0. for side in sides):  # KOVA: nothing further out, at once (not through the smoothing)
+      self.accel = 0.
+      self.cut = True
     if self.blend == 0.:
       self.accel = 0.
       return 0.

@@ -2,9 +2,11 @@
 
 The carrot Rust centering tests (ajouatom/openpilot 1792e639 controlsd/src/centering.rs) ported to the 20 Hz modeld step,
 the KOVA conditions one by one, the setting 0 (curvature untouched), the return after a cancelled lane change, the cluster
-LKA icon hold and the setting.
+LKA icon hold and the setting. kova_lanemode3_1202: nothing pulls further out once the car is past the lane centre to the
+left or to the outside of a curve (the carrot curve tests with the car on the centre put it 5 cm inside).
 
-KOVA: carrot Rust 가운데 보정 시험을 20 Hz로 옮김 + 끄는 조건 하나하나 + 메뉴 0 + 복귀 + LKA 아이콘 + 메뉴."""
+KOVA: carrot Rust 가운데 보정 시험을 20 Hz로 옮김 + 끄는 조건 하나하나 + 메뉴 0 + 복귀 + LKA 아이콘 + 메뉴
++ 이미 가운데보다 왼쪽·커브 바깥이면 그쪽으로 더 안 당김."""
 import json
 import math
 from pathlib import Path
@@ -28,10 +30,13 @@ def straight(centre, path):
   return np.full(33, centre - 1.75), np.full(33, centre + 1.75), np.full(33, float(path))
 
 
-def curve(curvature, inside):
-  """A curve of `curvature` (+ right, the same side as + y): lane centre and car on it, the path `inside` m to the inside."""
+def curve(curvature, inside, car_in=0.):
+  """A curve of `curvature` (+ right, the same side as + y): lane centre and car on it, the path `inside` m to the inside.
+  KOVA: car_in moves the car that much to the inside of the lane centre (- to the outside), lane and path together."""
   c = curvature * XS * XS / 2.
-  return c - 1.75, c + 1.75, c + inside * math.copysign(1., curvature) * np.minimum(XS / 10., 1.)
+  shift = -car_in * math.copysign(1., curvature)
+  return (c - 1.75 + shift, c + 1.75 + shift,
+          c + inside * math.copysign(1., curvature) * np.minimum(XS / 10., 1.) + shift)
 
 
 def sample(speed, lines, **kw):
@@ -63,11 +68,12 @@ def test_steers_toward_the_centre_when_the_model_holds_beside_it():
 
 
 def test_steers_out_of_a_curve_the_model_cuts_and_past_the_straight_cap():
-  # 50 km/h on a 150 m radius (1.29 m/s^2), the path 0.5 m inside
+  # 50 km/h on a 150 m radius (1.29 m/s^2), the path 0.5 m inside; KOVA: the car 5 cm inside the centre (on it or outside
+  # nothing pulls further out, test_kova_nothing_pulls_further_out_of_a_curve)
   speed = 50. / 3.6
   for k in (1. / 150., -1. / 150.):
     c = Centering()
-    correction = settle(c, sample(speed, curve(k, 0.5), model_curvature=k), 3.)
+    correction = settle(c, sample(speed, curve(k, 0.5, car_in=0.05), model_curvature=k), 3.)
     assert correction * k < 0., (k, correction)  # toward the outside
     road = abs(k) * speed ** 2
     assert abs(c.accel) > ACCEL_MAX, c.accel
@@ -83,13 +89,14 @@ def test_a_path_that_jitters_from_frame_to_frame_moves_the_correction_slowly():
   for frame in range(400):
     seed = (seed * 1103515245 + 12345) & 0xFFFFFFFF
     jitter = ((seed >> 16) / 65535. - 0.5) * 0.24
-    c.update(sample(speed, curve(k, 0.4 + jitter), strength=strength, model_curvature=k))
+    c.update(sample(speed, curve(k, 0.4 + jitter, car_in=0.05), strength=strength, model_curvature=k))
     if frame >= 200:
       accels.append(c.accel)
   fastest = max(abs(b - a) / DT for a, b in zip(accels, accels[1:], strict=False))
   assert fastest <= ACCEL_RATE_MAX * strength + 1e-9, fastest
   steady = Centering()
-  settle(steady, sample(speed, curve(k, 0.4), strength=strength, model_curvature=k), 20.)
+  settle(steady, sample(speed, curve(k, 0.4, car_in=0.05), strength=strength, model_curvature=k), 20.)
+  assert abs(steady.accel) > 0.1, steady.accel
   assert abs(np.mean(accels) - steady.accel) < 0.03, (np.mean(accels), steady.accel)
 
 
@@ -205,10 +212,12 @@ def test_a_model_that_cuts_a_firm_curve_is_drawn_toward_the_centre():
     on, outside = simulate_curve(1., k, speed, 0.35, 1.5, 0.3, 30.)
     raised, outside_raised = simulate_curve(2., k, speed, 0.35, 1.5, 0.3, 30.)
     assert on < 0.6 * off, on
-    assert raised < on, (raised, on)
+    # strength 2 (carrot 200 %, not in the KOVA menu): carrot swung 9 cm past the centre to the outside here, KOVA cuts
+    # the pull outward once the car is past it
+    assert raised < 0.6 * off, (raised, on)
     # 100 % (the setting 1) stays inside the centre: never more than 5 cm past it toward the outside
     assert outside < 0.05, outside
-    assert outside_raised < 0.12, outside_raised
+    assert outside_raised < 0.05, outside_raised
 
 
 def test_a_hard_cut_with_sure_lines_is_held_inside_the_lane():
@@ -226,11 +235,12 @@ def test_unsure_lines_keep_the_tight_limits():
   lines = curve(1. / 95., 1.2)
   s = sample(55. / 3.6, lines, model_curvature=1. / 95., left_prob=0.55, right_prob=0.55)
   assert settle(Centering(), s, 3.) == 0.
-  assert settle(Centering(), sample(55. / 3.6, lines, model_curvature=1. / 95., left_prob=0.8, right_prob=0.8), 3.) != 0.
+  sure = sample(55. / 3.6, curve(1. / 95., 1.2, car_in=0.05), model_curvature=1. / 95., left_prob=0.8, right_prob=0.8)
+  assert settle(Centering(), sure, 3.) != 0.
 
 
 def test_a_lane_the_model_swaps_for_its_neighbour_holds_the_correction_off():
-  here = curve(1. / 150., 0.4)
+  here = curve(1. / 150., 0.4, car_in=0.05)
   nxt = (here[0] - 0.8, here[1] - 0.8, here[2])
   at = lambda lines: sample(55. / 3.6, lines, model_curvature=1. / 150.)  # noqa: E731
   c = Centering()
@@ -278,6 +288,120 @@ def test_time_values_are_seconds_at_20_hz():
   for _ in range(10):
     c.update(off)
   assert c.blend == 0.  # ramp out: 0.5 s = 10 frames
+
+
+# *** KOVA: nothing pulls further out once the car is past the lane centre (kova_lanemode3_1202, janpoo 12/02 1 A) ***
+
+def test_kova_outer_sides():
+  s = sample(70. / 3.6, straight(0., 0.))
+  assert lc.outer_sides(s, None) == ()
+  assert lc.outer_sides(s, 0.) == ()
+  assert lc.outer_sides(s, 0.01) == (lc.LEFT,)  # the centre 1 cm right of the car: the car is left of it
+  assert lc.outer_sides(s, -0.01) == ()  # right of the centre on a straight road: nothing
+  speed = 50. / 3.6
+  right_curve = sample(speed, straight(0., 0.), model_curvature=0.6 / speed ** 2)  # 0.6 m/s^2 to the right
+  assert lc.outer_sides(right_curve, 0.01) == (lc.LEFT,)  # left = the centre line side and the outside of this curve
+  assert lc.outer_sides(right_curve, -0.01) == ()
+  left_curve = sample(speed, straight(0., 0.), model_curvature=-0.6 / speed ** 2)
+  assert lc.outer_sides(left_curve, -0.01) == (lc.RIGHT,)
+  assert lc.outer_sides(left_curve, 0.01) == (lc.LEFT,)
+  gentle = sample(speed, straight(0., 0.), model_curvature=-0.45 / speed ** 2)  # under 0.5 m/s^2: not a curve outside
+  assert lc.outer_sides(gentle, -0.01) == ()
+
+
+@pytest.mark.parametrize("k", (1. / 150., -1. / 150.))
+@pytest.mark.parametrize("car_out", (0.002, 0.05, 0.2))
+def test_kova_nothing_pulls_further_out_of_a_curve(k, car_out):
+  # the model cuts 0.5 m inside: carrot pulls out; with the car already outside the centre KOVA pulls nothing outward
+  speed = 50. / 3.6
+  c = Centering()
+  outward = []
+  for _ in range(int(round(5. / DT))):
+    corr = c.update(sample(speed, curve(k, 0.5, car_in=-car_out), model_curvature=k))
+    outward.append(corr * k < 0.)
+    assert corr * k >= 0. and c.accel * k >= 0., (corr, c.accel)
+    assert c.integral * k >= 0.  # the integral grows toward the centre (the inside) only
+  assert c.acting and c.cut and not any(outward)
+  # the same lane with the car 5 cm inside: the pull out is there (carrot)
+  inside = Centering()
+  assert settle(inside, sample(speed, curve(k, 0.5, car_in=0.05), model_curvature=k), 3.) * k < 0.
+  assert not inside.cut
+
+
+@pytest.mark.parametrize("car_left", (0.002, 0.05, 0.2))
+def test_kova_nothing_pulls_further_left_of_the_centre(car_left):
+  # a straight road, the car left of the centre, the model's path 0.3 m right of the centre: carrot pulls left, KOVA does not
+  c = Centering()
+  for _ in range(int(round(5. / DT))):
+    corr = c.update(sample(70. / 3.6, straight(car_left, car_left + 0.3)))
+    assert corr >= 0. and c.accel >= 0., (corr, c.accel)
+    assert c.integral >= 0.
+  assert c.acting and c.cut
+
+
+def test_kova_the_cut_leaves_the_pull_back_to_the_centre_bit_for_bit(monkeypatch):
+  # car left of the centre / outside a curve, the model's path toward the centre: the correction is carrot's, untouched
+  speed = 50. / 3.6
+  cases = [sample(70. / 3.6, straight(0.3, 0.)),  # left of the centre, pulled right
+           sample(70. / 3.6, straight(-0.3, 0.)),  # right of the centre, pulled left
+           sample(speed, curve(1. / 150., -0.3, car_in=-0.1), model_curvature=1. / 150.),  # outside, the path outer still
+           sample(speed, curve(-1. / 150., -0.3, car_in=-0.1), model_curvature=-1. / 150.)]
+
+  def seq(s):
+    c = Centering()
+    out = [c.update(s) for _ in range(int(round(5. / DT)))]
+    return out, c
+  kova = [seq(s) for s in cases]
+  monkeypatch.setattr(lc, "outer_sides", lambda sample, car: ())
+  carrot = [seq(s)[0] for s in cases]
+  for (out, c), ref in zip(kova, carrot, strict=True):
+    assert out == ref  # the same floats
+    assert any(x != 0. for x in out) and not c.cut
+
+
+def test_kova_the_cut_acts_in_the_same_frame_and_the_pull_comes_back_slowly():
+  speed, k = 50. / 3.6, 1. / 150.
+  c = Centering()
+  settle(c, sample(speed, curve(k, 0.5, car_in=0.05), model_curvature=k), 3.)
+  assert c.accel < -0.1  # pulling out (to the left)
+  # the car drifts 1 cm past the centre to the outside: 0 at once, not over the 0.5 s smoothing
+  assert c.update(sample(speed, curve(k, 0.5, car_in=-0.01), model_curvature=k)) == 0.
+  assert c.cut and c.accel == 0. and c.blend == 1.
+  # inside again: from 0, at most 0.4 m/s^2 per second
+  before = c.accel
+  for _ in range(10):
+    c.update(sample(speed, curve(k, 0.5, car_in=0.05), model_curvature=k))
+    assert abs(c.accel - before) <= ACCEL_RATE_MAX * DT + 1e-12
+    before = c.accel
+  assert c.accel * k < 0. and not c.cut
+
+
+def test_kova_the_cut_also_acts_while_ramping_out():
+  c = Centering()
+  settle(c, sample(70. / 3.6, straight(-0.3, 0.)), 3.)  # right of the centre, pulled left
+  assert c.accel < -0.05
+  # blocked (driver, turn signal ...) and the car is now left of the centre: the left pull still ramping out is cut
+  assert c.update(sample(70. / 3.6, straight(0.05, -0.3), allowed=False)) == 0.
+  assert c.cut and 0. < c.blend < 1.
+
+
+def test_kova_the_integral_does_not_wind_up_toward_an_outer_side(monkeypatch):
+  # with the real gain the car's offset already integrates toward the centre; a reversed gain shows the guard holds it
+  monkeypatch.setattr(lc, "INTEGRAL_GAIN", -lc.INTEGRAL_GAIN)
+  c = Centering()
+  settle(c, sample(70. / 3.6, straight(0.3, 0.)), 3.)  # left of the centre: the reversed gain would wind to the left
+  assert c.integral == 0. and c.integral_held
+  c = Centering()
+  settle(c, sample(70. / 3.6, straight(-0.3, 0.)), 3.)  # right of the centre: nothing outer, it winds (reversed: right)
+  assert c.integral > 0. and not c.integral_held
+
+
+def test_kova_lane_centering_never_pulls_further_left():
+  lines = straight(0.05, 0.35)  # the car 5 cm left of the centre, the path 0.3 m right of it (carrot pulls left)
+  lcn = LaneCentering(setting=1)
+  accels = [lcn.step(inputs(left_y=lines[0], right_y=lines[1], path_y=lines[2])) for _ in range(int(round(5. / DT)))]
+  assert all(a >= 0. for a in accels) and lcn.accel >= 0.
+  assert lcn.state == State.active and lcn.centering.cut
 
 
 # *** KOVA conditions (LaneCentering) ***
