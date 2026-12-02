@@ -52,7 +52,26 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
 
+def car_cruise_without_openpilot(CS, enabled: bool) -> bool:
+  """KOVA kova_cpufix_1203 (B, janpoo 12/03 08:13, like carrot): the car's cruise is on while openpilot is off.
+  The stock check also counted every step of openpilot longitudinal (pcmCruise False) while engaged, where the car's
+  cruise state is our own request coming back (Hyundai TCS ACC_REQ), so cruiseMismatch was logged on every drive after
+  6 s. The 6 s, the event and its (absent) alert stay as they are.
+  KOVA: 차 크루즈는 켜져 있는데 우리는 꺼져 있을 때만 셈(6초·이벤트 이름 그대로)."""
+  return bool(CS.cruiseState.enabled and not enabled)
+
+
 class SelfdriveD:
+  # KOVA kova_cpufix_1203 (A1, janpoo 12/03 08:13): what update_events reads from managerState (2 a second), radarState
+  # (20 a second) and pandaStates (10 a second) is looked at again only when SubMaster has a new message (a new reader
+  # object); in between it is the same message, so the same values. The parameters (Params) are still read every time.
+  # KOVA: 프로세스 목록·레이더 오류·판다 비교는 새 메시지가 왔을 때만 다시 봄(값은 전과 같음).
+  _manager_state_msg = None
+  _not_running_names: set[str] | frozenset[str] = frozenset()
+  _radar_state_msg = None
+  _radar_fault = False
+  _panda_states_msg = None
+  _panda_checks: tuple = ()
   def __init__(self, CP=None):
     self.params = Params()
 
@@ -352,20 +371,12 @@ class SelfdriveD:
                                                     LaneChangeState.laneChangeFinishing):
       self.events.add(EventName.laneChange)
 
-    for i, pandaState in enumerate(self.sm['pandaStates']):
-      # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
-      if i < len(self.CP.safetyConfigs):
-        safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
-                          pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
-                          pandaState.alternativeExperience != self.CP.alternativeExperience
-      else:
-        safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
-
+    for safety_mismatch, rx_checks_invalid, relay_malfunction in self.panda_checks():
       # safety mismatch allows some time for pandad to set the safety mode and publish it back from panda
-      if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200:
+      if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or rx_checks_invalid or self.mismatch_counter >= 200:
         self.events.add(EventName.controlsMismatch)
 
-      if log.PandaState.FaultType.relayMalfunction in pandaState.faults:
+      if relay_malfunction:
         self.events.add(EventName.relayMalfunction)
 
     # Handle HW and system malfunctions
@@ -376,7 +387,7 @@ class SelfdriveD:
     if self.big_model_active and big_failed:
       self.events.add(EventName.bigModelFailed)
 
-    not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
+    not_running = self.not_running()
     if self.sm.recv_frame['managerState'] and len(not_running):
       if not_running != self.not_running_prev:
         cloudlog.event("process_not_running", not_running=not_running, error=True)
@@ -396,7 +407,7 @@ class SelfdriveD:
         self.events.add(EventName.canError)
       elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:
         self.events.add(EventName.radarTempUnavailable)
-      elif any(self.sm['radarState'].radarErrors.to_dict().values()):
+      elif self.radar_fault():
         self.events.add(EventName.radarFault)
     if CS.canTimeout:
       self.events.add(EventName.canBusMissing)
@@ -443,7 +454,7 @@ class SelfdriveD:
 
     if not REPLAY:
       # Check for mismatch between openpilot and car's PCM
-      cruise_mismatch = CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise)
+      cruise_mismatch = car_cruise_without_openpilot(CS, self.enabled)
       self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
       if self.cruise_mismatch_counter > int(6. / DT_CTRL):
         self.events.add(EventName.cruiseMismatch)
@@ -488,6 +499,41 @@ class SelfdriveD:
         self.events.add(EventName.modeldLagging)
 
     self.update_personality(CS)
+
+  def not_running(self) -> set[str] | frozenset[str]:
+    """The processes that should run and do not, from the current managerState (looked at once per message)."""
+    msg = self.sm['managerState']
+    if msg is not self._manager_state_msg:
+      self._not_running_names = {p.name for p in msg.processes if not p.running and p.shouldBeRunning}
+      self._manager_state_msg = msg
+    return self._not_running_names
+
+  def radar_fault(self) -> bool:
+    """Any radar error of the current radarState (looked at once per message)."""
+    msg = self.sm['radarState']
+    if msg is not self._radar_state_msg:
+      self._radar_fault = any(msg.radarErrors.to_dict().values())
+      self._radar_state_msg = msg
+    return self._radar_fault
+
+  def panda_checks(self) -> tuple:
+    """(safety mismatch, rx checks invalid, relay malfunction) of each panda of the current pandaStates (once per message)."""
+    pandas = self.sm['pandaStates']
+    if pandas is not self._panda_states_msg:
+      checks = []
+      for i, pandaState in enumerate(pandas):
+        # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
+        if i < len(self.CP.safetyConfigs):
+          safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
+                            pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
+                            pandaState.alternativeExperience != self.CP.alternativeExperience
+        else:
+          safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
+        checks.append((safety_mismatch, pandaState.safetyRxChecksInvalid,
+                       log.PandaState.FaultType.relayMalfunction in pandaState.faults))
+      self._panda_checks = tuple(checks)
+      self._panda_states_msg = pandas
+    return self._panda_checks
 
   def update_personality(self, CS):
     # Decrement personality on distance button press. A car that reported its own gap level 4 has four levels and
@@ -658,7 +704,7 @@ class SelfdriveD:
 
 
 def main():
-  config_realtime_process(5, Priority.CTRL_HIGH)  # KOVA kova_cpu50impl_1202: core 5 with the UI (nice 19 onroad), card has core 4
+  config_realtime_process(5, Priority.CTRL_HIGH)  # KOVA kova_cpufix_1203 (배치 C): core 5 with controlsd; the UI moved to core 6
   s = SelfdriveD()
   s.run()
 

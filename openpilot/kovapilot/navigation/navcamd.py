@@ -19,6 +19,7 @@ import time
 from opendbc.car.structs import car
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
+from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
                                                       read_profiles)
@@ -40,6 +41,9 @@ MAX_SPEED_GAP_NS = 250_000_000
 MAX_DATAGRAMS_PER_LOOP = 32
 NAVIGATION_SERVICE = "kovaNavigation"
 NAVIGATION_INTERVAL_NS = 200_000_000
+# KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
+# the threads it starts (the v2 server) follow
+NAVCAMD_CORE = 7
 
 
 def vehicle_navi_signal(CP) -> tuple[int, int] | None:
@@ -306,6 +310,7 @@ def _advertisement(version: str, sm, nav: NavCamera, ip: str) -> bytes:
 
 
 def main():
+  set_core_affinity([NAVCAMD_CORE])
   from openpilot.kovapilot.gateway.wifi import WIFI_INTERFACE
 
   params = Params()

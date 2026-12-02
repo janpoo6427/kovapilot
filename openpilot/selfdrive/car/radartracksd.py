@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""KOVA kova_cpu50impl_1202 (janpoo 12/02 21:50): radar CAN decoding out of card, in its own process on core 6.
+"""KOVA kova_cpu50impl_1202 (janpoo 12/02 21:50): radar CAN decoding out of card, in its own process on core 4 with card
+(kova_cpufix_1203 배치 C, janpoo 12/03 08:13; card FIFO 53 runs first).
 
 It does what card did with the radar, the same way: drain the CAN socket (wait for one, 20 ms timeout), give that list to
 the car's RadarInterface made from CarParams, publish radarTracks when it returns data (valid unless a CAN error).
@@ -17,7 +18,7 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.pandad import can_capnp_to_list
 
-RADAR_CORE = 6
+RADAR_CORE = 4
 
 
 def radar_in_card(CP) -> bool:

@@ -11,7 +11,7 @@ from openpilot.system.manager.process_config import managed_processes, only_onro
 OP = Path(__file__).resolve().parents[2]
 
 
-# ***** core placement (배치 Y) *****
+# ***** core placement (배치 Y, then 배치 C kova_cpufix_1203) *****
 
 def _src(rel: str) -> str:
   return (OP / rel).read_text()
@@ -20,12 +20,12 @@ def _src(rel: str) -> str:
 def test_core_placement():
   assert "config_realtime_process(4, Priority.CTRL_HIGH)" in _src("selfdrive/car/card.py")
   assert "config_realtime_process(5, Priority.CTRL_HIGH)" in _src("selfdrive/selfdrived/selfdrived.py")
-  assert "config_realtime_process(6, Priority.CTRL_HIGH)" in _src("selfdrive/controls/controlsd.py")
+  assert "config_realtime_process(5, Priority.CTRL_HIGH)" in _src("selfdrive/controls/controlsd.py")
   assert "config_realtime_process(6, Priority.CTRL_LOW)" in _src("selfdrive/controls/radard.py")
   assert "config_realtime_process(6, Priority.CTRL_LOW)" in _src("selfdrive/controls/plannerd.py")
-  assert radartracksd.RADAR_CORE == 6
+  assert radartracksd.RADAR_CORE == 4
   assert "config_realtime_process(RADAR_CORE, Priority.CTRL_LOW)" in _src("selfdrive/car/radartracksd.py")
-  # modeld keeps core 7 (with the driver monitoring model), nothing else moves there
+  # modeld keeps core 7 (with the driver monitoring model); navcamd and the gateway go there at normal priority (배치 C)
   assert "config_realtime_process(7," in _src("selfdrive/modeld/modeld.py")
 
 

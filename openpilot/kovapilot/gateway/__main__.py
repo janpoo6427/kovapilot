@@ -12,6 +12,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.hardware import PC
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.params import Params
+from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.gateway import DEVICE_PACKAGES
 from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
@@ -19,6 +20,9 @@ from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
 
 LOOPBACK_HOST = "127.0.0.1"
 DEFAULT_PORT = 8082
+# KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
+# its threads and the processes it starts follow
+GATEWAY_CORE = 7
 
 
 @cache
@@ -30,6 +34,7 @@ def vpn_device_info() -> dict:
 
 
 def main() -> None:
+  set_core_affinity([GATEWAY_CORE])
   parser = argparse.ArgumentParser(description="KovaLink gateway")
   parser.add_argument("--port", type=int, default=DEFAULT_PORT)
   args = parser.parse_args()

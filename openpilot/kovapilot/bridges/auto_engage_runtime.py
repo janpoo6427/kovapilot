@@ -125,6 +125,47 @@ def system_ready(cs, sm, *, initialized: bool, now_ns: int) -> bool:
   return bool(initialized and cs.canValid and all(fresh_message(sm, now_ns, service) for service in READY_SERVICES))
 
 
+class StepReads:
+  """KOVA kova_cpufix_1203 (A1, janpoo 12/03 08:13): what one step of the automatic engagement reads more than once
+  (pedal resume, MAIN start, the first start), read once per step. Within one step the messages and the events are the
+  same, so each value is the one every reader computed before; nothing is kept from one step to the next.
+  KOVA: 한 번 돌 때 같은 계산(판다 권한·진입 막는 경고·신선도·앞차 거리)을 한 번만, 다음 번에는 새로 잰."""
+
+  __slots__ = ("cp", "sm", "events", "now_ns", "_authority", "_pandas_fresh", "_services_fresh", "_entry_unblocked", "_lead")
+
+  def __init__(self, cp, sm, events, now_ns: int):
+    self.cp, self.sm, self.events, self.now_ns = cp, sm, events, now_ns
+    self._authority = self._pandas_fresh = self._services_fresh = self._entry_unblocked = self._lead = None
+
+  def authority(self) -> bool:
+    """has_control_authority of this step's pandaStates."""
+    if self._authority is None:
+      self._authority = has_control_authority(self.cp, self.sm["pandaStates"])
+    return self._authority
+
+  def pandas_fresh(self) -> bool:
+    if self._pandas_fresh is None:
+      self._pandas_fresh = fresh_message(self.sm, self.now_ns, "pandaStates")
+    return self._pandas_fresh
+
+  def services_fresh(self) -> bool:
+    """Every READY_SERVICES message fresh (as in system_ready)."""
+    if self._services_fresh is None:
+      self._services_fresh = all(fresh_message(self.sm, self.now_ns, service) for service in READY_SERVICES)
+    return self._services_fresh
+
+  def entry_unblocked(self) -> bool:
+    """No ENTRY_BLOCKING_EVENTS type among this step's events."""
+    if self._entry_unblocked is None:
+      self._entry_unblocked = not any(self.events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
+    return self._entry_unblocked
+
+  def lead_distance(self) -> float:
+    if self._lead is None:
+      self._lead = lead_distance(self.sm, self.now_ns)
+    return self._lead
+
+
 class CommaStartUp:
   """Comma is getting ready after ignition until it can give its functions (janpoo 11/30 08:45: not only the
   automatic cruise; steering, cruise and always-on lateral alike).
@@ -191,6 +232,8 @@ class AutoEngageRuntime:
     self.preparing = False
     # this step's request is comma's own (pedal resume or the first start), not the driver's MAIN press
     self.automatic_request = False
+    # the reads of the current step (StepReads)
+    self.reads: StepReads | None = None
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -248,6 +291,7 @@ class AutoEngageRuntime:
       self.next_preference_read = now_ns + PREFERENCE_POLL_NS
     self.startup.update(cs, sm, initialized=initialized, enabled=enabled, now_ns=now_ns)
 
+    self.reads = StepReads(self.cp, sm, events, now_ns)
     request = False
     pedal_request = self.pedal is not None and self._update_pedal(cs, sm, events, initialized, enabled, now_ns)
     main_request = self.main is not None and self._update_main(cs, sm, events, initialized, enabled, now_ns)
@@ -281,8 +325,9 @@ class AutoEngageRuntime:
     return request
 
   def _update_pedal(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
-    authority = fresh_message(sm, now_ns, "pandaStates") and has_control_authority(self.cp, sm["pandaStates"])
-    entry_ok = initialized and cs.canValid and not any(events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
+    reads = self.reads
+    authority = reads.pandas_fresh() and reads.authority()
+    entry_ok = initialized and cs.canValid and reads.entry_unblocked()
     return self.pedal.update(PedalResumeInputs(
       now_ns=now_ns, enabled=enabled, driving=cs.gearShifter == car.CarState.GearShifter.drive and cs.canValid,
       cruise_available=cs.cruiseState.available, brake_pressed=cs.brakePressed, gas_pressed=cs.gasPressed,
@@ -290,15 +335,16 @@ class AutoEngageRuntime:
       blinker=cs.leftBlinker or cs.rightBlinker, hold=cs.brakeHoldActive or cs.parkingBrake,
       cancel_pressed=any(button.type == ButtonType.cancel for button in cs.buttonEvents),
       set_resume_released=any(button.type in SET_RESUME_BUTTONS and not button.pressed for button in cs.buttonEvents),
-      lead_distance=lead_distance(sm, now_ns), disengage_on_accelerator=self.disengage_on_accelerator,
+      lead_distance=reads.lead_distance(), disengage_on_accelerator=self.disengage_on_accelerator,
       authority=authority, entry_ok=entry_ok,
       # instead of carrot's 20 s after Drive: from the end of "Getting Ready" on (janpoo 11/30 09:01)
       comma_ready=self.startup.ready,
     ))
 
   def _update_main(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
-    authority = fresh_message(sm, now_ns, "pandaStates") and has_control_authority(self.cp, sm["pandaStates"])
-    entry_ok = initialized and cs.canValid and not any(events.contains(event_type) for event_type in ENTRY_BLOCKING_EVENTS)
+    reads = self.reads
+    authority = reads.pandas_fresh() and reads.authority()
+    entry_ok = initialized and cs.canValid and reads.entry_unblocked()
     return self.main.update(MainCruiseInputs(
       now_ns=now_ns, enabled=enabled, driving=cs.gearShifter == car.CarState.GearShifter.drive and cs.canValid,
       cruise_available=cs.cruiseState.available, brake_pressed=cs.brakePressed, hold=cs.brakeHoldActive or cs.parkingBrake,
@@ -319,8 +365,9 @@ class AutoEngageRuntime:
                            for button in cs.buttonEvents)
     # driver monitoring is not looked at (janpoo 11/28 00:23): neither its state nor its messages; what selfdrived
     # itself raises from it (tooDistracted NO_ENTRY when monitoring is on) still blocks like a manual start
-    fresh = all(fresh_message(sm, now_ns, service) for service in READY_SERVICES)
-    authority = fresh and has_control_authority(self.cp, sm["pandaStates"])
+    reads = self.reads
+    fresh = reads.services_fresh()
+    authority = fresh and reads.authority()
     # a brake press disables an engaged openpilot as before; before the start it does not lock
     user_disable = events.contains(ET.USER_DISABLE) if enabled else contains_except(events, ET.USER_DISABLE, PEDAL_PRESSED)
     # The start-up of the system is not a fault: after ignition pandad sets the panda safety only some seconds after
@@ -345,7 +392,7 @@ class AutoEngageRuntime:
     # system conditions, stable for 1 s before the press (in any gear after Park): the system part is the one of the
     # comma start-up (system_ready; panda comes in through authority at the start), plus cruise available, no faults
     ready = (
-      system_ready(cs, sm, initialized=initialized, now_ns=now_ns) and cs.cruiseState.available
+      bool(initialized and cs.canValid and fresh) and cs.cruiseState.available
       and not (cs.accFaulted or cs.steerFaultTemporary or cs.steerFaultPermanent)
     )
     # moment conditions at the start itself, shortly after the press: a brake released just before the press
@@ -369,7 +416,7 @@ class AutoEngageRuntime:
       authority=authority,
       gas_pressed=cs.gasPressed, manual_engage=events.contains(ET.ENABLE), hard_stop=hard_stop, enabled=enabled,
       accelerator_start_ok=accelerator_start_allowed(v_ego=cs.vEgo, v_ego_cluster=cs.vEgoCluster,
-                                                     lead_distance=lead_distance(sm, now_ns),
+                                                     lead_distance=reads.lead_distance(),
                                                      blinker=cs.leftBlinker or cs.rightBlinker),
       steering_ok=not steering_blocks(cs.steeringAngleDeg),
     ))
