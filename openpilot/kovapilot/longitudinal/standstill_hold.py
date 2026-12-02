@@ -30,12 +30,22 @@ than REGRAB_MAX_SPEED, within panda's hold limit) holds once more although the a
 then lets go with the full GAS_RELEASE_NS (no pedal depth shortcut) and never holds again on the accelerator (once per
 launch, no judder). While the held car still rolls back the pedal depth does not let go early. Releasing the accelerator
 ends the launch (the normal hold start above applies again).
+The cut-in car (kova_lead2_1202, janpoo 12/02 16:55 decision 2 B): radarState leadTwo present, nearer than leadOne or
+without leadOne, within my lane (|yRel| <= CUT_IN_MAX_Y), from a fresh valid radarState (cut_in_speed). B-1: while it
+stands (slower than CUT_IN_GO_SPEED, lead_restart's departure speed) the planner's start does not let go, also when the
+far first lead drives off; once seen standing during a hold, losing it (leadTwo gone, radarState unusable) alone does not
+let go: it has to be seen driving off. B-2: the soft hold without a first lead lets go on the planner's start like with
+the first lead while the cut-in car is seen driving off. A car in the next lane is not a cut-in car. The accelerator,
+the brake and the rest above are the same.
 openpilot cruise is never engaged by the hold itself (cruise rule 7), and a cancelled cruise stays cancelled (rule 4).
 """
 import math
 from dataclasses import dataclass
 
 from opendbc.car.hyundai.values import HyundaiFlags
+
+from openpilot.kovapilot.config.parked_setting import fresh_message
+from openpilot.kovapilot.longitudinal.lead_restart import MIN_DEPARTURE_MPS
 
 HOLD_MIN_PITCH_DEG = 1.5               # janpoo 12/01 08:31 (the approved plan: uphill 1.5 degrees and up)
 HOLD_START_SPEED = 0.5                 # m/s: stopping, slower than this and slowing down
@@ -48,6 +58,8 @@ REGRAB_BACK_SPEED = 0.05               # m/s backwards after the accelerator rel
 REGRAB_MAX_SPEED = 0.8                 # m/s: only below panda's HYUNDAI_CANFD_HOLD_MAX_SPEED (1.0) with a margin
 GO_CONFIRM_NS = 200_000_000            # longcontrol starting this long before the hold lets go (sunnypilot's 0.2 s)
 SOFT_ENGAGE_WINDOW_NS = 1_000_000_000  # an engagement standing this soon after the brake release is a soft hold
+CUT_IN_MAX_Y = 1.5                     # m: kova_lead2_1202 decision 2 B, the cut-in car is within my lane
+CUT_IN_GO_SPEED = MIN_DEPARTURE_MPS    # m/s: the cut-in car this fast drives off (slower: it still stands)
 
 
 def hold_available(CP) -> bool:
@@ -90,15 +102,31 @@ class StandstillHoldInputs:
   accel: float              # actuators.accel
   has_lead: bool            # longitudinalPlan.hasLead
   gas: float = 0.0          # carState.kovaGasDepth 0..1 (0 when the car does not report it: the full GAS_RELEASE_NS)
+  cut_in_v: float | None = None  # the cut-in car's speed (cut_in_speed), None without one this frame
 
 
-def hold_inputs(now_ns: int, CS, CC, stopping: bool, has_lead: bool) -> StandstillHoldInputs:
+def cut_in_speed(sm, now_ns: int) -> float | None:
+  """kova_lead2_1202 decision 2 B: the speed (m/s) of the cut-in car, radarState leadTwo present, nearer than leadOne
+  or without leadOne and within my lane (|yRel| <= CUT_IN_MAX_Y), from a valid, alive radarState at most 0.5 s old
+  (this drive's); None without one."""
+  if not fresh_message(sm, now_ns, "radarState"):
+    return None
+  one, two = sm["radarState"].leadOne, sm["radarState"].leadTwo
+  if not two.present or not all(math.isfinite(x) for x in (two.dRel, two.yRel, two.vLead)) or abs(two.yRel) > CUT_IN_MAX_Y:
+    return None
+  if one.present and not two.dRel < one.dRel:
+    return None
+  return float(two.vLead)
+
+
+def hold_inputs(now_ns: int, CS, CC, stopping: bool, has_lead: bool, cut_in_v: float | None = None) -> StandstillHoldInputs:
   """controlsd: the inputs from this frame's carState and the carControl it publishes (orientationNED already set)."""
   return StandstillHoldInputs(
     now_ns=now_ns, drive=str(CS.gearShifter) == "drive", pitch_deg=pitch_deg(list(CC.orientationNED)), v_ego=CS.vEgo,
     a_ego=CS.aEgo, standstill=CS.standstill, rolling_backward=CS.kovaRollingBackward, brake_pressed=CS.brakePressed,
     gas_pressed=CS.gasPressed, oem_hold=CS.brakeHoldActive, parking_brake=CS.parkingBrake, enabled=CC.enabled,
     long_active=CC.longActive, stopping=stopping, accel=CC.actuators.accel, has_lead=has_lead, gas=CS.kovaGasDepth,
+    cut_in_v=cut_in_v,
   )
 
 
@@ -114,6 +142,7 @@ class StandstillHold:
     self.enabled_prev = False
     self.regrab_armed = False   # an uphill accelerator release, the car not driven off yet: rolling back holds once more
     self.regrabbed = False      # this launch (one accelerator press) already held once more
+    self.cut_in_waiting = False  # decision 2 B-1: a standing cut-in car seen during this hold, not seen driving off yet
 
   def _reset(self) -> None:
     self.holding = False
@@ -123,6 +152,7 @@ class StandstillHold:
     self.go_since = None
     self.regrab_armed = False
     self.regrabbed = False
+    self.cut_in_waiting = False
 
   def update(self, i: StandstillHoldInputs) -> bool:
     if self.brake_prev and not i.brake_pressed:
@@ -147,6 +177,12 @@ class StandstillHold:
     self.deep_since = (self.deep_since if self.deep_since is not None else i.now_ns) if deep else None
     go = i.long_active and not i.stopping and i.accel > 0.0
     self.go_since = (self.go_since if self.go_since is not None else i.now_ns) if go else None
+    # decision 2 B: only this hold's cut-in car counts (seen before the hold it is forgotten); lost: still waiting
+    if not self.holding:
+      self.cut_in_waiting = False
+    if i.cut_in_v is not None:
+      self.cut_in_waiting = i.cut_in_v < CUT_IN_GO_SPEED
+    lead_drives_off = i.has_lead or i.cut_in_v is not None   # B-2: the cut-in car seen driving off like the first lead
 
     if self.holding:
       if self.gas_since is not None and (not uphill or i.now_ns - self.gas_since >= GAS_RELEASE_NS or
@@ -156,7 +192,8 @@ class StandstillHold:
         self._reset()
         self.regrabbed = regrabbed
         self.regrab_armed = uphill and not regrabbed and not rolling_back
-      elif self.go_since is not None and i.now_ns - self.go_since >= GO_CONFIRM_NS and (not self.soft or i.has_lead):
+      elif (self.go_since is not None and i.now_ns - self.go_since >= GO_CONFIRM_NS and not self.cut_in_waiting and
+            (not self.soft or lead_drives_off)):
         self._reset()
       elif not uphill and not self.soft:
         self._reset()

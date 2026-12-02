@@ -14,7 +14,7 @@ from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requeste
 from openpilot.kovapilot.hud.navigation import navigation_active
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
-from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, hold_available, hold_inputs
+from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
@@ -46,7 +46,7 @@ class Controls:
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation'],
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation', 'radarState'],
                                   poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
     self.lane_lines = LaneLineDisplay()
@@ -183,6 +183,8 @@ class Controls:
         self.sm.logMonoTime['carState'], CS, CC,
         stopping=self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.stopping,
         has_lead=self.sm['longitudinalPlan'].hasLead,
+        # KOVA kova_lead2_1202: the cut-in car (radarState leadTwo) for the standstill hold's start (decision 2 B)
+        cut_in_v=cut_in_speed(self.sm, self.sm.logMonoTime['carState']),
       ))
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl

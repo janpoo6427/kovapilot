@@ -58,8 +58,12 @@ class LongIndicator(Widget):
   def _draw_lead_car(self, rect: rl.Rectangle, alpha: float) -> None:
     sm = ui_state.sm
     plan = sm['longitudinalPlan']
-    # green whenever a lead is tracked while engaged, whatever the plan source
-    has_lead = bool(sm.alive['longitudinalPlan'] and plan.hasLead)
+    # green whenever a lead is tracked while engaged, whatever the plan source; also the second lead alone
+    # (kova_lead2_1202, janpoo 12/02 decision 1 A: radarState leadTwo, the car about to be ahead that the planner
+    # already slows for) from a live, valid radarState received this drive. A stopped planner shows no lead at all.
+    radar_ok = (sm.alive['radarState'] and sm.valid['radarState'] and ui_state.started and
+                ui_state.received_since_started('radarState'))
+    has_lead = bool(sm.alive['longitudinalPlan'] and (plan.hasLead or (radar_ok and sm['radarState'].leadTwo.present)))
     white_f, green_f = self._lead_car_filters
     white_alpha = white_f.update(0.0 if has_lead else 0.35)
     green_alpha = green_f.update(float(has_lead))
