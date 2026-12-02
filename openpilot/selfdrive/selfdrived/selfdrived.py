@@ -16,7 +16,7 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
-from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds
+from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds, without_engage_sound
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.config.longitudinal_personality import CruiseGapLevels, clamp_personality, get_longitudinal_personality
@@ -551,7 +551,7 @@ class SelfdriveD:
 
     return CS
 
-  def update_alerts(self, CS, quiet_brake: bool = False):
+  def update_alerts(self, CS, quiet_brake: bool = False, quiet_engage: bool = False):
     clear_event_types = set()
     if ET.WARNING not in self.state_machine.current_alert_types:
       clear_event_types.add(ET.WARNING)
@@ -563,6 +563,8 @@ class SelfdriveD:
                                                                                 self.state_machine.soft_disable_timer, pers])
     if quiet_brake:
       alerts = without_brake_sounds(alerts)
+    if quiet_engage:
+      alerts = without_engage_sound(alerts)
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
 
@@ -607,6 +609,8 @@ class SelfdriveD:
     if self.auto_engage is not None:
       # set by params_thread; pedal resume does not start on an accelerator press when it disengages
       self.auto_engage.disengage_on_accelerator = getattr(self, "disengage_on_accelerator", False)
+    # the car events' own enable (the driver SET/RES release, pcmEnable), before the automatic request is added
+    driver_enable = self.events.contains(ET.ENABLE)
     if self.auto_engage is not None and self.auto_engage.update(
       CS, self.sm, self.events, initialized=self.initialized, enabled=self.enabled, now_ns=time.monotonic_ns(),
       lateral_engaged=self.always_lateral is not None and self.always_lateral.engaged,
@@ -623,7 +627,10 @@ class SelfdriveD:
     # KOVA: with the automatic engagement on, the brake ending cruise plays no sound
     quiet_brake = self.auto_engage is not None and self.auto_engage.quiet_brake_disengage(
       CS, self.events, was_enabled=was_enabled, enabled=self.enabled)
-    self.update_alerts(CS, quiet_brake)
+    # KOVA: comma engaging by itself (brake release, accelerator, first start) plays no engage sound (janpoo 12/02 15:36)
+    quiet_engage = self.auto_engage is not None and self.auto_engage.quiet_automatic_engage(
+      driver_enable=driver_enable, was_enabled=was_enabled, enabled=self.enabled)
+    self.update_alerts(CS, quiet_brake, quiet_engage)
 
     self.publish_selfdriveState(CS)
 

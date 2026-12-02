@@ -44,20 +44,37 @@ QUIET_BRAKE_ALERT_TYPES = frozenset((
   f"{EVENT_NAME[log.OnroadEvent.EventName.pedalPressed]}/{ET.USER_DISABLE}",
   f"{EVENT_NAME[log.OnroadEvent.EventName.alwaysLateralEngaged]}/{ET.PERMANENT}",
 ))
+# The engagement comma makes by itself (pedal resume at the brake release or the accelerator, the first automatic start)
+# plays no engage sound (janpoo 12/02 15:36, A). The driver's own SET/RES/MAIN press keeps it, also when it comes in the
+# same step as an automatic request. Only the engage sound: the engagement itself, its state and the other alerts and
+# sounds (disengage, warnings, fcw) stay as they are; the engage alert has no text of its own.
+# KOVA: 콤마가 스스로 다시 켤 때(브레이크 뗌·악셀·자동 첫 출발)만 켜짐 소리 없음, 운전자 SET·RES·MAIN은 소리 그대로.
+QUIET_ENGAGE_ALERT_TYPES = frozenset((
+  f"{EVENT_NAME[log.OnroadEvent.EventName.buttonEnable]}/{ET.ENABLE}",
+))
 
 
 def contains_except(events, event_type: str, ignored) -> bool:
   return any(event_type in EVENTS.get(name, {}) for name in events.names if name != ignored)
 
 
-def without_brake_sounds(alerts):
+def _without_sounds(alerts, alert_types, sounds=None):
   quiet = []
   for alert in alerts:
-    if alert.alert_type in QUIET_BRAKE_ALERT_TYPES and alert.audible_alert != AudibleAlert.none:
+    if (alert.alert_type in alert_types and alert.audible_alert != AudibleAlert.none and
+        (sounds is None or alert.audible_alert in sounds)):
       alert = copy.copy(alert)  # the alert definitions are shared
       alert.audible_alert = AudibleAlert.none
     quiet.append(alert)
   return quiet
+
+
+def without_brake_sounds(alerts):
+  return _without_sounds(alerts, QUIET_BRAKE_ALERT_TYPES)
+
+
+def without_engage_sound(alerts):
+  return _without_sounds(alerts, QUIET_ENGAGE_ALERT_TYPES, (AudibleAlert.engage,))
 
 
 def lead_distance(sm, now_ns: int) -> float:
@@ -172,6 +189,8 @@ class AutoEngageRuntime:
     self.startup = CommaStartUp(cp)
     # comma is getting ready and not engaged: selfdrived shows commaPreparing (whatever the automatic cruise)
     self.preparing = False
+    # this step's request is comma's own (pedal resume or the first start), not the driver's MAIN press
+    self.automatic_request = False
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -187,6 +206,13 @@ class AutoEngageRuntime:
       return False
     disables = {name for name in events.names if ET.USER_DISABLE in EVENTS.get(name, {})}
     return disables == {PEDAL_PRESSED}
+
+  def quiet_automatic_engage(self, *, driver_enable: bool, was_enabled: bool, enabled: bool) -> bool:
+    """This step engaged openpilot on comma's own request alone (no engage sound).
+
+    driver_enable: the car events of this step had an enable of their own before the automatic request was added
+    (the driver SET/RES release, buttonEnable; or pcmEnable): the driver's press wins and keeps the sound."""
+    return self.automatic_request and not driver_enable and not was_enabled and enabled
 
   def _start_session(self, session: int, now_ns: int) -> None:
     self.session = session
@@ -207,6 +233,7 @@ class AutoEngageRuntime:
 
   def update(self, cs, sm, events, *, initialized: bool, enabled: bool, now_ns: int, lateral_engaged: bool = False) -> bool:
     self.preparing = False
+    self.automatic_request = False
     device = sm["deviceState"]
     if (not sm.valid["deviceState"] or not sm.alive["deviceState"] or
         not 0 <= now_ns - sm.logMonoTime["deviceState"] <= 1_500_000_000 or
@@ -235,6 +262,8 @@ class AutoEngageRuntime:
       status = ("off", "off")
     else:
       request, status = self._update_supported(cs, sm, events, initialized, enabled, now_ns, lateral_engaged)
+      # the driver's MAIN press in the same step makes it the driver's engagement (the sound stays)
+      self.automatic_request = bool((request or pedal_request) and not main_request)
       request = request or pedal_request or main_request
       if self.pedal is not None and not enabled and status == ("manualRequired", "manualRequired") and self.pedal.waiting():
         status = ("waiting", "waiting")
@@ -245,6 +274,7 @@ class AutoEngageRuntime:
         publish_auto_engage_status(self.session, now_ns, self.requested, *status)
       except OSError:
         self.policy.locked = True
+        self.automatic_request = False
         return False
       self.last_status = status
       self.last_publish = now_ns
