@@ -1,6 +1,7 @@
 import os
 import operator
 import platform
+import time
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -8,6 +9,7 @@ from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.kovapilot.bridges.cloud_upload import comma_connect_enabled, route_upload_enabled
 from openpilot.kovapilot.config.driver_monitoring import monitoring_enabled
 from openpilot.kovapilot.gateway.runtime import runtime_ready
+from openpilot.kovapilot.vision.lane_camera import MODE_OFF, CachedLaneCameraMode
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
@@ -76,6 +78,13 @@ def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
+_lane_camera_mode = CachedLaneCameraMode()
+
+def lane_line_camera(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # KOVA steering.lane_camera_nav_edge (kova_laneguardfix_1203): 1 record only and 2 record and release run kovalaned
+  # onroad; 0 (default) starts no process, as carrot ShareData (janpoo 2026-12-03 23:09). Read at most once a second.
+  return started and _lane_camera_mode.get(params, time.monotonic()) != MODE_OFF
+
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
 
@@ -127,6 +136,7 @@ procs = [
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("navcamd", "openpilot.kovapilot.navigation.navcamd", only_onroad),
+  PythonProcess("kovalaned", "openpilot.kovapilot.vision.laned", lane_line_camera, spawn=True),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),

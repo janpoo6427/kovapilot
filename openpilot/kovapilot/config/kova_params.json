@@ -255,6 +255,28 @@
       "availability": "available"
     },
     {
+      "key": "steering.lane_camera_nav_edge",
+      "dependencies": [
+        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
+      ],
+      "groupId": "steering",
+      "order": 111,
+      "type": "enum",
+      "options": [0, 1, 2],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "기록만", "en": "Record only"}, "2": {"ko": "내비 끝 차로 막기 풀기", "en": "Release the navigation outermost-lane block"}},
+      "defaultValue": 0,
+      "title": {"ko": "차선 카메라로 내비 끝 차로 확인", "en": "Lane camera check for the navigation outermost lane"},
+      "description": {
+        "ko": "차선 변경 '자동'에서 연결된 내비 앱(TMAP)이 맨 왼쪽(맨 오른쪽) 차선이라고 해 그쪽 자동 차선 변경을 막을 때 쓰는 앞 카메라 차선 판단입니다. 켜면 앞 카메라 차선 모델(carrot과 같은 lane.onnx)이 0.4초마다 양쪽 선이 실선인지 점선인지 봅니다. 기록만: 그 결과와 '막기를 풀었을 순간'을 주행 기록에만 남기고 동작은 그대로입니다. 내비 끝 차로 막기 풀기: 기록에 더해, 방향지시등 쪽 선이 최근 3번(약 1초) 모두 점선이면 그쪽 내비 끝 차선 막기만 풉니다. 후측방 경고(BSM)·모델 옆 차선·레이더·운전자 모니터링·시작 지연·속도 조건은 그대로이고, 이 설정으로 새로 막는 일은 없습니다. 끔이면 이 기능의 프로세스를 띄우지 않습니다. 켜면 처음 한 번 OpenCV를 콤마 저장 공간(/data, 약 88 MB)에 풉니다. 바로 적용됩니다.",
+        "en": "A front camera lane check for when the lane change is 'Automatic' and the connected navigation app (TMAP) reports the leftmost (rightmost) lane, so the automatic lane change does not start towards that side. When on, the front camera lane model (lane.onnx, as carrot) tells every 0.4 s whether each line next to the car is solid or dashed. Record only: the results and the moments the block would have been lifted go to the drive log only; nothing else changes. Release the navigation outermost-lane block: also lifts the navigation outermost-lane block of the turn signal side while the last 3 results (about 1 s) of the line on that side are all dashed. The blind-spot monitor, model side lane, radar, driver monitoring, start delay and speed checks stay, and this setting never adds a block. Off starts no process for it. On, it unpacks OpenCV once into the comma storage (/data, about 88 MB). Applies at once."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "steering.auto_blinker",
       "dependencies": [
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}

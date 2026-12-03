@@ -56,6 +56,7 @@ _services: dict[str, tuple] = {
   "navRoute": (True, 0.),
   "kovaCameraEvents": (True, 0.),
   "kovaNavigation": (True, 5.),
+  "kovaLaneLine": (True, 2.5),  # KOVA kovalaned, rlog only (no qlog decimation, as kovaNavigation)
   "ubloxGnss": (True, 10.),
   "qcomGnss": (True, 2.),
   "clocks": (True, 0.1, 1),

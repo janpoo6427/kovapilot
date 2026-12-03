@@ -40,6 +40,12 @@
       "reason": "이 차에 없음: 후측방 경고(BSM) 지원"
     },
     {
+      "id": "steering.lane_camera_nav_edge",
+      "name": "차선 카메라로 내비 끝 차로 확인",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 후측방 경고(BSM) 지원"
+    },
+    {
       "id": "steering.auto_blinker",
       "name": "자동 방향지시등",
       "state": "unsupported",

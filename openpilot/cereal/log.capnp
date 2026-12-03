@@ -2677,6 +2677,27 @@ struct KovaNavigation {
   }
 }
 
+# KOVA lane line camera (openpilot/kovapilot/vision/laned.py, process kovalaned, steering.lane_camera_nav_edge 1 or 2;
+# kova_laneguardfix_1203): the carrot xiaoge lane model (lane.onnx, kovapilot/vision/lane_inference.py) on the road camera
+# Y plane, one message per result, a result every 0.4 s (about 2.5 Hz). Logged for tuning after drives; the automatic lane
+# change (modeld) reads leftDashedCount / rightDashedCount for rule R (kovapilot/vision/lane_camera.py).
+struct KovaLaneLine {
+  frameId @0 :UInt32;  # road camera frame of this result (VisionIpc frame_id); 0 without a frame
+  timestampSof @1 :UInt64;  # that frame's start of frame, ns (camerad clock); 0 without a frame
+  valid @2 :Bool;  # OpenCV and the model loaded and this frame ran (lane_inference valid)
+  leftType @3 :Int8;  # lane_inference leftLine: -1 no candidate, 0 dashed (class 1), 1 solid (classes 0, 2, 5)
+  rightType @4 :Int8;  # lane_inference rightLine, the same
+  leftConf @5 :Float32;  # lane_inference leftConf: class score of the chosen candidate, 0 without one
+  rightConf @6 :Float32;  # lane_inference rightConf
+  # dashed results in a row on that side, neighbouring results at most 0.8 s apart by timestampSof (rule R: >= 3); 0 after
+  # a solid line, no candidate or an invalid result; at most 255
+  leftDashedCount @7 :UInt8;
+  rightDashedCount @8 :UInt8;
+  candidates @9 :UInt8;  # lane_inference candidatesCount: lines kept after the mask checks, at most 255
+  inferenceMs @10 :Float32;  # wall time of infer() for this frame, ms (carrot last_lane_inference_ms)
+  threadCpuMs @11 :Float32;  # CPU time of the kovalaned thread for it, ms (time.thread_time; OpenCV worker threads not included)
+}
+
 struct Event {
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
@@ -2866,6 +2887,7 @@ struct Event {
     navRoute @83 :NavRoute;
     kovaCameraEvents @154 :List(KovaCameraEvent);
     kovaNavigation @155 :KovaNavigation;
+    kovaLaneLine @156 :KovaLaneLine;
     navThumbnailDEPRECATED @84 :Thumbnail;
     gnssMeasurementsDEPRECATED @91 :GnssMeasurements;
     mapRenderStateDEPRECATED @105: MapRenderState;
