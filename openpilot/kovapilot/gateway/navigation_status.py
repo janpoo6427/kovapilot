@@ -27,6 +27,12 @@ MODES = {0: "off", 1: "nudge", 2: "auto"}
 SETTING_REFRESH_NS = 1_000_000_000
 LANE_CHANGE_STATES = ("off", "preLaneChange", "laneChangeStarting", "laneChangeFinishing")
 AUTO_STATES = ("none", "pending", "waiting", "returning", "edgeLane")
+# kovaNavigation.laneTurnInfo arrow bits (TMAP SDK LaneTurnType, TmapDriveGuideLaneModel.kt: 1 U-turn, 2 left, 4 left side,
+# 8 straight, 16 right side, 32 right; that the app sends these bits is not checked against a drive log) as KovaLink
+# LaneDirection names (road_scene.dart: straight, left, right, uTurn, any other name reads as straight there). KovaLink has no
+# side arrow, so 4 shows as left and 16 as right; other bits are left out. Each name once, left to right.
+LANE_ARROWS = ((1, "uTurn"), (2 | 4, "left"), (8, "straight"), (16 | 32, "right"))
+MAX_GUIDE_LANES = 16  # kova_navi_v2.MAX_LANES
 
 
 def maneuver(turn_type: int) -> str:
@@ -37,8 +43,31 @@ def _distance(value) -> float | None:
   return float(value) if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0 else None
 
 
+def lane_directions(turn_info: int) -> list[str]:
+  """KovaLink arrow names of one lane's turn_info bits (LANE_ARROWS); none for 0 or a negative value."""
+  return [name for bits, name in LANE_ARROWS if turn_info > 0 and turn_info & bits]
+
+
+def lane_guidance(navigation) -> list[dict] | None:
+  """KovaLink laneGuidance (road_scene.dart LaneGuide: directions, recommended), one item per lane left to right, from the
+  lane picture in kovaNavigation: directions from laneTurnInfo, recommended when laneAvailable > 0 (carrot). None (the frame
+  leaves the field out, which KovaLink reads as no lane guidance) unless the app shows a lane picture (laneVisible) of the
+  laneCount lanes within 2 s (laneValid). No lane is marked as the car's: currentLane follows the guidance, not the car
+  (kova_navlane_1203). Display only, never raises."""
+  try:
+    count = int(navigation.laneCount)
+    if not (navigation.laneValid and navigation.laneVisible and 1 <= count <= MAX_GUIDE_LANES):
+      return None
+    turn_info, available = [int(v) for v in navigation.laneTurnInfo], [int(v) for v in navigation.laneAvailable]
+    if len(turn_info) != count or len(available) != count:
+      return None
+    return [{"directions": lane_directions(turn), "recommended": lane > 0} for turn, lane in zip(turn_info, available, strict=True)]
+  except (AttributeError, TypeError, ValueError):
+    return None
+
+
 def navigation_fields(navigation, now_ns: int) -> dict:
-  """navigation (connection), tbt (KovaLink TbtInstruction) and speedLimitKph from kovaNavigation."""
+  """navigation (connection), tbt (KovaLink TbtInstruction), speedLimitKph and laneGuidance from kovaNavigation."""
   try:
     source = str(navigation.source)
     received = int(navigation.lastReceivedMonoTime)
@@ -66,6 +95,9 @@ def navigation_fields(navigation, now_ns: int) -> dict:
         tbt.update(remainingDistanceMeters=float(navigation.remainingDistanceM),
                    remainingSeconds=int(navigation.remainingTimeS))
       fields["tbt"] = tbt
+    guidance = lane_guidance(navigation)
+    if guidance is not None:
+      fields["laneGuidance"] = guidance
     return fields
   except (AttributeError, TypeError, ValueError):
     return {}

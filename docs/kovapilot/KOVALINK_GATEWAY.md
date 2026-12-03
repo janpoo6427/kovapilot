@@ -357,6 +357,15 @@ Telemetry frames also carry, display only:
   for rotaries and toll gates), `turnType`, `distanceMeters`, `mainText`, `roadName`, `nearDirection`,
   `nextManeuver`/`nextTurnType`/`nextDistanceMeters` (from the car)/`nextRoadName`,
   `remainingDistanceMeters`, `remainingSeconds`; `speedLimitKph` is the app road speed limit.
+- `laneGuidance` (v2 while the app shows a lane picture, kova_navlanefix_1203): one
+  `{"directions": [...], "recommended": bool}` per lane, left to right, the KovaLink `LaneGuide`.
+  From navcamd `kovaNavigation` `laneTurnInfo` / `laneAvailable` (the app's `lane_current` `turn_info[]` /
+  `available[]`, kept only with `laneValid` and `laneCount` values each, dropped with the lane count
+  after 2 s): `directions` from the TMAP SDK arrow bits (1 `uTurn`, 2 and 4 `left`, 8 `straight`,
+  16 and 32 `right`; KovaLink has no side arrow, other bits are left out; that the app sends these bits
+  is not checked against a drive log), `recommended` when `available` is above 0 (carrot). Left out
+  when the app shows none (`laneVisible` false) or sent none that fits; KovaLink reads a missing field
+  as no lanes. No lane is sent as the car's lane (`currentLane` follows the guidance, kova_navlane_1203).
 - `autoLaneChange`: `setting` (`on`/`off`/`unknown`), `laneChange` (modelV2 lane change state),
   `direction`, `auto` (`modelV2.meta.kovaAutoLaneChange` when the build has it, else `unknown`),
   `blindSpotLeft`/`blindSpotRight` and `blindSpotFresh` (`null` when the build has no such field).

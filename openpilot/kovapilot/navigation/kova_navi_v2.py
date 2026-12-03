@@ -55,6 +55,9 @@ ITEM_TIMEOUT_NS = 4_000_000_000
 # the item every second (JSON_PARAMS heartbeat), so one missed repeat is tolerated, two are not
 LANE_TIMEOUT_NS = 2_000_000_000
 MAX_LANES = 16  # carrot_navi_cereal _lane
+# lane_current available[] / turn_info[] / etc_info[] values: carrot keeps them as Int16 (carrot_navi_cereal._int16_list,
+# custom.capnp Lane List(Int16)); carrot_navi_api.md gives no range
+LANE_VALUE_MIN, LANE_VALUE_MAX = -32768, 32767
 MAX_DISTANCE_M = 2_000_000
 MAX_TIME_S = 360_000
 SECTION_TYPE = 4
@@ -211,6 +214,17 @@ class Record:
 
 
 @dataclass(frozen=True)
+class LaneGuide:
+  """The lane picture of a lane_current value (carrot_navi_api.md 5.2 Lane), one value per lane, left to right (carrot
+  cluster_renderer and tmap_catalog.js draw index 0 at the left). Kept as the app sent them (kova_navlanefix_1203)."""
+  available: tuple[int, ...]  # > 0 a recommended lane (carrot cluster_renderer / overlay.js)
+  turn_info: tuple[int, ...]  # arrow bits; TMAP SDK LaneTurnType 1 U-turn, 2 left, 4 left side, 8 straight, 16 right side, 32 right
+  etc_info: tuple[int, ...]  # TMAP SDK LaneEtcType 1 left pocket, 2 right pocket, 4 overpass, 8 underpass, 16 rotary, 32 P-turn, 64 bus, 0x80 suggested
+  distance_m: int = -1  # distance_m of the value (m to the lane guide point, as reported); -1 none
+  visible: bool = False  # visible of the value is true: the app shows the lane guide
+
+
+@dataclass(frozen=True)
 class Snapshot:
   """What the app reported, read by navcamd once per step."""
   connected: bool = False  # control socket open with an applied manifest
@@ -234,6 +248,9 @@ class Snapshot:
   lane_count: int = 0
   current_lane: int = 0
   lane_received_ns: int | None = None
+  # the lane picture of the same lane_current value while lane_count is known and its three lists have lane_count values
+  # (parse_lane_guide); None otherwise. Recorded in kovaNavigation; the gateway sends KovaLink the arrows and recommended lanes.
+  lane_guide: LaneGuide | None = None
   # traffic_signal / crossroad within ITEM_TIMEOUT_NS while visible, m from the report; None when not known. Recorded only.
   signal_distance_m: int | None = None
   signal_received_ns: int | None = None
@@ -248,6 +265,37 @@ def parse_lane(value) -> tuple[int, int]:
   if count is None or current is None or not 1 <= current <= count:
     return 0, 0
   return count, current
+
+
+def _lane_values(value, count: int) -> tuple[int, ...] | None:
+  """count integers within the Int16 range carrot keeps; None for anything else (not a list, another length, a value that
+  is no integer there)."""
+  if not isinstance(value, list) or len(value) != count:
+    return None
+  values = []
+  for item in value:
+    try:
+      number = _integer(item)
+    except (ValueError, OverflowError):
+      return None
+    if not LANE_VALUE_MIN <= number <= LANE_VALUE_MAX:
+      return None
+    values.append(number)
+  return tuple(values)
+
+
+def parse_lane_guide(value, count: int) -> LaneGuide | None:
+  """available[], turn_info[] and etc_info[] with distance_m and visible of a lane_current value whose lane count is count
+  (parse_lane); None unless 1 <= count <= MAX_LANES and each of the three lists has count values. Only this picture is
+  dropped then: the lane count and current lane stay as parse_lane gives them."""
+  value = _dict(value)
+  if not 1 <= count <= MAX_LANES:
+    return None
+  lists = [_lane_values(value.get(key), count) for key in ("available", "turn_info", "etc_info")]
+  if any(values is None for values in lists):
+    return None
+  distance = _count(value.get("distance_m"), MAX_DISTANCE_M)
+  return LaneGuide(*lists, distance_m=-1 if distance is None else distance, visible=value.get("visible") is True)
 
 def _nonnegative(envelope: dict, key: str) -> int:
   value = envelope.get(key)
@@ -395,6 +443,8 @@ class V2Receiver:
       lane = self.records.get("lane_current")
       lane_fresh = lane is not None and lane.present and received_within(now_ns, lane.received_ns, LANE_TIMEOUT_NS)
       lane_count, current_lane = parse_lane(lane.value) if lane_fresh else (0, 0)
+      # the picture under the same 2 s rule as the lane count, from the same value
+      lane_guide = parse_lane_guide(lane.value, lane_count) if lane_count else None
       signal, crossroad = fresh("traffic_signal"), fresh("crossroad")
       signal_m = point_distance(signal.value) if signal is not None and signal.present else None
       crossroad_m = point_distance(crossroad.value) if crossroad is not None and crossroad.present else None
@@ -411,7 +461,7 @@ class V2Receiver:
         route_valid=remaining is not None, remaining_distance_m=remaining or 0,
         remaining_time_s=_count(route_value.get("remain_time_sec"), MAX_TIME_S) or 0,
         lane_count=lane_count, current_lane=current_lane,
-        lane_received_ns=lane.received_ns if lane_count else None,
+        lane_received_ns=lane.received_ns if lane_count else None, lane_guide=lane_guide,
         signal_distance_m=signal_m, signal_received_ns=signal.received_ns if signal_m is not None else None,
         crossroad_distance_m=crossroad_m, crossroad_received_ns=crossroad.received_ns if crossroad_m is not None else None,
       )

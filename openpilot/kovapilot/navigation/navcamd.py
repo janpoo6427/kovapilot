@@ -191,6 +191,12 @@ class NavCamera:
     if snapshot.lane_count:
       # lane_current within 2 s (kova_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
       state.update(laneValid=True, laneCount=snapshot.lane_count, currentLane=snapshot.current_lane)
+      guide = snapshot.lane_guide
+      if guide is not None:
+        # the lane picture of the same value, laneCount values each, left to right (kova_navlanefix_1203); schema defaults
+        # (empty lists, -1, false) when the app sent none or a picture that does not fit laneCount
+        state.update(laneAvailable=list(guide.available), laneTurnInfo=list(guide.turn_info),
+                     laneEtcInfo=list(guide.etc_info), laneDistanceM=guide.distance_m, laneVisible=guide.visible)
     # the next traffic signal and junction while the app shows them, counted down like the guide point; schema default -1
     for name, key, distance in (("signal", "trafficSignalDistanceM", snapshot.signal_distance_m),
                                 ("crossroad", "crossroadDistanceM", snapshot.crossroad_distance_m)):

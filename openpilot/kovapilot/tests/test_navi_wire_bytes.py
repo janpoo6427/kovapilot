@@ -6,6 +6,13 @@ app discovery and WebSocket v2 messages, the KovaLink navigation.source words an
 same inputs (reports/rename_1202/wire_dump.py).
 
 KOVA: 이름을 kova로 바꾼 뒤에도 TMAP 앱·KovaLink로 나가는 바이트와 기록 바이트가 바꾸기 전(1ad25bb21)과 같은지 본다.
+
+kova_navlanefix_1203 (janpoo 2026-12-03 21:57) added the lane picture to kovaNavigation on purpose (laneAvailable @17 ..
+laneVisible @21: three lists and an Int32, one data word and three pointers more), so every logged kovaNavigation is
+32 bytes longer than at 1ad25bb21 and its sha256 changed; the fields it had read back the same (base 4104947c1 against
+that change with these inputs, reports/navlanefix_1203/wire_probe.py). The logged bytes are pinned from then on (LOGGED).
+Frames without a lane picture send KovaLink the same bytes as before (laneGuidance is left out).
+KOVA: 차로 그림 칸을 더해 기록 바이트는 메시지마다 32바이트 길어졌다(있던 칸 값은 같음). KovaLink로 나가는 바이트는 그림이 없으면 그대로다.
 """
 import hashlib
 import json
@@ -19,7 +26,7 @@ from openpilot.kovapilot.navigation.navcamd import NavCamera, navigation_message
 from openpilot.kovapilot.tests.test_navcamd_v2 import App
 
 SEC = 1_000_000_000
-BEFORE = {  # sha256 at 1ad25bb21
+BEFORE = {  # sha256 at 1ad25bb21 (capnp_*: the logged bytes until kova_navlanefix_1203, now LOGGED)
   "tmap_adv_off": "fff67bddec6f53ce17628b4c3ecee0f5482a57029854c36d9c261bc66f65f8c3",
   "tmap_adv_on": "9305f1bd7d64c4eb364ac16e8377d21320986f82e9a926ab41595c3aecdd8135",
   "tmap_manifest": "78bc1d6ba8cc83577e2cadc995ae538fc7d7681dcbfe5e40c6e15ad795365de0",
@@ -31,6 +38,14 @@ BEFORE = {  # sha256 at 1ad25bb21
   "capnp_none": "2f22b23bf86702ba2a3a7fe1fb0427ac45718c9762ef68278a27eba7e2e1122a",
   "capnp_legacy": "5dfd7e24e46f0480810de50724ef00f882920578c2cc9b7471551fa0d64d2dce",
 }
+# logged kovaNavigation from kova_navlanefix_1203 on: sha256, and the length at 1ad25bb21 (the same bytes at 4104947c1)
+LOGGED = {
+  "capnp_v2": "a6bafcd2798e1fa30bafc328be9323266bed9d6e2be4e7727446fd310f29218f",
+  "capnp_none": "1b6cd9ceb7b1332109aca503711f9549c1530cc2a1d2abea0ea25d251e105a94",
+  "capnp_legacy": "ab56361ce51c6bf41d8b9fa51995cfa831f7507e7732dbce22f8b8a51d97208d",
+}
+BEFORE_LENGTH = {"capnp_v2": 296, "capnp_none": 96, "capnp_legacy": 96}
+LANE_PICTURE_BYTES = 32  # one data word (laneDistanceM) and three list pointers
 
 
 def sha(data: bytes) -> str:
@@ -84,7 +99,10 @@ def test_kovalink_navigation_bytes_unchanged():
   assert sha(json.dumps(navigation_fields(reader(legacy_state), 2 * SEC)).encode()) == BEFORE["kovalink_legacy"]
 
 
-def test_logged_kova_navigation_bytes_unchanged():
-  assert sha(capnp_bytes(guided_state())) == BEFORE["capnp_v2"]
-  assert sha(capnp_bytes(NavCamera(None, session="s").navigation(SEC))) == BEFORE["capnp_none"]
-  assert sha(capnp_bytes({"source": "kovaNaviLegacy", "lastReceivedMonoTime": SEC})) == BEFORE["capnp_legacy"]
+def test_logged_kova_navigation_bytes():
+  states = {"capnp_v2": guided_state(), "capnp_none": NavCamera(None, session="s").navigation(SEC),
+            "capnp_legacy": {"source": "kovaNaviLegacy", "lastReceivedMonoTime": SEC}}
+  for name, state in states.items():
+    data = capnp_bytes(state)
+    assert sha(data) == LOGGED[name], name
+    assert len(data) == BEFORE_LENGTH[name] + LANE_PICTURE_BYTES, name

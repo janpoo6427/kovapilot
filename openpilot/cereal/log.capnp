@@ -2639,6 +2639,20 @@ struct KovaNavigation {
   # -1 none. Recorded only (janpoo 2026-12-02 12:37 A): no control reads them yet.
   trafficSignalDistanceM @15 :Float32 = -1.0;
   crossroadDistanceM @16 :Float32 = -1.0;
+  # The lane picture of the same lane_current value (carrot_navi_api.md 5.2 Lane), set with laneValid and only while each of
+  # its available[], turn_info[] and etc_info[] has laneCount values in the Int16 range carrot keeps (carrot_navi_cereal
+  # _int16_list); empty lists, -1 and false otherwise. One value per lane, left to right (carrot draws index 0 at the left),
+  # as the app sent them (kova_navlanefix_1203, janpoo 2026-12-03 21:57). The gateway sends KovaLink laneGuidance from
+  # laneTurnInfo and laneAvailable; it sends no lane as the car's lane.
+  laneAvailable @17 :List(Int16);  # > 0: a recommended lane (carrot cluster_renderer and overlay.js draw it so)
+  # arrow bits (TMAP SDK LaneTurnType): 1 U-turn, 2 left, 4 left side, 8 straight, 16 right side, 32 right; that the app
+  # sends these bits is from the TMAP SDK, not checked against a drive log
+  laneTurnInfo @18 :List(Int16);
+  # other info bits (TMAP SDK LaneEtcType): 1 left pocket, 2 right pocket, 4 overpass, 8 underpass, 16 rotary, 32 P-turn,
+  # 64 bus, 0x80 suggested lane; not checked against a drive log either
+  laneEtcInfo @19 :List(Int16);
+  laneDistanceM @20 :Int32 = -1;  # distance_m of the value: m to the lane guide point as reported, not counted down; -1 none
+  laneVisible @21 :Bool;  # visible of the value: the app shows the lane guide
 
   struct Guide {
     valid @0 :Bool;
