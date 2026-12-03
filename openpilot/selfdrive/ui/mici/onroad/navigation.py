@@ -43,6 +43,23 @@ def fit_font_size(font: rl.Font, text: str, width: int, size: int, min_size: int
   return size
 
 
+def maneuver_arrow(modifier: str) -> list[tuple[int, int]]:
+  """The maneuver arrow's points on the panel's grid (y down): straight up for 'straight' or no modifier, else a turn to the
+  left for a modifier with 'left' in it and to the right for any other. KOVA kova_clockui_1203: the clock page's route view
+  draws the same arrow, larger."""
+  flip = -1 if 'left' in modifier else 1
+  if modifier in ('straight', ''):
+    return [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
+  return [(-flip*9, 14), (-flip*9, -4), (-flip*2, -9), (flip*9, -9), (flip*3, -15), (flip*9, -9), (flip*3, -3)]
+
+
+def eta_text(instruction) -> str:
+  """The ETA line: remaining minutes (at least 1) and distance. KOVA kova_clockui_1203: shared with the clock page's route view."""
+  seconds = max(0, instruction.timeRemaining)
+  remaining = max(0, instruction.distanceRemaining)
+  return f'{max(1, round(seconds / 60))} min / {format_distance(remaining)}'
+
+
 class NavigationPanel(Widget):
   """Turn instructions around the map frames mapsd publishes for the model."""
 
@@ -97,14 +114,8 @@ class NavigationPanel(Widget):
     rl.draw_rectangle_rec(rect, rl.Color(7, 13, 18, 255))
     instruction = ui_state.sm['navInstruction']
     if self.routing:
-      direction = instruction.maneuverModifier
-      flip = -1 if 'left' in direction else 1
       # The maneuver arrow on a 1.4x grid, centered in the header's icon box, with round joins for the thick stroke.
-      if direction in ('straight', ''):
-        shape = [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
-      else:
-        shape = [(-flip*9, 14), (-flip*9, -4), (-flip*2, -9), (flip*9, -9), (flip*3, -15), (flip*9, -9), (flip*3, -3)]
-      points = [rl.Vector2(x + 31 + 1.4*px, y + 30 + 1.4*py) for px, py in shape]
+      points = [rl.Vector2(x + 31 + 1.4*px, y + 30 + 1.4*py) for px, py in maneuver_arrow(instruction.maneuverModifier)]
       for a, b in zip(points[:-1], points[1:], strict=True):
         rl.draw_line_ex(a, b, 7, self._accent)
       for point in points:
@@ -125,9 +136,7 @@ class NavigationPanel(Widget):
     else:
       self._draw_status(map_rect)
     if self.routing:
-      seconds = max(0, instruction.timeRemaining)
-      remaining = max(0, instruction.distanceRemaining)
-      eta = f'{max(1, round(seconds / 60))} min / {format_distance(remaining)}'
+      eta = eta_text(instruction)
       eta_rect = rl.Rectangle(x+9, y+rect.height-45, rect.width-18, 40)
       size = fit_font_size(self._eta_font, eta, int(eta_rect.width), ETA_FONT_SIZE, ETA_MIN_FONT_SIZE)
       shift = round((ETA_FONT_SIZE - size) * FONT_SCALE / 2)

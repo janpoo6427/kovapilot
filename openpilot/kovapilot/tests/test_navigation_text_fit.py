@@ -1,11 +1,12 @@
 """길 안내 판 글이 칸보다 길면 글자를 줄여 칸 안에 맞춤(janpoo 12/03 15:55 ② A, kova_clockpush_1203): 도착 예정 줄
 (`15 min / 12.4 km`)은 칸(판 폭-18 = 243 px)에 들어가는 가장 큰 크기로 줄고(34 → 24까지, 줄의 가운데 유지), 잘리거나 흐려지지
 않고 모두 그려짐. 칸에 들어가는 글은 크기·픽셀 그대로. 남은 거리·'Waiting for route'·상태 줄은 가장 긴 경우도 칸 안이라 그대로.
-주행 화면과 시계 화면이 같은 위젯(오른쪽 끝 261 px)을 씀.
+주행 화면의 길 안내 판(오른쪽 끝 261 px). 시계 화면은 kova_clockui_1203부터 이 판 대신 시계 칸 전체에 자기 길 안내 화면을 그림.
 
 The route panel drawn headless: a long ETA line takes the largest font that fits its 243 px line (34 down to 24, keeping the
 line's middle) and draws whole, not cut or faded; a fitting one keeps 34 and its pixels. The other texts fit at their sizes
-for the longest values (measured here) and are unchanged. Driving and the clock page draw the same widget.
+for the longest values (measured here) and are unchanged. The driving page draws this panel; the clock page draws its own
+route view in the clock's area instead (kova_clockui_1203).
 """
 import os
 import random
@@ -28,7 +29,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 pytestmark = pytest.mark.skipif(os.environ.get("RAYLIB_BACKEND") != "headless", reason="draws with the headless raylib backend")
 
 W, H = 536, 240
-PANEL = rl.Rectangle(W - PANEL_WIDTH, 0, PANEL_WIDTH, H)  # where both onroad pages draw it, at the right edge
+PANEL = rl.Rectangle(W - PANEL_WIDTH, 0, PANEL_WIDTH, H)  # where the driving page draws it, at the right edge
 PX = int(PANEL.x)
 BG = np.array((7, 13, 18))
 ETA_X, ETA_W = PX + 9, PANEL_WIDTH - 18  # navigation.py: rl.Rectangle(x+9, y+rect.height-45, rect.width-18, 40)

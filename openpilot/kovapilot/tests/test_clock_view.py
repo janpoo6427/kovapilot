@@ -24,7 +24,6 @@ from openpilot.kovapilot.display.screen_mode import (APPEARED, CLOCK_MARGIN, MOV
                                                      WEEKDAYS, Appearance, ClockPlace, LocalClock)
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad import clock_view
-from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 
@@ -360,8 +359,12 @@ def test_a_move_due_under_an_alert_shows_once_the_alert_is_gone(page, monkeypatc
   assert recv_calls(cameras) == 0
 
 
-def test_route_guidance_takes_the_clocks_place_and_the_clock_comes_back_anew(page):
+def test_route_guidance_takes_the_clocks_place_and_the_clock_comes_back_anew(page, monkeypatch):
+  # kova_clockui_1203: the clock page's own route view across the clock's area, not the driving page's route panel
   view, drive, frame, cameras, places, clocks, _ = page
+  panel_draws = []
+  real_panel_render = view._navigation.render
+  monkeypatch.setattr(view._navigation, "render", lambda rect=None: panel_draws.append(gui_app.frame) or real_panel_render(rect))
   for _ in range(5):
     frame()
   assert len(places) == 1
@@ -370,10 +373,11 @@ def test_route_guidance_takes_the_clocks_place_and_the_clock_comes_back_anew(pag
   for _ in range(20):
     screen = frame()
   assert len(clocks) == drawn  # no clock while route guidance is shown
-  nav_x = W - PANEL_WIDTH
-  panel = screen[:, nav_x + 2:W - 2]
-  assert (panel.reshape(-1, 3) == (7, 13, 18)).all(axis=1).mean() > 0.3  # the panel's own background
-  assert screen[:, SIDE_PANEL_WIDTH:nav_x - 1].max() == 0  # nothing between the side panel and the route panel
+  assert panel_draws == []  # nor the route panel
+  assert not (screen.reshape(-1, 3) == (7, 13, 18)).all(axis=1).any()  # not one pixel of the panel's background
+  x0, y0, x1, y1 = ink_box(screen)  # the route view, inside the clock's margins and across its area
+  assert x0 >= SIDE_PANEL_WIDTH + CLOCK_MARGIN and x1 <= W - CLOCK_MARGIN and y0 >= CLOCK_MARGIN and y1 <= H - CLOCK_MARGIN
+  assert x1 - x0 > (W - SIDE_PANEL_WIDTH) * 3 / 4
   drive.route = False
   for _ in range(5):
     frame()

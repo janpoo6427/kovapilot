@@ -4,7 +4,7 @@
 janpoo 12/03 14:11): the side panel (engagement wheel, driver monitoring, longitudinal state) and the alert text stay,
 the camera, path, HUD and confidence ball are not drawn and the camera frames are not received. While an alert is drawn,
 fading out included, the clock is hidden and comes back in the same place (janpoo 12/03 15:55, ① B); route guidance
-replaces the clock while it is shown. Display only: car control never reads this.
+takes the clock's whole area while it is on (clock_route_view, kova_clockui_1203). Display only: car control never reads this.
 
 The clock follows the comma's own time zone (the OS local time, /etc/localtime) and re-reads it about once a minute, so
 a changed time zone shows without restarting the UI. It takes a random place inside its area each time it appears and,
