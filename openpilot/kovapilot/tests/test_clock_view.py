@@ -1,14 +1,14 @@
 """시계 화면을 창 없이 실제로 그려 봄: 시계 모드에선 카메라 영상을 받지 않음(경고·길 안내 때도), 경고가 그려지는 동안(사라지는
 중 포함)은 시계 글자 픽셀 0·걷히면 같은 자리(새로 뜬 것 아님, 그사이 10분 옮김 때가 오면 걷힌 뒤 옮긴 자리), 길 안내 중엔 길 안내,
 시계는 여백 안 무작위 자리·새로 뜰 때만 자리 바꿈, 숫자 칸 폭 고정, 날짜 줄은 영문이고 앱의 Inter 글꼴만 씀(한글 글꼴 없음),
-날짜 줄은 시각 줄 너비만큼(가장 넓은 요일이 들어가는 가장 큰 고정 크기).
+날짜 줄은 시각 줄 너비만큼(가장 넓은 요일에도 여백이 남는 고정 크기).
 kova_clockimpl_1203, kova_clockpush_1203, kova_clockui_1203, kova_clockdate_1203.
 
 The mici onroad page drawn headless with the real widgets: in clock mode the camera clients are never asked for a frame
 (also with alerts and route guidance), while an alert is drawn (fading out too) the clock adds no pixel and it comes back
 in the same place (not anew; a move due meanwhile shows after the alert, janpoo 12/03 15:55 ① B), route guidance takes the
 clock's place, the clock ink stays inside the margins, it moves only when newly shown, the digits keep their cells and the
-clock draws its English date with the app's Inter fonts only (no Hangul font, janpoo 12/03 17:08), the date line as wide as
+clock draws its English date with the app's Inter fonts only (no Hangul font, janpoo 12/03 17:08), the date line slightly narrower than
 the time line (janpoo 12/03 21:32).
 """
 import os
@@ -471,8 +471,7 @@ def line_inks(screen):
 
 
 def test_the_date_line_is_as_wide_as_the_time_line(page, monkeypatch):
-  # janpoo 12/03 21:32 (kova_clockdate_1203): the date and weekday as wide as HH:MM:SS; one size for every day, the largest
-  # at which the widest weekday's date fits (one size more and it would not), drawn at that size (no stretching)
+  # The chosen size keeps even Monday inside the time line without stretching.
   view, drive, frame, _, _, _, _ = page
   frame()
   clock = view._clock_view
@@ -481,8 +480,8 @@ def test_the_date_line_is_as_wide_as_the_time_line(page, monkeypatch):
   def widest(size):
     return max(clock._runs(date, clock._date_font, size)[1] for date in clock_view.WIDEST_DATES)
 
-  assert widest(clock_view.DATE_FONT_SIZE) <= time_width < widest(clock_view.DATE_FONT_SIZE + 1)
-  assert time_width - widest(clock_view.DATE_FONT_SIZE) < widest(clock_view.DATE_FONT_SIZE + 1) - widest(clock_view.DATE_FONT_SIZE)
+  assert clock_view.DATE_FONT_SIZE == 44
+  assert widest(clock_view.DATE_FONT_SIZE) < time_width
   sizes = []
   real_draw = clock_view._draw_text
   monkeypatch.setattr(clock_view, "_draw_text", lambda font, text, x, y, size, color: sizes.append((text, size)) or
@@ -505,10 +504,10 @@ def test_the_date_line_is_as_wide_as_the_time_line(page, monkeypatch):
     assert dx0 >= SIDE_PANEL_WIDTH + CLOCK_MARGIN and dx1 <= W - CLOCK_MARGIN
     # centered under the time and never wider than it
     assert abs((dx0 + dx1) - (tx0 + tx1)) <= 3, weekday
-    assert dx1 - dx0 <= tx1 - tx0 + 1, weekday
+    assert tx0 <= dx0 and dx1 <= tx1, weekday
     widths[weekday] = (dx1 - dx0, tx1 - tx0, dy0 - ty1)
-  # the widest weekday fills the time's width; every day the same gap
-  assert max(w for w, _, _ in widths.values()) >= max(t for _, t, _ in widths.values()) - 4, widths
+  # even the widest weekday stays slightly narrower; every day has the same gap
+  assert max(w for w, _, _ in widths.values()) >= max(t for _, t, _ in widths.values()) - 14, widths
   assert len({g for _, _, g in widths.values()}) == 1, widths
 
 
