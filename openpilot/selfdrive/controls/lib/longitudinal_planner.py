@@ -9,6 +9,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
+from openpilot.kovapilot.config.personality_weights import cruise_accel_limits, received_personality
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -176,7 +177,17 @@ class LongitudinalPlanner:
     output_a_target_e2e = self.update_lane_change_raise(v_ego, output_a_target_e2e)
 
     a_cruise_prev = self.a_cruise
-    self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt)
+    # KOVA kova_personaccel_1204 (janpoo 12/04 00:48): the cruise candidate towards the set speed is clipped to the limits of the
+    # driving personality (personality_weights.CRUISE_ACCEL_LIMITS: slowing down at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2, accelerating
+    # at most 2.0 / 2.0 / 1.2 to 0.8 / 0.9 to 0.6 m/s^2); standard is A_CRUISE_MIN and ACCEL_MAX as before, and so is the time
+    # before selfdriveState is received. A forced deceleration (forceDecel: v_cruise 0) keeps A_CRUISE_MIN and ACCEL_MAX.
+    # The cruise jerk limits below in get_cruise_accel are unchanged, so a level changed while driving is followed within them.
+    # KOVA: 설정 속도에 맞추는 크루즈 후보의 감속·가속 한도가 주행 성향을 따른다(2칸·못 받음·강제 감속은 지금과 같음).
+    if sm['controlsState'].forceDecel:
+      a_cruise_min, a_cruise_max = A_CRUISE_MIN, ACCEL_MAX
+    else:
+      a_cruise_min, a_cruise_max = cruise_accel_limits(received_personality(sm), v_ego)
+    self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt, a_cruise_min, a_cruise_max)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),

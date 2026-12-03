@@ -15,6 +15,7 @@ from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
 from openpilot.kovapilot.longitudinal.launch_profile import GO_FORGET_NS, RELEASE_SPEED_BP, LaunchPhase, LaunchProfile, LaunchReaction
 from openpilot.kovapilot.longitudinal.lead_restart import DEPARTURE_CONFIRM_NS, LeadObservation
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
+from openpilot.kovapilot.tests.test_personality_cruise_accel import as_before
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 
 P = log.LongitudinalPersonality
@@ -283,9 +284,12 @@ def test_planner_level_1_launches_exactly_as_before():
     assert planner_drive(P.aggressive, lead=lead) == planner_drive(P.aggressive, launch=False, lead=lead)
 
 
-def test_planner_no_lead_launch_by_level():
+def test_planner_no_lead_launch_by_level(monkeypatch):
   runs = {level: planner_drive(level) for level in LEVELS}
-  old = planner_drive(P.moreRelaxed, launch=False)
+  # kova_personaccel_1204: the level 4 cruise candidate itself now stops at 0.9 up to 40 km/h, so 'before' is the planner
+  # without the launch and with the cruise limits of before (as_before)
+  with as_before(monkeypatch):
+    old = planner_drive(P.moreRelaxed, launch=False)
   for level, rows in runs.items():
     peak = max(a for t, v, a, *_ in rows if v < 20 / 3.6)
     assert peak <= LAUNCH_PROFILE[level].accel_cap + 1e-6

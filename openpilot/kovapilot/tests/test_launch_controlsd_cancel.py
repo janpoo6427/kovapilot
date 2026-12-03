@@ -12,6 +12,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
 from openpilot.kovapilot.tests.test_launch_profile import DT_NS, LEVELS, P, planner_drive
+from openpilot.kovapilot.tests.test_personality_cruise_accel import as_before
 from openpilot.kovapilot.tests.test_turn_accel_planner import STRAIGHT_S, corner_drive, kph, level_cap, make_inputs
 
 CONTROLSD = Path(__file__).resolve().parents[2] / "selfdrive" / "controls" / "controlsd.py"
@@ -35,9 +36,13 @@ def test_launch_keeps_the_level_cap_with_the_cancel_flag(level):
   assert peak <= LAUNCH_PROFILE[level].accel_cap + 1e-6
 
 
-def test_level_4_launch_is_slower_than_before_and_level_1_is_as_before():
-  # level 4: at most 0.9 m/s^2 to 20 km/h, the planner without the launch reaches 2.0
-  new, base = planner_drive(P.moreRelaxed), planner_drive(P.moreRelaxed, launch=False)
+def test_level_4_launch_is_slower_than_before_and_level_1_is_as_before(monkeypatch):
+  # level 4: at most 0.9 m/s^2 to 20 km/h, the planner without the launch reaches 2.0. kova_personaccel_1204: the level 4
+  # cruise candidate itself now stops at 0.9 up to 40 km/h, so 'before' is the planner without the launch and with the cruise
+  # limits of before (as_before); the thresholds are unchanged.
+  new = planner_drive(P.moreRelaxed)
+  with as_before(monkeypatch):
+    base = planner_drive(P.moreRelaxed, launch=False)
   assert max(a for t, v, a, *_ in new if v < kph(20)) <= 0.9 + 1e-6
   assert max(a for t, v, a, *_ in base if v < kph(20)) > 1.5
   assert planner_drive(P.aggressive) == planner_drive(P.aggressive, launch=False)
