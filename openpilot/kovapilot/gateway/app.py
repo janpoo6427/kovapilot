@@ -90,6 +90,13 @@ def _dependency_conditions(request: web.Request) -> dict[str, str]:
   return provider() if provider is not None else {}
 
 
+def _session(request: web.Request, offroad: bool) -> apply_states.SessionFlags | None:
+  # this start's CarParams (read once per start); read first, the dependency conditions take them from there too
+  # (apply_states.SessionParams, kova_settingsapply2_1203 (바))
+  session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
+  return session_cache.get(offroad) if session_cache is not None else None
+
+
 def _curve_application(request: web.Request, conditions: dict[str, str],
                        provider_key=APPLIED_CURVE_PROVIDER_KEY) -> int | str | None:
   longitudinal = conditions.get("openpilotLongitudinalApplied")
@@ -108,10 +115,10 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   document["device"] = _device_state(request) if device_state is None else device_state
   allowed = _allowed_write_risks(request)
   applied_cruise = request.app.get(APPLIED_CRUISE_PROVIDER_KEY)
-  conditions = _dependency_conditions(request)
   offroad = bool(document["device"]["offroad"])
   session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
-  session = session_cache.get(offroad) if session_cache is not None else None
+  session = _session(request, offroad)
+  conditions = _dependency_conditions(request)
   for setting in document["settings"]:
     if allowed is not None and setting.get("risk") not in allowed:
       setting["access"] = "readOnly"
@@ -240,10 +247,11 @@ async def update_kova_params(request: web.Request) -> web.Response:
     return _error(400, "invalid_json", "request body must be valid JSON")
 
   store = request.app[KOVA_PARAMS_STORE_KEY]
+  device_state = _device_state(request)
+  _session(request, device_state["offroad"])  # for the conditions and the openpilot longitudinal capability below
   if key in CURVE_PROVIDER_KEYS and _curve_application(request, _dependency_conditions(request),
                                                        CURVE_PROVIDER_KEYS[key]) == "unsupported":
     return _error(403, "update_forbidden", "curve slowdown is unsupported by the vehicle or planner")
-  device_state = _device_state(request)
   try:
     if key == NATIVE_LONGITUDINAL_KEY and (native := request.app.get(NATIVE_LONGITUDINAL)) is not None:
       expected_value = payload["expectedValue"]
@@ -530,7 +538,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
                restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None,
-               car_params: Callable[[], bytes | None] | None = None) -> web.Application:
+               car_params: Callable[[], bytes | None] | None = None,
+               session_car_params: apply_states.SessionCarParams | None = None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -544,7 +553,10 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[APPLIED_NAV_TURN_PROVIDER_KEY] = applied_nav_turn_provider
   if dependency_conditions is not None:
     app[DEPENDENCY_CONDITIONS_KEY] = dependency_conditions
-  if car_params is not None:
+  if session_car_params is not None:
+    # the gateway's own, shared with the dependency conditions (apply_states.SessionParams, kova_settingsapply2_1203 (바))
+    app[SESSION_CAR_PARAMS_KEY] = session_car_params
+  elif car_params is not None:
     app[SESSION_CAR_PARAMS_KEY] = apply_states.SessionCarParams(car_params)
   app[SOCKETS_KEY] = set()
   app[LAN_SOCKETS_KEY] = set()

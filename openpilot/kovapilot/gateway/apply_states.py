@@ -16,10 +16,13 @@ read states for the display); how often each process reads it is in the setting'
 card every 0.1 s, the ui every 0.2 s, hardwared every 10 s).
 
 Nothing here reads anything new for the display (parent note 22:31): the CarParams are read once per start
-(SessionCarParams) and the flags parsed once per CarParams.
+(SessionCarParams) and the flags parsed once per CarParams. kova_settingsapply2_1203 (바) (janpoo 2026-12-03 23:56 "차량
+정보를 4번 읽는건 줄여줘"): the dependency conditions and the openpilot longitudinal capability (native_longitudinal.py) take
+the same CarParams (SessionParams) and the same parse (parse_car_params), so a document reads no CarParams.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -80,17 +83,37 @@ def _session_flags(cp) -> SessionFlags:
                       auto_cruise_flag=bool(experience & (AE.PEDAL_RESUME | AE.STOCK_AUTO_CRUISE)))
 
 
+@dataclass(frozen=True)
+class ParsedCarParams:
+  """What the gateway takes from one CarParams: card's choice for the session (None when unreadable) and the vehicle
+  facts of the dependency conditions (native_longitudinal.VehicleFacts, None when the CarParams cannot be read)."""
+  session: SessionFlags | None
+  vehicle: Any
+
+
 @lru_cache(maxsize=4)
-def session_flags(raw: bytes) -> SessionFlags | None:
-  """The flags of the CarParams card wrote at this start (Params CarParams); None when unreadable."""
+def parse_car_params(raw: bytes) -> ParsedCarParams:
+  """One parse of a CarParams for everything the gateway takes from it (kova_settingsapply2_1203 (바)). Unreadable bytes give
+  no session and no vehicle facts, as before (session_flags None, every CarParams condition unknown)."""
   from capnp import KjException
   from opendbc.car.structs import car
+  from openpilot.kovapilot.gateway.native_longitudinal import vehicle_facts
 
   try:
     with car.CarParams.from_bytes(raw) as cp:
-      return _session_flags(cp)
+      try:
+        session = _session_flags(cp)
+      except (ValueError, KjException, AttributeError, TypeError):
+        session = None
+      vehicle = vehicle_facts(cp)  # each of its reads guarded as the conditions guarded them (native_longitudinal.py)
   except (ValueError, KjException, AttributeError, TypeError):
-    return None
+    return ParsedCarParams(None, None)
+  return ParsedCarParams(session, vehicle)
+
+
+def session_flags(raw: bytes) -> SessionFlags | None:
+  """The flags of the CarParams card wrote at this start (Params CarParams); None when unreadable."""
+  return parse_car_params(raw).session
 
 
 class SessionCarParams:
@@ -101,6 +124,7 @@ class SessionCarParams:
     self.provider = provider
     self.offroad: bool | None = None
     self.session: SessionFlags | None = None
+    self.raw: bytes | None = None  # the CarParams read then (SessionParams gives them to the dependency conditions)
     self.reads = 0
 
   def get(self, offroad: bool) -> SessionFlags | None:
@@ -111,8 +135,30 @@ class SessionCarParams:
         raw = self.provider()
       except Exception:
         raw = None
-      self.session = session_flags(bytes(raw)) if raw else None
+      self.raw = bytes(raw) if raw else None
+      self.session = session_flags(self.raw) if self.raw else None
     return self.session
+
+
+class SessionParams:
+  """Params whose CarParams are this start's from SessionCarParams (kova_settingsapply2_1203 (바)): the dependency conditions
+  and the openpilot longitudinal capability read them here, so a document reads none (the app reads them first,
+  _with_device_state). Before any document they are read once here. Every other key comes from params."""
+
+  def __init__(self, params, session: SessionCarParams, offroad: Callable[[], bool]):
+    self.params = params
+    self.session = session
+    self.offroad = offroad
+
+  def get(self, key, *args, **kwargs):
+    if key == "CarParams":
+      if self.session.offroad is None:
+        self.session.get(bool(self.offroad()))
+      return self.session.raw
+    return self.params.get(key, *args, **kwargs)
+
+  def get_bool(self, key, *args, **kwargs):
+    return self.params.get_bool(key, *args, **kwargs)
 
 
 def session_applied_value(key: str, value: Any, session: SessionFlags) -> Any:

@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from openpilot.kovapilot.config.kova_params import KovaParamsApplyPolicyError, KovaParamsRevisionConflict
 
 KEY = "cruise.openpilot_longitudinal"
@@ -48,36 +50,62 @@ class NativeLongitudinal:
     self.params.put_bool(PARAM, value == 1, block=True)
 
 
-def _vehicle_longitudinal_state(params) -> tuple[bool | None, bool, bool | None]:
+@dataclass(frozen=True)
+class VehicleFacts:
+  """What the dependency conditions and the openpilot longitudinal capability take from one CarParams; None where reading
+  it failed (that condition unknown). Parsed once per CarParams with the session flags (apply_states.parse_car_params,
+  kova_settingsapply2_1203 (바): one CarParams read per start instead of five per KovaLink document)."""
+  longitudinal: tuple[bool, bool, bool, bool] | None  # (usable, alphaLongitudinalAvailable, openpilotLongitudinalControl, pcmCruise)
+  independent_lateral: bool | None
+  blind_spot: bool | None
+  blinker: bool | None
+
+
+def _supported(predicate, cp) -> bool | None:
   from capnp import KjException
-  from opendbc.car.structs import car
 
-  release_branch = params.get_bool("IsReleaseBranch")
-  raw = params.get("CarParams")
-  if raw is not None:
-    try:
-      with car.CarParams.from_bytes(raw) as cp:
-        usable = not cp.dashcamOnly and not cp.notCar
-        return (bool(usable and not release_branch and cp.alphaLongitudinalAvailable),
-                bool(usable and cp.openpilotLongitudinalControl), bool(cp.pcmCruise) if usable else None)
-    except (ValueError, KjException):
-      pass
-  return None, False, None
+  try:
+    return bool(predicate(cp))
+  except (ValueError, KjException):
+    return None
 
 
-def _independent_lateral_state(params) -> str:
+def vehicle_facts(cp) -> VehicleFacts:
   from capnp import KjException
-  from opendbc.car.structs import car
   from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_supported
 
+  try:
+    longitudinal = (not cp.dashcamOnly and not cp.notCar, bool(cp.alphaLongitudinalAvailable),
+                    bool(cp.openpilotLongitudinalControl), bool(cp.pcmCruise))
+  except (ValueError, KjException):
+    longitudinal = None
+  return VehicleFacts(longitudinal=longitudinal, independent_lateral=_supported(always_on_lateral_supported, cp),
+                      blind_spot=_supported(_blind_spot_monitor, cp), blinker=_supported(_blinker_output, cp))
+
+
+def _vehicle_facts(params) -> VehicleFacts | None:
+  # one CarParams read (none through apply_states.SessionParams), parsed once per CarParams
+  from openpilot.kovapilot.gateway.apply_states import parse_car_params
+
   raw = params.get("CarParams")
-  if raw is not None:
-    try:
-      with car.CarParams.from_bytes(raw) as cp:
-        return "met" if always_on_lateral_supported(cp) else "unsupported"
-    except (ValueError, KjException):
-      pass
-  return "unknown"
+  return parse_car_params(bytes(raw)).vehicle if raw is not None else None
+
+
+def _longitudinal_state(release_branch: bool, facts: VehicleFacts | None) -> tuple[bool | None, bool, bool | None]:
+  if facts is None or facts.longitudinal is None:
+    return None, False, None
+  usable, alpha_available, openpilot_longitudinal, pcm_cruise = facts.longitudinal
+  return (bool(usable and not release_branch and alpha_available), bool(usable and openpilot_longitudinal),
+          bool(pcm_cruise) if usable else None)
+
+
+def _vehicle_longitudinal_state(params) -> tuple[bool | None, bool, bool | None]:
+  release_branch = params.get_bool("IsReleaseBranch")
+  return _longitudinal_state(release_branch, _vehicle_facts(params))
+
+
+def _condition(value: bool | None) -> str:
+  return "unknown" if value is None else "met" if value else "unsupported"
 
 
 def vehicle_capability(params) -> tuple[bool | None, bool]:
@@ -88,7 +116,8 @@ def vehicle_capability(params) -> tuple[bool | None, bool]:
 
 
 def vehicle_dependency_conditions(params) -> dict[str, str]:
-  supported, applied, pcm_cruise = _vehicle_longitudinal_state(params)
+  facts = _vehicle_facts(params)
+  supported, applied, pcm_cruise = _longitudinal_state(params.get_bool("IsReleaseBranch"), facts)
   if supported is None:
     longitudinal = "unknown"
   elif applied:
@@ -113,9 +142,9 @@ def vehicle_dependency_conditions(params) -> dict[str, str]:
     "acceleratorDisengagementOff": "unmet" if params.get_bool("DisengageOnAccelerator") else "met",
     # navcamd supplies verified camera points (carrot-compatible app, stock navigation CAN) once the car is known.
     "verifiedCameraInput": "unknown" if supported is None else "met",
-    "independentLateralControl": _independent_lateral_state(params),
-    "blindSpotMonitor": _car_params_condition(params, _blind_spot_monitor),
-    "blinkerOutput": _car_params_condition(params, _blinker_output),
+    "independentLateralControl": _condition(facts.independent_lateral if facts is not None else None),
+    "blindSpotMonitor": _condition(facts.blind_spot if facts is not None else None),
+    "blinkerOutput": _condition(facts.blinker if facts is not None else None),
   }
 
 
@@ -127,17 +156,3 @@ def _blind_spot_monitor(cp) -> bool:
 def _blinker_output(cp) -> bool:
   from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_output_supported
   return nav_blinker_output_supported(cp)
-
-
-def _car_params_condition(params, supported) -> str:
-  from capnp import KjException
-  from opendbc.car.structs import car
-
-  raw = params.get("CarParams")
-  if raw is not None:
-    try:
-      with car.CarParams.from_bytes(raw) as cp:
-        return "met" if supported(cp) else "unsupported"
-    except (ValueError, KjException):
-      pass
-  return "unknown"

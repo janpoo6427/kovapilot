@@ -49,6 +49,7 @@ def main() -> None:
   from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
   from openpilot.kovapilot.gateway import link_switch
   from openpilot.kovapilot.gateway.app import create_app
+  from openpilot.kovapilot.gateway.apply_states import SessionCarParams, SessionParams
   from openpilot.kovapilot.gateway.auto_update import AutoUpdate, link_change_allowed, staged_update
   from openpilot.kovapilot.gateway.camera import CameraSignaling
   from openpilot.kovapilot.gateway.device_restart import REBOOT_KEY, DeviceRestart, restart_allowed
@@ -117,14 +118,18 @@ def main() -> None:
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:
     owner_pairing = OwnerPairing(lan[0], is_offroad, partial(show_pairing_code, device_state_params))
+  # this start's CarParams, read once per start (gateway/apply_states.py): when a saved value takes effect, the dependency
+  # conditions and the openpilot longitudinal capability all take them from there (kova_settingsapply2_1203 (바))
+  session_car_params = SessionCarParams(lambda: device_state_params.get("CarParams"))
+  vehicle_params = SessionParams(device_state_params, session_car_params, is_offroad)
   app = create_app(
     store, is_offroad,
     parked_provider=telemetry.is_parked_and_disengaged, applied_cruise_provider=telemetry.applied_cruise_sync,
     applied_curve_provider=telemetry.applied_curve_slowdown,
     applied_nav_turn_provider=telemetry.applied_nav_turn_slowdown,
-    dependency_conditions=partial(vehicle_dependency_conditions, device_state_params),
+    dependency_conditions=partial(vehicle_dependency_conditions, vehicle_params),
     telemetry=telemetry, camera=CameraSignaling(device_state_params),
-    native_longitudinal=NativeLongitudinal(device_state_params, partial(vehicle_capability, device_state_params),
+    native_longitudinal=NativeLongitudinal(device_state_params, partial(vehicle_capability, vehicle_params),
                                            telemetry.is_parked_and_disengaged),
     git=GitRepository(BASEDIR, lambda: device_state_params.get("UpdaterState"),
                       maintenance_state=partial(link_switch.current_state, BASEDIR),
@@ -137,8 +142,7 @@ def main() -> None:
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
     owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update, models=models,
-    # when a saved value takes effect (gateway/apply_states.py): this session's CarParams, read once per start
-    car_params=lambda: device_state_params.get("CarParams"),
+    session_car_params=session_car_params,
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")
