@@ -8,13 +8,19 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.renderer import EGO, ROUTE_INTENSITY, SIZE
 from openpilot.selfdrive.ui.onroad.cameraview import CONNECTION_RETRY_INTERVAL
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight, TextAlignmentVertical
+from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
 PANEL_WIDTH = 261
 STALE_SECONDS = 3
 MARKER_MARGIN = 18  # pixels kept below the ego so its marker stays visible
+# KOVA kova_clockpush_1203 (janpoo 12/03 15:55, ② A): an ETA wider than its line ("15 min / 12.4 km" in Inter Bold 34) gets
+# the largest smaller font that fits, down to ETA_MIN_FONT_SIZE (every ETA up to 999 min and 999.9 km or 621.3 mi fits by
+# 26), and keeps the middle of the full size line. Wider still, it scrolls at that size as before. A fitting ETA keeps 34.
+ETA_FONT_SIZE = 34
+ETA_MIN_FONT_SIZE = 24
 
 # Recolor the model's grayscale frame for people: dim the white roads and make the grey route pop. Only the route's
 # exact level (and its neighbors) is recolored, so antialiased road edges passing through that grey stay grey.
@@ -29,6 +35,14 @@ def format_distance(meters: float) -> str:
   return f'{round(meters * CV.METER_TO_FOOT / 50) * 50} ft' if meters < 300 else f'{meters * CV.METER_TO_MILE:.1f} mi'
 
 
+def fit_font_size(font: rl.Font, text: str, width: int, size: int, min_size: int) -> int:
+  """The largest whole font size from size down to min_size at which text is at most width wide, measured the way the labels
+  measure it (measure_text_cached, with the UI language's fallback font); min_size if none is."""
+  while size > min_size and measure_text_cached(font, text, size).x > width:
+    size -= 1
+  return size
+
+
 class NavigationPanel(Widget):
   """Turn instructions around the map frames mapsd publishes for the model."""
 
@@ -38,7 +52,8 @@ class NavigationPanel(Widget):
     self._last_connect = 0.0
     self._frame_time = 0.0
     self._texture = None
-    self._eta_label = UnifiedLabel('', 34, FontWeight.BOLD, rl.WHITE, scroll=True)
+    self._eta_font = gui_app.font(FontWeight.BOLD)
+    self._eta_label = UnifiedLabel('', ETA_FONT_SIZE, FontWeight.BOLD, rl.WHITE, scroll=True)
     self._accent = rl.Color(155, 230, 185, 255)
     self._muted = rl.Color(162, 175, 185, 255)
 
@@ -112,8 +127,13 @@ class NavigationPanel(Widget):
     if self.routing:
       seconds = max(0, instruction.timeRemaining)
       remaining = max(0, instruction.distanceRemaining)
-      self._eta_label.set_text(f'{max(1, round(seconds / 60))} min / {format_distance(remaining)}')
-      self._eta_label.render(rl.Rectangle(x+9, y+rect.height-45, rect.width-18, 40))
+      eta = f'{max(1, round(seconds / 60))} min / {format_distance(remaining)}'
+      eta_rect = rl.Rectangle(x+9, y+rect.height-45, rect.width-18, 40)
+      size = fit_font_size(self._eta_font, eta, int(eta_rect.width), ETA_FONT_SIZE, ETA_MIN_FONT_SIZE)
+      shift = round((ETA_FONT_SIZE - size) * FONT_SCALE / 2)
+      self._eta_label.set_text(eta)
+      self._eta_label.set_font_size(size)
+      self._eta_label.render(rl.Rectangle(eta_rect.x, eta_rect.y + shift, eta_rect.width, eta_rect.height - shift))
 
   def _unload_texture(self):
     if self._texture:
