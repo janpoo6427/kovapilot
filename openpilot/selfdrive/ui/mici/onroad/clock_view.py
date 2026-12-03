@@ -2,7 +2,8 @@
 
 Two lines in one block: the time "14:05:33" in Inter Bold and the date "2026.12.03 THU" in Inter Regular, all in English
 (janpoo 12/03 17:08: the weekday in the digits' font, kova_clockui_1203), so the clock needs no font of its own. Every digit
-sits in a cell as wide as the widest digit, so a changing second never moves the rest of the line. The date uses one fixed size just under the time width. The block takes a random
+sits in a cell as wide as the widest digit, so a changing second never moves the rest of the line. The date uses one fixed
+size just under the time width. The block takes a random
 place inside the clock area each time the clock appears and moves again every 10 minutes while shown (screen_mode.ClockPlace).
 While an alert is drawn the onroad page calls hide_under_alert instead of render (janpoo 12/03 15:55, ① B): nothing is drawn
 and the place goes on as if it were, so the clock comes back where it was once the alert is gone.
