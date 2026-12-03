@@ -2,7 +2,9 @@
 
 Two lines in one block: the time "14:05:33" in Inter Bold and the date "2026.12.03 THU" in Inter Regular, all in English
 (janpoo 12/03 17:08: the weekday in the digits' font, kova_clockui_1203), so the clock needs no font of its own. Every digit
-sits in a cell as wide as the widest digit, so a changing second never moves the rest of the line. The block takes a random
+sits in a cell as wide as the widest digit, so a changing second never moves the rest of the line. The date line is as wide
+as the time line: one fixed size, the largest at which the widest weekday's date still fits under the time (janpoo 12/03
+21:32, kova_clockdate_1203), so it doesn't change size from day to day. The block takes a random
 place inside the clock area each time the clock appears and moves again every 10 minutes while shown (screen_mode.ClockPlace).
 While an alert is drawn the onroad page calls hide_under_alert instead of render (janpoo 12/03 15:55, ① B): nothing is drawn
 and the place goes on as if it were, so the clock comes back where it was once the alert is gone.
@@ -22,8 +24,13 @@ from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
 from openpilot.system.ui.widgets import Widget
 
 TIME_FONT_SIZE = 80
-DATE_FONT_SIZE = 30
-LINE_GAP = -8  # px between the line boxes: Inter's box ends well below its digits
+# the largest whole size at which the widest weekday's date ("2026.12.31 MON") is no wider than the time line "00:00:00" at
+# TIME_FONT_SIZE (janpoo 12/03 21:32, kova_clockdate_1203): 359.9 px against 360.1 px at FONT_SCALE 1.16, 46 would be 367.9 px.
+# Both lines scale with FONT_SCALE alike, so it holds at every scale. One size for every day: the line never changes size.
+DATE_FONT_SIZE = 45
+# px between the line boxes: Inter's box ends well below its digits and starts well above its capitals. -11 keeps the
+# 14 empty rows between the time's digits and the date's that the 30 px date line had (-8 then)
+LINE_GAP = -11
 TIME_COLOR = rl.Color(220, 220, 220, 255)  # a little darker than white
 DATE_COLOR = rl.Color(150, 150, 150, 255)
 DIGITS = "0123456789"

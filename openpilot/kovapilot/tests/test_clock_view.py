@@ -1,13 +1,15 @@
 """시계 화면을 창 없이 실제로 그려 봄: 시계 모드에선 카메라 영상을 받지 않음(경고·길 안내 때도), 경고가 그려지는 동안(사라지는
 중 포함)은 시계 글자 픽셀 0·걷히면 같은 자리(새로 뜬 것 아님, 그사이 10분 옮김 때가 오면 걷힌 뒤 옮긴 자리), 길 안내 중엔 길 안내,
-시계는 여백 안 무작위 자리·새로 뜰 때만 자리 바꿈, 숫자 칸 폭 고정, 날짜 줄은 영문이고 앱의 Inter 글꼴만 씀(한글 글꼴 없음).
-kova_clockimpl_1203, kova_clockpush_1203, kova_clockui_1203.
+시계는 여백 안 무작위 자리·새로 뜰 때만 자리 바꿈, 숫자 칸 폭 고정, 날짜 줄은 영문이고 앱의 Inter 글꼴만 씀(한글 글꼴 없음),
+날짜 줄은 시각 줄 너비만큼(가장 넓은 요일이 들어가는 가장 큰 고정 크기).
+kova_clockimpl_1203, kova_clockpush_1203, kova_clockui_1203, kova_clockdate_1203.
 
 The mici onroad page drawn headless with the real widgets: in clock mode the camera clients are never asked for a frame
 (also with alerts and route guidance), while an alert is drawn (fading out too) the clock adds no pixel and it comes back
 in the same place (not anew; a move due meanwhile shows after the alert, janpoo 12/03 15:55 ① B), route guidance takes the
 clock's place, the clock ink stays inside the margins, it moves only when newly shown, the digits keep their cells and the
-clock draws its English date with the app's Inter fonts only (no Hangul font, janpoo 12/03 17:08).
+clock draws its English date with the app's Inter fonts only (no Hangul font, janpoo 12/03 17:08), the date line as wide as
+the time line (janpoo 12/03 21:32).
 """
 import os
 import random
@@ -454,6 +456,60 @@ def test_digits_keep_their_cells(page):
     assert len({round(width, 3) for _, width in dates}) == 1
   widest_dates = [clock._date_line(f"2026.12.31 {day}") for day in WEEKDAYS]
   assert clock.block_size[0] >= max(width for _, width in lines + widest_dates)
+
+
+def line_inks(screen):
+  """the clock's two lines as ink boxes (x0, y0, x1, y1), top first: runs of rows with ink right of the side panel"""
+  area = screen[:, SIDE_PANEL_WIDTH:].max(axis=2)
+  rows = np.nonzero(area.max(axis=1))[0]
+  groups = np.split(rows, np.nonzero(np.diff(rows) > 1)[0] + 1)
+  boxes = []
+  for group in groups:
+    xs = np.nonzero(area[group[0]:group[-1] + 1].max(axis=0))[0]
+    boxes.append((xs.min() + SIDE_PANEL_WIDTH, group[0], xs.max() + SIDE_PANEL_WIDTH + 1, group[-1] + 1))
+  return boxes
+
+
+def test_the_date_line_is_as_wide_as_the_time_line(page, monkeypatch):
+  # janpoo 12/03 21:32 (kova_clockdate_1203): the date and weekday as wide as HH:MM:SS; one size for every day, the largest
+  # at which the widest weekday's date fits (one size more and it would not), drawn at that size (no stretching)
+  view, drive, frame, _, _, _, _ = page
+  frame()
+  clock = view._clock_view
+  time_width = clock._line_width(clock._time_line("00:00:00"))
+
+  def widest(size):
+    return max(clock._runs(date, clock._date_font, size)[1] for date in clock_view.WIDEST_DATES)
+
+  assert widest(clock_view.DATE_FONT_SIZE) <= time_width < widest(clock_view.DATE_FONT_SIZE + 1)
+  assert time_width - widest(clock_view.DATE_FONT_SIZE) < widest(clock_view.DATE_FONT_SIZE + 1) - widest(clock_view.DATE_FONT_SIZE)
+  sizes = []
+  real_draw = clock_view._draw_text
+  monkeypatch.setattr(clock_view, "_draw_text", lambda font, text, x, y, size, color: sizes.append((text, size)) or
+                      real_draw(font, text, x, y, size, color))
+  widths = {}
+  for day in range(30, 37):  # 2026-11-30 (Monday) .. 12-06 (Sunday), at midnight: the time's widest drawn digits
+    month, mday = (11, day) if day <= 30 else (12, day - 30)
+    local = time.struct_time((2026, month, mday, 0, 0, 0, (day - 30) % 7, 334 + day - 30, 0))
+    monkeypatch.setattr(view._clock_view, "_clock", LocalClock(localtime=lambda local=local: local, time_valid=lambda: True))
+    sizes.clear()
+    screen = frame()
+    weekday = clock.text[1][-3:]
+    assert clock.text[0] == "00:00:00" and weekday == WEEKDAYS[(day - 30) % 7]
+    # one size per line, the same every day: the time's 8 characters, then the date's 13 (the space is not drawn)
+    assert [size for _, size in sizes] == [clock_view.TIME_FONT_SIZE] * 8 + [clock_view.DATE_FONT_SIZE] * 13, sizes
+    (tx0, ty0, tx1, ty1), (dx0, dy0, dx1, dy1) = line_inks(screen)
+    # no overlap, an even gap, inside the margins
+    assert dy0 - ty1 >= 10, (weekday, ty1, dy0)
+    assert tx0 >= SIDE_PANEL_WIDTH + CLOCK_MARGIN and tx1 <= W - CLOCK_MARGIN and ty0 >= CLOCK_MARGIN and dy1 <= H - CLOCK_MARGIN
+    assert dx0 >= SIDE_PANEL_WIDTH + CLOCK_MARGIN and dx1 <= W - CLOCK_MARGIN
+    # centered under the time and never wider than it
+    assert abs((dx0 + dx1) - (tx0 + tx1)) <= 3, weekday
+    assert dx1 - dx0 <= tx1 - tx0 + 1, weekday
+    widths[weekday] = (dx1 - dx0, tx1 - tx0, dy0 - ty1)
+  # the widest weekday fills the time's width; every day the same gap
+  assert max(w for w, _, _ in widths.values()) >= max(t for _, t, _ in widths.values()) - 4, widths
+  assert len({g for _, _, g in widths.values()}) == 1, widths
 
 
 def test_the_clock_draws_with_the_apps_inter_fonts_only(page, monkeypatch):
