@@ -177,6 +177,22 @@ CROSSED_OFFSET = 0.5  # m past the line towards the target lane
 # segment 25: the line read -0.01 m for one frame at 1540.25 s and +0.05 to +0.16 m around it before the cancel)
 CROSSED_PAST = 0.3
 
+# kova_lcfix_1203 (janpoo 12/03 09:27, curve A): before the car crosses, in a curve, a curvature toward the centre of the
+# target lane is added to the model's, only where the model steers less that way than pure pursuit to the target lane
+# centre ASSIST_LOOKAHEAD_S ahead would (never against the model, never more than ASSIST_LAT_ACCEL_MAX, changing at most
+# ASSIST_RATE_DEG_S of steering wheel angle). The controls' own curvature and rate limits still apply after it. Drive
+# 000007cf segment 26 (07:47:11, 53 km/h, right lane change in a 153-226 m right curve): the command followed the curve
+# (model 4.36-5.05e-3, limited 4.44-5.15e-3, actual 4.42-5.01e-3, no saturation) and moved the car 0.43 m toward the line
+# in 3 s; the lane changes in the 374-650 m curves of that drive crossed in 2.4-3.1 s and the straight ones in 3.1-4.6 s,
+# so roads straighter than ASSIST_ROAD_RADIUS get nothing. A side source that blocks or the driver steering the other way
+# takes it out (ramped), and a cancel steers back as before (ReturnPath overwrites).
+# KOVA: 커브(반지름 400m 아래)에서 선 넘기 전에만 목표 차로 가운데 쪽으로 모자라는 만큼(최대 0.5 m/s^2) 더함.
+ASSIST_ROAD_RADIUS = 400.0  # m
+ASSIST_LOOKAHEAD_S = 4.0  # s
+ASSIST_LOOKAHEAD_MIN, ASSIST_LOOKAHEAD_MAX = 20.0, 100.0  # m
+ASSIST_LAT_ACCEL_MAX = 0.5  # m/s^2 added at most
+ASSIST_RATE_DEG_S = 5.0  # steering wheel deg/s the added curvature changes at most (in and out)
+
 
 @dataclass(frozen=True)
 class ReturnProfile:
@@ -722,6 +738,27 @@ def curvature_per_degree(vm, v_ego: float) -> float:
   return float(np.radians(1.0)) / (STEER_RATIO_DEFAULT * WHEELBASE_DEFAULT)
 
 
+def lane_change_assist(model, direction, v_ego: float, model_curvature: float) -> float:
+  """The curvature to add toward the target lane centre (ASSIST_*, right positive), 0.0 on a road straighter than
+  ASSIST_ROAD_RADIUS, without the lane lines or where the model already steers that way at least as much as pure
+  pursuit to the target lane centre: the target-side line of the current lane plus half the current lane width beyond
+  it, ASSIST_LOOKAHEAD_S ahead."""
+  if direction not in (LaneChangeDirection.left, LaneChangeDirection.right) or not np.isfinite(model_curvature):
+    return 0.0
+  fit = ReturnPath.fit(model, (1, 2))
+  if fit is None or abs(fit[2]) * ASSIST_ROAD_RADIUS < 1.0:
+    return 0.0
+  lines = model.laneLines
+  towards = -1.0 if direction == LaneChangeDirection.left else 1.0
+  look = float(np.clip(v_ego * ASSIST_LOOKAHEAD_S, ASSIST_LOOKAHEAD_MIN, ASSIST_LOOKAHEAD_MAX))
+  left, right = float(np.interp(look, lines[1].x, lines[1].y)), float(np.interp(look, lines[2].x, lines[2].y))
+  width = float(np.clip(abs(right - left), RADAR_LANE_WIDTH_MIN, RADAR_LANE_WIDTH_MAX))
+  y_target = (right if towards > 0 else left) + towards * width / 2.0
+  pursuit = 2.0 * y_target / (look ** 2 + y_target ** 2)
+  limit = ASSIST_LAT_ACCEL_MAX / max(v_ego, 1.0) ** 2
+  return towards * float(np.clip(towards * (pursuit - model_curvature), 0.0, limit))
+
+
 class AutoLaneChange:
   """State for DesireHelper. update() once per model frame before DesireHelper.update()."""
 
@@ -761,6 +798,7 @@ class AutoLaneChange:
     self.crossed = False
     self.prev_offset = None
     self.push_frames = [0, 0]  # model frames since the driver last steered towards that side (driver_pushes)
+    self.assist_out = 0.0  # the curvature added toward the target lane (assist_curvature)
     self.returning = False
     self.return_dir = LaneChangeDirection.none  # the side of the cancelled lane change while returning
     self.return_frames = 0
@@ -972,6 +1010,7 @@ class AutoLaneChange:
 
   def begin_return(self) -> None:
     self.returning = True
+    self.assist_out = 0.0  # the return takes over the curvature
     self.return_dir = self.active_dir
     self.return_frames = 0
     self.centred_frames = 0
@@ -994,6 +1033,7 @@ class AutoLaneChange:
     if self.active_dir != LaneChangeDirection.none and not self.crossed and self.active_auto:
       self.begin_return()
     self.finished()
+    self.assist_out = 0.0  # lateral control paused or off: nothing to ramp out
 
   def finished(self) -> None:
     self.active_dir = LaneChangeDirection.none
@@ -1003,6 +1043,7 @@ class AutoLaneChange:
 
   def reset(self) -> None:
     self.finished()
+    self.assist_out = 0.0
     self.returning = False
     self.return_dir = LaneChangeDirection.none
     self.return_urgent = False
@@ -1078,6 +1119,24 @@ class AutoLaneChange:
       curvature = float(np.clip(curvature, last - step, last + step))
     self.return_out = curvature
     return curvature
+
+  def assist_curvature(self, model, v_ego: float, lane_change_state) -> float:
+    """The curvature to add to modelV2.action.desiredCurvature this frame (0.0 none): lane_change_assist while a lane
+    change is starting and has not crossed, nothing on the target side blocks and the driver does not steer the other
+    way; it changes by ASSIST_RATE_DEG_S at most, in and out (after the crossing it ramps out)."""
+    target = 0.0
+    direction = self.active_dir
+    if (lane_change_state == LaneChangeState.laneChangeStarting and direction != LaneChangeDirection.none and
+        not self.crossed and not self.returning and self.CS is not None and model is not None):
+      target = lane_change_assist(model, direction, v_ego, float(model.action.desiredCurvature))
+      if target != 0.0 and (self.opposite_steer(direction) or
+                            any(report.available and report.occupied for report in self.reports(direction))):
+        target = 0.0
+    step = ASSIST_RATE_DEG_S * DT_MDL * curvature_per_degree(self.vm, v_ego)
+    self.assist_out = float(np.clip(target, self.assist_out - step, self.assist_out + step))
+    if abs(self.assist_out) < 1e-9:
+      self.assist_out = 0.0
+    return self.assist_out
 
   def publish_state(self, lane_change_state):
     """State for modelV2.meta.kovaAutoLaneChange after DesireHelper.update()."""

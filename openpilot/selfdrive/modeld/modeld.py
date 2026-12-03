@@ -520,6 +520,11 @@ def main(demo=False):
       LCN.publish(modelv2_send.modelV2.meta)
       if centering != 0.0:
         modelv2_send.modelV2.action.desiredCurvature = corrected_curvature(action.desiredCurvature, centering)
+      # KOVA kova_lcfix_1203 (curve A): before crossing, in a curve, a bounded curvature toward the target lane centre where
+      # the model steers less that way (AutoLaneChange.assist_curvature, 0.0 otherwise); prev_action keeps the model's own
+      assist = ALC.assist_curvature(modelv2_send.modelV2, v_ego, DH.lane_change_state)
+      if assist != 0.0:
+        modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature) + assist
       return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego, last_curvature)
       if return_curvature is not None:
         modelv2_send.modelV2.action.desiredCurvature = return_curvature

@@ -614,7 +614,8 @@ def test_modeld_order_and_return_overwrite():
   f = src.index("DH.update(driver_cs, sm['carControl'].latActive, lane_change_prob, ALC)")
   g = src.index("modelv2_send.modelV2.meta.kovaTurnSignal = NB.update(")
   assert a < f < g < b < c < d < e
-  assert src.count("modelv2_send.modelV2.action.desiredCurvature =") == 2
+  # kova_lcfix_1203: the lane change assist in a curve (AutoLaneChange.assist_curvature) is the third write, between the two
+  assert src.count("modelv2_send.modelV2.action.desiredCurvature =") == 3
 
 
 def test_returning_keeps_the_return_curvature():
