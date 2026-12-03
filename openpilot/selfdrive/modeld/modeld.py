@@ -349,7 +349,7 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "selfdriveState", "radarTracks", "kovaNavigation"])
+                  "carControl", "controlsState", "lateralDelay", "selfdriveState", "radarTracks", "kovaNavigation", "kovaLaneLine"])
 
   publish_state = PublishState()
   params = Params()
@@ -511,6 +511,7 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.kovaTurnSignal = NB.update(sm, now_ns, DH.lane_change_state, DH.lane_change_direction)
       modelv2_send.modelV2.meta.kovaAutoLaneChange = ALC.publish_state(DH.lane_change_state)
+      modelv2_send.modelV2.meta.kovaLaneCameraRelease = ALC.lane_camera_release  # KOVA steering.lane_camera_nav_edge
       modelv2_send.modelV2.meta.kovaLaneChangeBlocked = ALC.lane_change_blocked(DH.lane_change_state, DH.lane_change_direction)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableLeft = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.left)
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableRight = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.right)

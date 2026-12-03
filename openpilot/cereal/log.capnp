@@ -437,6 +437,13 @@ enum KovaTurnSignal {
   right @2;
 }
 
+# KOVA lane line camera at the navigation outermost-lane block (steering.lane_camera_nav_edge, modelV2.meta)
+enum KovaLaneCameraRelease {
+  none @0;          # no navigation outermost-lane block with rule R this frame (or the setting is 0)
+  released @1;      # 2 record and release: rule R held on the blinker side and lifted the block (nav_edge) this frame
+  wouldRelease @2;  # 1 record only: rule R held there and would have lifted it; the block stayed (edgeLane)
+}
+
 struct CanData {
   address @0 :UInt32;
   dat     @2 :Data;
@@ -1182,6 +1189,9 @@ struct ModelDataV2 {
     # KOVA steering.lane_centering: its state and the lateral acceleration it adds to desiredCurvature (m/s^2, + right)
     kovaLaneCentering @15 :KovaLaneCentering;
     kovaLaneCenteringAccel @16 :Float32;
+    # KOVA steering.lane_camera_nav_edge (kovapilot/vision/lane_camera.py rule R, kova_laneguardfix_1203): the automatic
+    # lane change met the navigation outermost-lane block of the blinker side this frame while rule R held there
+    kovaLaneCameraRelease @17 :KovaLaneCameraRelease;
 
 
     deprecated :group {

@@ -25,7 +25,10 @@ follow the personality) when
   * the navigation app does not report the leftmost lane going left or the rightmost lane going right (kovaNavigation
     laneCount / currentLane within 2 s, nav_blinker.nav_edge; janpoo 2026-11-30 10:46: a camera or navigation outermost
     lane blocks, the camera through the model lane check above; without lane info only the camera and radar decide;
-    selfdrived shows 'Outermost Lane'; the nudge and the driver's own lane change are not changed),
+    selfdrived shows 'Outermost Lane'; the nudge and the driver's own lane change are not changed); with
+    steering.lane_camera_nav_edge 2 the lane line camera lifts that block for the blinker side while rule R holds there
+    (kovapilot/vision/lane_camera.py: the last 3 results of that line dashed within 0.8 s; janpoo 2026-12-03 23:42), 1
+    only records it (modelV2.meta.kovaLaneCameraRelease); every other check here stays and R adds no block,
   * driver monitoring is off, or on and not warning,
   * the driver has not braked or steered the other way since the blinker came on, and this blinker has not already
     started an automatic lane change (one automatic lane change per blinker).
@@ -102,11 +105,14 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
 from openpilot.kovapilot.navigation.nav_blinker import nav_edge, nav_lane
+from openpilot.kovapilot.vision.lane_camera import MODE_OFF as LANE_CAMERA_OFF, MODE_RELEASE as LANE_CAMERA_RELEASE
+from openpilot.kovapilot.vision.lane_camera import dashed_on_side, lane_camera_counts, read_lane_camera_mode
 
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 MODE_OFF, MODE_NUDGE, MODE_AUTO = 0, 1, 2
 MODE_DEFAULT = MODE_NUDGE  # the catalog default, also when the store cannot be read
 AutoState = log.KovaAutoLaneChange
+LaneCameraRelease = log.KovaLaneCameraRelease
 LaneChangeDirection = log.LaneChangeDirection
 LaneChangeState = log.LaneChangeState
 DmDisableReason = log.DriverMonitoringState.DisableReason
@@ -796,7 +802,7 @@ def lane_change_assist(model, direction, v_ego: float, model_curvature: float) -
 class AutoLaneChange:
   """State for DesireHelper. update() once per model frame before DesireHelper.update()."""
 
-  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None):
+  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None, lane_camera: int | None = None):
     # mode fixes the setting (tests, replays); enabled is the old on / off: on = MODE_AUTO, off = MODE_NUDGE
     if mode is None and enabled is not None:
       mode = MODE_AUTO if enabled else MODE_NUDGE
@@ -849,6 +855,14 @@ class AutoLaneChange:
     self.vm = vehicle_model(CP)
     self.lane_change_prob = 0.0
     self.nav_lane = None  # (lane count, current lane) from the navigation app, None unknown (nav_blinker.nav_lane)
+    # KOVA steering.lane_camera_nav_edge (kova_laneguardfix_1203); lane_camera fixes it (tests, replays)
+    self.lane_camera_fixed = lane_camera
+    if lane_camera is not None:
+      self.lane_camera_mode = lane_camera
+    else:
+      self.lane_camera_mode = read_lane_camera_mode(params) if params is not None else LANE_CAMERA_OFF
+    self.lane_camera = None  # (left, right) dashed results in a row of a kovaLaneLine within 0.8 s, None otherwise
+    self.lane_camera_release = LaneCameraRelease.none  # modelV2.meta.kovaLaneCameraRelease of this frame
     self.state = AutoState.none
 
   # ---- inputs
@@ -859,6 +873,8 @@ class AutoLaneChange:
     if self.poll_frame >= SETTING_POLL_FRAMES:
       self.poll_frame = 0
       self.setting = read_lane_change_mode(self.params)
+      if self.lane_camera_fixed is None:  # steering.lane_camera_nav_edge applies at once
+        self.lane_camera_mode = read_lane_camera_mode(self.params)
     if lane_change_off:  # a change applies outside a lane change
       self.mode = self.setting
       self.enabled = self.supported and self.mode == MODE_AUTO
@@ -875,6 +891,8 @@ class AutoLaneChange:
       self.car_curvature = None
     self.lane_change_prob = lane_change_prob
     self.nav_lane = self.read_nav_lane(sm, now_ns)
+    self.lane_camera = self.read_lane_camera(sm, now_ns)
+    self.lane_camera_release = LaneCameraRelease.none
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
     self.engaged = bool(sm["carControl"].enabled)
     self.main_on = bool(CS.cruiseState.available)
@@ -938,6 +956,29 @@ class AutoLaneChange:
     except (KeyError, AttributeError, TypeError):
       return None
     return nav_lane(navigation, received, now_ns)
+
+  @staticmethod
+  def read_lane_camera(sm, now_ns: int | None):
+    """(left, right) dashed results in a row of kovaLaneLine while its last result is valid and within 0.8 s; None
+    without kovaLaneLine in sm (setting 0, tests, old replays), a time or a fresh valid result."""
+    if now_ns is None:
+      return None
+    try:
+      line, received = sm["kovaLaneLine"], sm.logMonoTime["kovaLaneLine"]
+    except (KeyError, AttributeError, TypeError):
+      return None
+    return lane_camera_counts(line, received, now_ns)
+
+  def lane_camera_lifts(self, direction) -> bool:
+    """Rule R on the blinker side where the navigation outermost-lane block applies: 2 lifts it (released), 1 records
+    only (wouldRelease, the block stays), 0 nothing. Only lifts; it never blocks."""
+    if self.lane_camera_mode == LANE_CAMERA_OFF or not dashed_on_side(self.lane_camera, direction == LaneChangeDirection.left):
+      return False
+    if self.lane_camera_mode == LANE_CAMERA_RELEASE:
+      self.lane_camera_release = LaneCameraRelease.released
+      return True
+    self.lane_camera_release = LaneCameraRelease.wouldRelease
+    return False
 
   # ---- DesireHelper hooks
   def lane_change_disabled(self) -> bool:
@@ -1007,8 +1048,9 @@ class AutoLaneChange:
       return "returning"
     if self.v_ego < AUTO_LANE_CHANGE_MIN_SPEED:
       return "slow"
-    if nav_edge(self.nav_lane, direction):
-      # the navigation says this is the leftmost / rightmost lane (janpoo 2026-11-30 10:46): no automatic start that way
+    if nav_edge(self.nav_lane, direction) and not self.lane_camera_lifts(direction):
+      # the navigation says this is the leftmost / rightmost lane (janpoo 2026-11-30 10:46): no automatic start that way,
+      # unless the lane line camera lifts it (steering.lane_camera_nav_edge 2, rule R; kova_laneguardfix_1203)
       return "nav_edge"
     if not self.dm_ok:
       return "driver_monitoring"
