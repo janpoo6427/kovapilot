@@ -51,6 +51,16 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
+# KOVA kova_lcfix_1203 (cruise fault B, janpoo 12/03 09:27): with openpilot longitudinal engaged, a fresh pandaStates (sent
+# after the carState of the engagement) without controlsAllowed for this many steps ends cruise at once (cruiseDisabled,
+# cruise only: always-on steering keeps steering), instead of controlsMismatch after 200 steps (2 s). Drive 000007cf
+# segment 78: panda blocked our SCC_CONTROL from 4729.639 s (pandaStates 0 at 4729.657 s) and the car set TCS ACCEnable 3
+# (accFaulted, 'Cruise Fault: Restart the Car') at 4730.137 s, 0.48 s later, while we still thought we were engaged.
+# The steps leave the normal end first: at the brake press of 4722.06 s the pandaStates 0 came 0.002 s before the
+# carState with brakePressed (pedalPressed ends it quietly in that step).
+# KOVA: 켜져 있는데 판다가 허락 0이면(켠 뒤에 온 판다 상태로 5번 잇따라) 2초 기다리지 않고 바로 가감속을 끔. 조향은 그대로.
+PANDA_DISALLOWED_STEPS = 5
+
 
 def car_cruise_without_openpilot(CS, enabled: bool) -> bool:
   """KOVA kova_cpufix_1203 (B, janpoo 12/03 08:13, like carrot): the car's cruise is on while openpilot is off.
@@ -72,6 +82,10 @@ class SelfdriveD:
   _radar_fault = False
   _panda_states_msg = None
   _panda_checks: tuple = ()
+  # KOVA kova_lcfix_1203 (PANDA_DISALLOWED_STEPS); also set in __init__
+  panda_disallowed_steps = 0
+  car_state_mono = 0
+  engaged_mono = 0
   def __init__(self, CP=None):
     self.params = Params()
 
@@ -142,6 +156,9 @@ class SelfdriveD:
     self.enabled = False
     self.active = False
     self.mismatch_counter = 0
+    self.panda_disallowed_steps = 0  # PANDA_DISALLOWED_STEPS
+    self.car_state_mono = 0  # logMonoTime of the carState of this step
+    self.engaged_mono = 0  # logMonoTime of the carState of the step that engaged
     self.cruise_mismatch_counter = 0
     self.last_steering_pressed_frame = 0
     self.angle_hold_limit = get_angle_hold_limit(self.CP)
@@ -379,6 +396,10 @@ class SelfdriveD:
       if relay_malfunction:
         self.events.add(EventName.relayMalfunction)
 
+    # KOVA kova_lcfix_1203: panda took longitudinal control away while we are engaged (PANDA_DISALLOWED_STEPS)
+    if self.panda_disallowed_steps >= PANDA_DISALLOWED_STEPS:
+      self.events.add(EventName.cruiseDisabled)
+
     # Handle HW and system malfunctions
     # Order is very intentional here. Be careful when modifying this.
     # All events here should at least have NO_ENTRY and SOFT_DISABLE.
@@ -553,6 +574,8 @@ class SelfdriveD:
   def data_sample(self):
     _car_state = messaging.recv_one(self.car_state_sock)
     CS = _car_state.carState if _car_state else self.CS_prev
+    if _car_state:
+      self.car_state_mono = _car_state.logMonoTime
 
     self.sm.update(0)
 
@@ -591,9 +614,18 @@ class SelfdriveD:
       self.mismatch_counter = 0
 
     # All pandas not in silent mode must have controlsAllowed when openpilot is enabled
-    if self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
-           if ps.safetyModel not in IGNORED_SAFETY_MODES):
+    disallowed = self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
+                                      if ps.safetyModel not in IGNORED_SAFETY_MODES)
+    if disallowed:
       self.mismatch_counter += 1
+
+    # KOVA kova_lcfix_1203 (PANDA_DISALLOWED_STEPS): only with our longitudinal active (not preEnabled) and a pandaStates
+    # sent after the carState of the engagement (one sampled before it may still show the panda before the engagement)
+    fresh = self.sm.logMonoTime['pandaStates'] > self.engaged_mono
+    if disallowed and self.active and fresh and self.CP.openpilotLongitudinalControl:
+      self.panda_disallowed_steps += 1
+    else:
+      self.panda_disallowed_steps = 0
 
     return CS
 
@@ -668,6 +700,8 @@ class SelfdriveD:
     was_enabled = self.enabled
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)
+    if self.enabled and not was_enabled:
+      self.engaged_mono = self.car_state_mono  # PANDA_DISALLOWED_STEPS: pandaStates after this one count
     if self.always_lateral is not None:
       self.always_lateral.update(CS, self.sm, self.events, self.enabled)
     # KOVA: with the automatic engagement on, the brake ending cruise plays no sound
