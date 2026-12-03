@@ -30,6 +30,7 @@ from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetc
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
+from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
 from openpilot.kovapilot.gateway.setting_dependencies import evaluate_dependencies
 
 
@@ -44,7 +45,6 @@ APPLIED_CURVE_PROVIDER_KEY = web.AppKey("applied_curve_provider", Callable[[], i
 APPLIED_NAV_TURN_PROVIDER_KEY = web.AppKey("applied_nav_turn_provider", Callable[[], int | str | None])
 # The two switches of the curve slowdown item, applied the same way by plannerd.
 CURVE_PROVIDER_KEYS = {CURVE_SLOWDOWN_KEY: APPLIED_CURVE_PROVIDER_KEY, NAV_TURN_SLOWDOWN_KEY: APPLIED_NAV_TURN_PROVIDER_KEY}
-APPLIED_AUTO_ENGAGE_PROVIDER_KEY = web.AppKey("applied_auto_engage_provider", Callable[[], dict | None])
 DEPENDENCY_CONDITIONS_KEY = web.AppKey("dependency_conditions", Callable[[], dict[str, str]])
 # when a saved value takes effect (apply_states.py, kova_settingsapply_1203): this session's CarParams, read once per start
 SESSION_CAR_PARAMS_KEY = web.AppKey("session_car_params", apply_states.SessionCarParams)
@@ -137,26 +137,11 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           setting["appliedValue"] = applied
           setting["applyState"] = "applied" if applied == setting["value"] else "pendingParked"
     elif setting["key"] == AUTO_CRUISE_KEY:
-      auto_engage_provider = request.app.get(APPLIED_AUTO_ENGAGE_PROVIDER_KEY)
-      auto_engage = auto_engage_provider() if auto_engage_provider is not None else None
-      if auto_engage is None:
-        setting["applyState"] = "awaitingStart"
-      else:
-        setting["appliedValue"] = auto_engage["value"]
-        if auto_engage["lateral"] != "unsupported" or auto_engage["longitudinal"] != "unsupported":
-          # selfdrived re-reads the preference about once a second.
-          setting["applyState"] = "applied" if auto_engage["value"] == setting["value"] else "applying"
-        setting["runtimeStates"] = [
-          {"title": {"ko": "조향", "en": "Steering"}, "state": auto_engage["lateral"]},
-          {"title": {"ko": "크루즈", "en": "Cruise"}, "state": auto_engage["longitudinal"]},
-        ]
-      if session_cache is not None:
-        # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
-        setting.pop("applyState", None)
-        setting.pop("appliedValue", None)
-        apply_states.apply_auto_cruise(setting, session, offroad)
+      # one row like every setting (janpoo 12/03 22:36): this start's CarParams decide it, no automatic cruise status read;
+      # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
+      apply_states.apply_auto_cruise(setting, session, offroad)
     elif setting["key"] in apply_states.SESSION_KEYS and session_cache is not None:
-      apply_states.apply_session_setting(setting, session, offroad)
+      apply_states.apply_session_setting(setting, session, offroad, conditions)
     if provider is not None:
       applied = provider()
       if applied is None:
@@ -179,6 +164,8 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
     # by the same clients as a branch or commit.
     document["settings"].append(auto_update.setting(_git_authorized(request)))
   evaluate_dependencies(document["settings"], conditions)
+  # one row a setting for KovaLink's '작동 중 · 꺼짐 · 대기 · 미지원' from what is above (runtime_states.py, nothing read for it)
+  add_runtime_states(document["settings"])
   return document
 
 
@@ -536,7 +523,6 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_cruise_provider: Callable[[], int | None] | None = None,
                applied_curve_provider: Callable[[], int | str | None] | None = None,
                applied_nav_turn_provider: Callable[[], int | str | None] | None = None,
-               applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
                restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None,
@@ -552,8 +538,6 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[APPLIED_CURVE_PROVIDER_KEY] = applied_curve_provider
   if applied_nav_turn_provider is not None:
     app[APPLIED_NAV_TURN_PROVIDER_KEY] = applied_nav_turn_provider
-  if applied_auto_engage_provider is not None:
-    app[APPLIED_AUTO_ENGAGE_PROVIDER_KEY] = applied_auto_engage_provider
   if dependency_conditions is not None:
     app[DEPENDENCY_CONDITIONS_KEY] = dependency_conditions
   if car_params is not None:

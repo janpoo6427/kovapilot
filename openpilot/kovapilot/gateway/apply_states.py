@@ -135,14 +135,20 @@ def _apply(setting: dict[str, Any], applied: Any, offroad: bool) -> None:
     setting["applyState"] = "applied" if applied == setting["value"] else "pendingRestart"
 
 
-def apply_session_setting(setting: dict[str, Any], session: SessionFlags | None, offroad: bool) -> None:
+def apply_session_setting(setting: dict[str, Any], session: SessionFlags | None, offroad: bool,
+                          conditions: dict[str, str] | None = None) -> None:
   key = setting["key"]
   if session is None:
     # no CarParams yet: after the device started, or this start before card wrote them
     setting["applyState"] = "awaitingStart"
     return
   if not session.takes[key]:
-    return  # this car or start cannot take it: the dependency lines tell why (no '다음 시동부터' promise)
+    # this car or start cannot take it: unsupported (KovaLink '미지원'), unless a condition it depends on waits for the
+    # next start or is off (openpilot longitudinal): then the dependency line says why
+    waits = any((conditions or {}).get(d.get("condition")) in ("pendingRestart", "unmet") for d in setting.get("dependencies", ()))
+    if not waits:
+      setting["applyStatus"] = "unsupported"
+    return
   _apply(setting, session_applied_value(key, setting["value"], session), offroad)
 
 
