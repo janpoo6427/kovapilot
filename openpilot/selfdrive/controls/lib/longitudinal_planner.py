@@ -88,6 +88,8 @@ class LongitudinalPlanner:
     self.speed_cap_source = None
     self.speed_cap_releasing = False  # KOVA: a curve or navigation turn cap released after its input stopped counting
     self.speed_cap_followed = False  # KOVA kova_limitsync2_1203: a cap was selected (followed) on the last frame
+    # KOVA kova_limitsync2_1203: the cap followed (or being released) is a recovery ramp back to the set speed
+    self.speed_cap_recovery = False
     self.a_approach = None
     self.approach_active = False
     self.a_lane_change_raise = None
@@ -103,7 +105,8 @@ class LongitudinalPlanner:
   def update(self, sm, *, camera_speed_cap=None, camera_eligible=False, curve_speed_cap=None, curve_eligible=False,
              launch=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
              road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False,
-             lane_change_speed=None, turn_ahead_m=None, nav_known=False):
+             lane_change_speed=None, turn_ahead_m=None, nav_known=False, camera_recovery=False, road_limit_recovery=False,
+             bump_recovery=False):
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
@@ -199,6 +202,7 @@ class LongitudinalPlanner:
         else:
           self.a_speed_cap = None
         self.speed_cap_source = None
+        self.speed_cap_recovery = False
       # KOVA kova_limitsync2_1203 (janpoo 12/03 21:52, 23:33): a camera event cap followed on the last frame stays while the car
       # is still faster than it, even once the set speed is at or under it (road limit sync 2 lowers the set speed to the limit
       # after 3 s, or the driver lowers it), so its planned deceleration (up to A_SPEED_CAP_MIN) carries on down to the cap.
@@ -215,6 +219,9 @@ class LongitudinalPlanner:
           self.a_speed_cap = None
         self.speed_cap_releasing = False
         cap, self.speed_cap_source = selected
+        # KOVA kova_limitsync2_1203: a recovery ramp back to the set speed after a road limit, speed camera or speed bump
+        self.speed_cap_recovery = bool({"camera": camera_recovery, "road_limit": road_limit_recovery,
+                                        "bump": bump_recovery}.get(self.speed_cap_source, False))
         cap_prev = self.a_speed_cap if self.a_speed_cap is not None else a_cruise_prev
         a_min, a_max = A_CRUISE_MIN, ACCEL_MAX
         # Stock navigation cameras and road limits plan stronger decelerations than the cruise limit.
@@ -234,6 +241,7 @@ class LongitudinalPlanner:
           self.a_speed_cap = None
           self.speed_cap_source = None
           self.speed_cap_releasing = False
+          self.speed_cap_recovery = False
       if self.a_speed_cap is not None:
         candidates.append((self.a_speed_cap, LongitudinalPlanSource.cruise, False))
     else:
@@ -241,14 +249,19 @@ class LongitudinalPlanner:
       self.speed_cap_followed = False
       self.speed_cap_source = None
       self.speed_cap_releasing = False
+      self.speed_cap_recovery = False
 
     # KOVA: free road raise (kovapilot/longitudinal/free_accel.py, janpoo 2026-12-02): with no lead and the model only holding
     # its speed, lift the model candidate towards the set speed after 3 s (without navigation guidance 5 s, half and gently,
     # janpoo 2026-12-02 12:37; the guidance is held 1 s and a change moves at most 0.15 m/s^2 per second, 12:51);
     # any hold reason keeps the model value at once.
     # The cruise candidate stays in the minimum, so the car never goes over the set speed.
-    capped = (self.a_speed_cap is not None or curve_offset < 0.0 or self.lane_change_plan is not None or
-              self.a_lane_change_raise is not None)
+    # KOVA kova_limitsync2_1203 (janpoo 12/03 23:45 '1. 넣자'): a recovery ramp back to the set speed (after a road limit,
+    # speed camera or speed bump, while it lasts and while it is released) does not hold the raise; the ramp cap stays in the
+    # minimum as the upper limit, so the car still climbs no faster than the ramp. Approaching and holding a cap hold it as before.
+    # KOVA: 되돌아가기 램프 동안에는 빈 길 가속 올림을 쉬지 않는다(램프 상한은 그대로 위 한계).
+    capped = ((self.a_speed_cap is not None and not self.speed_cap_recovery) or curve_offset < 0.0 or
+              self.lane_change_plan is not None or self.a_lane_change_raise is not None)
     reasons = hold_reasons(a_e2e=output_a_target_e2e, should_stop_e2e=output_should_stop_e2e, model=sm['modelV2'],
                            radar_state=sm['radarState'], capped=capped, turn_ahead_m=turn_ahead_m, v_ego=v_ego,
                            standstill=sm['carState'].standstill)

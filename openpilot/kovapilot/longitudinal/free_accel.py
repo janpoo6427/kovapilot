@@ -10,7 +10,9 @@ state (off / waiting / raising) over one set of hold reasons; any reason keeps t
   model     the model asks for more than 0.3 m/s^2 of braking, or to stop;
   plan      the model speed plan drops more than 3 km/h within the next 6 s;
   lead      a lead car (radarState leadOne or leadTwo);
-  cap       a curve slowdown, a speed cap (camera, road limit, bump, navigation turn, lane change) or a lane change;
+  cap       a curve slowdown, a speed cap (camera, road limit, bump, navigation turn, lane change) or a lane change; not
+            the recovery ramp back to the set speed after a road limit, speed camera or bump (kova_limitsync2_1203,
+            janpoo 12/03 23:45), which stays in the planner minimum as the upper limit;
   turn      the next navigation turn is within 12 s at the current speed;
   slow      under 3 m/s or standing (the launch profile drives the start).
 With navigation guidance (guidance_known) and no reason for more than 3 s the raise starts at the cruise jerk limit of

@@ -159,7 +159,11 @@ def main():
                                   road_limit_decel_mps2=road_limit.cap_decel_mps2 if road_limit is not None else None,
                                   bump_speed_cap=bump_cap, bump_eligible=bump is not None and cruise_speed is not None,
                                   nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible,
-                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m, nav_known=nav_known)
+                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m, nav_known=nav_known,
+                                  # KOVA kova_limitsync2_1203: a recovery ramp back to the set speed (free road raise not held)
+                                  camera_recovery=camera is not None and camera.cap_recovery,
+                                  road_limit_recovery=road_limit is not None and road_limit.cap_recovery,
+                                  bump_recovery=bump is not None and bump.cap_recovery)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])

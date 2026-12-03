@@ -70,6 +70,8 @@ class CameraRuntime:
     self.motion: deque[tuple[int, float, float]] = deque()
     # Deceleration the selected approach was planned with (None: no approach cap).
     self.cap_decel_mps2: float | None = None
+    # KOVA kova_limitsync2_1203: the selected cap is a recovery ramp back to the set speed (camera_shadow.Recovery)
+    self.cap_recovery = False
 
   def invalidate(self) -> None:
     self.policy = CameraShadow(self.profile, decel_limit_mps2=self.policy.decel_limit_mps2, jerk_limit_mps3=self.policy.jerk_limit_mps3,
@@ -77,6 +79,7 @@ class CameraRuntime:
                                estimated_distance_sources=self.policy.estimated_distance_sources)
     self.motion.clear()
     self.cap_decel_mps2 = None
+    self.cap_recovery = False
 
   def _record_motion(self, now_ns: int, ego_mps: float) -> None:
     distance_m = 0.0
@@ -135,6 +138,7 @@ class CameraRuntime:
 
   def speed_cap(self, now_ns: int, ego_mps: float, cruise_mps: float | None) -> float | None:
     self.cap_decel_mps2 = None
+    self.cap_recovery = False
     if self.saturated or cruise_mps is None or not isfinite(ego_mps) or ego_mps < 0:
       self.motion.clear()
       self.policy.approaches.clear()
@@ -148,4 +152,5 @@ class CameraRuntime:
     candidate, _, source = selected["source"].partition(":")
     if candidate == "camera":
       self.cap_decel_mps2 = self.policy.decel_limit(source)
+    self.cap_recovery = candidate == "camera_recovery"
     return selected["speed_mps"]
