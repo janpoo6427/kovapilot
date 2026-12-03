@@ -4,7 +4,7 @@ from pathlib import Path
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_setting, read_applied_setting
 from openpilot.kovapilot.config.kova_params import (CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY, KovaParamsError, KovaParamsStore,
                                                    ParamsKovaParamsBackend)
-from openpilot.kovapilot.config.parked_setting import fresh_message, parked_for_settings
+from openpilot.kovapilot.config.kova_params_cache import saved_stamp
 
 
 CURVE_SETTING_POLL_NS = 500_000_000
@@ -18,7 +18,10 @@ def read_curve_slowdown(params, key: str = CURVE_SLOWDOWN_KEY) -> bool:
 
 
 class CurveSlowdownPreference:
-  """Apply a saved change only while stationary in Park with control released.
+  """Apply a saved change, also while driving (kova_settingsapply_1203 B, janpoo 2026-12-03 21:50 "주행 중에 바로 바꿔도 되는
+  건 그렇게 해"; from 2c5b07829 of 11/26 only stationary in Park with control released, no other reason found there), but
+  not while the runtime slows the car for a curve or a navigation turn now (busy): then once that one is finished. The
+  saved settings are read again only when their file changed (one stat every CURVE_SETTING_POLL_NS).
 
   key: cruise.curve_slowdown (vision curves) or cruise.nav_turn_slowdown (navigation turns), the two
   switches of the curve slowdown item."""
@@ -28,14 +31,18 @@ class CurveSlowdownPreference:
     self.key = key
     self.enabled = False
     self.next_poll_ns = 0
+    self.stamp = None
+    self.reads = 0
 
-  def poll(self, sm, now_ns: int) -> bool | None:
-    if now_ns < self.next_poll_ns or not parked_for_settings(sm, now_ns) or not fresh_message(sm, now_ns, "carControl"):
-      return None
-    control = sm["carControl"]
-    if control.enabled or control.latActive or control.longActive or sm["selfdriveState"].active:
+  def poll(self, sm, now_ns: int, busy: bool = False) -> bool | None:
+    if now_ns < self.next_poll_ns or busy:
       return None
     self.next_poll_ns = now_ns + CURVE_SETTING_POLL_NS
+    stamp = saved_stamp(self.params)
+    if stamp is not None and stamp == self.stamp:
+      return None
+    self.stamp = stamp
+    self.reads += 1
     enabled = read_curve_slowdown(self.params, self.key)
     if enabled == self.enabled:
       return None

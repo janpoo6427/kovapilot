@@ -86,16 +86,18 @@ def main():
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
 
+  # the curve and turn speed caps of the last model frame: a change of those settings waits while one limits the speed
+  curve_cap = nav_turn_cap = None
   while True:
     sm.update()
     if sm.updated['modelV2']:
       now_ns = time.monotonic_ns()
       if launch_runtime is not None:
         launch_runtime.select(sm["selfdriveState"].personality)
-      if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns)) is not None:
+      if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns, busy=curve_cap is not None)) is not None:
         curve = CurveRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True)
-      if nav_turn_preference is not None and (enabled := nav_turn_preference.poll(sm, now_ns)) is not None:
+      if nav_turn_preference is not None and (enabled := nav_turn_preference.poll(sm, now_ns, busy=nav_turn_cap is not None)) is not None:
         nav_turn = NavTurnRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True, NAV_TURN_SLOWDOWN_KEY)
       if navigation_sock is not None:

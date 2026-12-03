@@ -564,7 +564,8 @@ async def gateway_nav_turn_flow():
     assert response.status == 200
     applied["turn"] = 0
     turn = (await get())[NAV_TURN_SLOWDOWN_KEY]
-    assert (turn["value"], turn["appliedValue"], turn["applyState"]) == (1, 0, "pendingParked")
+    # kova_settingsapply_1203 B (janpoo 12/03 21:50): applies while driving, applying until plannerd took it
+    assert (turn["value"], turn["appliedValue"], turn["applyState"]) == (1, 0, "applying")
     applied["turn"] = 1
     assert (await get())[NAV_TURN_SLOWDOWN_KEY]["applyState"] == "applied"
     assert (await get())[CURVE_SLOWDOWN_KEY]["applyState"] == "applied"  # the curve keeps its own provider

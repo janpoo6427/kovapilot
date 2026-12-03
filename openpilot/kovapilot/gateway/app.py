@@ -135,7 +135,8 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           setting["applyState"] = "awaitingStart"
         else:
           setting["appliedValue"] = applied
-          setting["applyState"] = "applied" if applied == setting["value"] else "pendingParked"
+          setting["applyState"] = ("applied" if applied == setting["value"] else
+                                   "applying" if setting["applyPolicy"] == "immediate" else "pendingParked")
     elif setting["key"] == AUTO_CRUISE_KEY:
       # one row like every setting (janpoo 12/03 22:36): this start's CarParams decide it, no automatic cruise status read;
       # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
@@ -155,7 +156,7 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           setting["applyState"] = "applying"
         else:
           setting["applyState"] = "pendingParked" if setting["applyPolicy"] == "parked" else "pendingRestart"
-    if "applyState" not in setting and setting["applyPolicy"] == "immediate" and setting.get("applyStatus") != "unsupported":
+    if "applyState" not in setting and setting["applyPolicy"] == "immediate" and setting.get("applyStatus", "available") == "available":
       # read again while running: the saved value is the applied one (no reads for the display, janpoo 2026-12-03 22:27)
       apply_states.apply_immediate_setting(setting)
   native = request.app.get(NATIVE_LONGITUDINAL)

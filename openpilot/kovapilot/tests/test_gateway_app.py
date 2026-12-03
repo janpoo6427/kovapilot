@@ -203,7 +203,8 @@ def test_same_subnet_can_save_control_preferences_without_a_token(tmp_path, monk
 
         doc, settings = await save(CURVE_SLOWDOWN_KEY, 1, 1)
         assert doc["device"] == {"offroad": False, "parked": False}
-        assert settings[CURVE_SLOWDOWN_KEY]["applyState"] == "pendingParked"
+        # kova_settingsapply_1203 B (janpoo 12/03 21:50): applies while driving, plannerd takes it after the curve now
+        assert settings[CURVE_SLOWDOWN_KEY]["applyState"] == "applying"
         assert settings[CURVE_SLOWDOWN_KEY]["appliedValue"] == 0
 
         _, settings = await save("steering.always_on", 1, 2)
@@ -372,8 +373,9 @@ def test_curve_slowdown_reports_planner_application_and_unsupported_vehicle():
       assert (await setting(await client.get("/v1/kova-params")))["applyState"] == "awaitingStart"
       applied = 0
       saved = await setting(await client.get("/v1/kova-params"))
-      assert saved["applyPolicy"] == "parked"
-      assert saved["applyState"] == "pendingParked"
+      assert saved["applyPolicy"] == "immediate"  # kova_settingsapply_1203 B: applies while driving (was parked)
+      # kova_settingsapply_1203 B: applies while driving (applying until plannerd took it)
+      assert saved["applyState"] == "applying"
       assert saved["value"] == 1 and saved["appliedValue"] == 0
       applied = 1
       active = await setting(await client.get("/v1/kova-params"))
