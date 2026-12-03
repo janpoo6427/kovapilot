@@ -73,6 +73,9 @@ class Approach:
 # held the cap at the ended road limit (7d1 19:52:17-20: accel target about 0 for 3.2 s, until the accelerator).
 # KOVA: 설정 속도가 1 km/h 넘게 바뀔 때만 되돌아가기 목표를 새로 잡는다(작은 흔들림마다 0초부터 다시 시작해 상한이 굳던 것을 고침).
 RECOVERY_RETARGET_MPS = 1.0 / 3.6
+# KOVA kova_limitsync2_1203: the candidates passed on at or over the set speed while the car is still faster than them (observe):
+# the approach and hold caps of the speed cameras, road limits and speed bumps, not their recovery ramps and not a curve.
+OVER_SET_SPEED_CANDIDATES = ("camera:",)
 
 
 @dataclass
@@ -180,6 +183,13 @@ class CameraShadow:
 
     if eligible:
       selected = select_candidate(now_ns, cruise_mps, candidates)
+      if selected is None and ego_mps is not None:
+        # KOVA kova_limitsync2_1203 (janpoo 12/03 21:52, 23:33): once the set speed came down to or under it (road limit sync 2,
+        # the driver), an approach or hold cap the car is still faster than is passed on, so the planner can carry its
+        # deceleration down to it (longitudinal_planner.py keeps only a cap it was following). Recovery ramps end at the set
+        # speed as before.
+        # KOVA: 설정 속도가 내려가도 차가 더 빠르면 다가가기·제한 상한을 플래너에 넘긴다(되돌아가기 램프는 그대로 설정에서 끝).
+        selected = select_candidate(now_ns, ego_mps, [c for c in candidates if c.source.startswith(OVER_SET_SPEED_CANDIDATES)])
       report["selected_candidate"] = asdict(selected) if selected is not None else None
     return report
 

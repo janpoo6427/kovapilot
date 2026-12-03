@@ -34,6 +34,10 @@ AGGRESSIVE_ACCEL_BOOST = 0.1  # m/s^2
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 # KOVA: these speed caps are released at the cruise jerk limit when their input stops counting (under 3 m/s, stale)
 SLOW_RELEASE_SOURCES = ("curve", "nav_turn")
+# KOVA kova_limitsync2_1203: the speed caps of kovaCameraEvents (speed camera, road limit, speed bump; camera_runtime). One being
+# followed stays while the car is still faster than it once the set speed is at or under it (see update). The curve and
+# navigation turn caps end at the set speed in their limiter (curve_slowdown.CurveLimiter); the lane change cap is as before.
+CAMERA_EVENT_SOURCES = ("camera", "road_limit", "bump")
 
 # KOVA: closing in on a slower lead from well beyond the following gap starts an early, gentle,
 # constant deceleration that removes the speed difference by the time the normal gap is reached.
@@ -83,6 +87,7 @@ class LongitudinalPlanner:
     self.a_speed_cap = None
     self.speed_cap_source = None
     self.speed_cap_releasing = False  # KOVA: a curve or navigation turn cap released after its input stopped counting
+    self.speed_cap_followed = False  # KOVA kova_limitsync2_1203: a cap was selected (followed) on the last frame
     self.a_approach = None
     self.approach_active = False
     self.a_lane_change_raise = None
@@ -194,8 +199,17 @@ class LongitudinalPlanner:
         else:
           self.a_speed_cap = None
         self.speed_cap_source = None
+      # KOVA kova_limitsync2_1203 (janpoo 12/03 21:52, 23:33): a camera event cap followed on the last frame stays while the car
+      # is still faster than it, even once the set speed is at or under it (road limit sync 2 lowers the set speed to the limit
+      # after 3 s, or the driver lowers it), so its planned deceleration (up to A_SPEED_CAP_MIN) carries on down to the cap.
+      # Reached, it is let go as before and the cruise candidate takes the car on to the set speed. Only a cap under the set
+      # speed starts to be followed, so a cap let go is not taken up again while it is at or over the set speed (no flicker).
+      # KOVA: 설정 속도가 상한 밑으로 내려가도 차가 그 상한보다 빠른 동안은 따라가던 카메라·도로 제한·방지턱 상한을 이어 쓴다.
+      following = self.speed_cap_source if self.speed_cap_followed and self.speed_cap_source in CAMERA_EVENT_SOURCES else None
       selected = min(((cap, source) for source, (cap, eligible) in caps.items()
-                      if eligible and cap is not None and isfinite(cap) and 0 < cap < v_cruise), default=None)
+                      if eligible and cap is not None and isfinite(cap) and 0 < cap and
+                      (cap < v_cruise or (source == following and v_ego > cap))), default=None)
+      self.speed_cap_followed = selected is not None
       if selected is not None:
         if dropped or self.speed_cap_releasing:  # another cap takes over: it starts from the cruise as before
           self.a_speed_cap = None
@@ -224,6 +238,7 @@ class LongitudinalPlanner:
         candidates.append((self.a_speed_cap, LongitudinalPlanSource.cruise, False))
     else:
       self.a_speed_cap = None
+      self.speed_cap_followed = False
       self.speed_cap_source = None
       self.speed_cap_releasing = False
 
