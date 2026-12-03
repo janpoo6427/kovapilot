@@ -150,6 +150,9 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
         setting["appliedValue"] = applied
         if applied == setting["value"]:
           setting["applyState"] = "applied"
+        elif setting["applyPolicy"] == "immediate":
+          # card takes it within 0.1 s, after an accelerator press it may follow (kova_settingsapply_1203 B)
+          setting["applyState"] = "applying"
         else:
           setting["applyState"] = "pendingParked" if setting["applyPolicy"] == "parked" else "pendingRestart"
     if "applyState" not in setting and setting["applyPolicy"] == "immediate" and setting.get("applyStatus") != "unsupported":

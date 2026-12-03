@@ -197,7 +197,8 @@ def test_same_subnet_can_save_control_preferences_without_a_token(tmp_path, monk
 
         doc, settings = await save(CRUISE_SYNC_KEY, 1, 0)
         assert doc["revision"] == 1
-        assert settings[CRUISE_SYNC_KEY]["applyState"] == "pendingRestart"
+        # kova_settingsapply_1203 (janpoo 12/03 21:50): applies while driving, card takes it within 0.1 s
+        assert settings[CRUISE_SYNC_KEY]["applyState"] == "applying"
         assert settings[CRUISE_SYNC_KEY]["appliedValue"] == 0
 
         doc, settings = await save(CURVE_SLOWDOWN_KEY, 1, 1)
@@ -320,7 +321,8 @@ def test_gateway_updates_cruise_config_seen_by_another_store():
       response = await client.post("/v1/kova-params/update", json=payload)
       assert response.status == 200
       settings = {setting["key"]: setting for setting in (await response.json())["settings"]}
-      assert settings[CRUISE_SYNC_KEY]["applyState"] == "pendingRestart"
+      # kova_settingsapply_1203 (janpoo 12/03 21:50): applies while driving, card takes it within 0.1 s
+      assert settings[CRUISE_SYNC_KEY]["applyState"] == "applying"
       assert type(settings[CRUISE_SYNC_KEY]["appliedValue"]) is int
       assert settings[CRUISE_SYNC_KEY]["appliedValue"] == 0
       assert read_cruise_sync_settings(runtime) == (True, False)

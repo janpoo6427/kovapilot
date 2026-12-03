@@ -368,7 +368,14 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+      sync_before = self.cruise_sync_settings[0]
       self._read_cruise_sync_settings()
+      if self.cruise_sync_settings[0] != sync_before and not REPLAY:
+        # the value card uses now, for the gateway (KovaLink applied / applying), only when it changes
+        try:
+          publish_applied_cruise_sync(self.cruise_sync_settings[0])
+        except OSError:
+          cloudlog.warning("Unable to report the applied cruise sync setting")
       self._read_road_limit_sync()
       self._update_stock_auto_cruise()
       time.sleep(0.1)
@@ -382,12 +389,19 @@ class Car:
 
   def _read_cruise_sync_settings(self, *, starting: bool = False):
     enabled, stock_shadow = read_cruise_sync_settings(self.kova_params)
-    if not starting:
+    if not starting and enabled != self.cruise_sync_settings[0] and self._accelerator_pressed():
+      # KOVA kova_settingsapply_1203 (janpoo 12/03 21:50): cruise.accelerator_sync applies while driving (until then it
+      # was taken at the card start, 7f0389c55, with no panda flag or other reason found), but not in the middle of an
+      # accelerator press the sync may be following: the new value from the release on
       enabled = self.cruise_sync_settings[0]
     self.cruise_sync_settings = enabled, stock_shadow, self.params.get_bool("DisengageOnAccelerator")
 
   def _read_road_limit_sync(self):
     self.road_limit_sync_mode = read_road_limit_sync(self.kova_params) if self.road_limit_sync is not None else 0
+
+  def _accelerator_pressed(self) -> bool:
+    CS = getattr(self, "CS_prev", None)
+    return bool(CS is not None and CS.gasPressed)
 
   def card_thread(self):
     e = threading.Event()

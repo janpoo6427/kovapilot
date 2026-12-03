@@ -516,12 +516,12 @@
       "defaultValue": 0,
       "title": {"ko": "크루즈 악셀 동기화", "en": "Cruise speed sync on accelerator release"},
       "description": {
-        "ko": "openpilot이 크루즈 설정속도를 관리할 때, 설정속도를 넘어 가속한 뒤 페달을 놓으면 현재 속도로 설정속도를 올립니다. 가속 페달로 크루즈 해제 설정은 꺼져 있어야 합니다.",
-        "en": "When openpilot manages the cruise set speed, raise it to your current speed if you accelerate above it and release the pedal. Requires Disengage on Accelerator Pedal to be off."
+        "ko": "openpilot이 크루즈 설정속도를 관리할 때, 설정속도를 넘어 가속한 뒤 페달을 놓으면 현재 속도로 설정속도를 올립니다. 가속 페달로 크루즈 해제 설정은 꺼져 있어야 합니다. 주행 중에도 바로 적용됩니다(가속 페달을 밟고 있으면 놓은 뒤부터).",
+        "en": "When openpilot manages the cruise set speed, raise it to your current speed if you accelerate above it and release the pedal. Requires Disengage on Accelerator Pedal to be off. Applies at once, also while driving (after the accelerator is released if it is pressed)."
       },
       "access": "readWrite",
       "risk": "control",
-      "applyPolicy": "restart",
+      "applyPolicy": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
     },

@@ -94,7 +94,8 @@ def test_cruise_config_preserves_legacy_then_uses_shared_settings(tmp_path):
 
   gateway_store.update(CRUISE_SYNC_KEY, 0, 3, is_offroad=False)
   instance._read_cruise_sync_settings()
-  assert instance.cruise_sync_settings == (True, True, False)
+  # kova_settingsapply_1203 (janpoo 12/03 21:50): applies while driving, no longer at the next card start only
+  assert instance.cruise_sync_settings == (False, True, False)
   instance._read_cruise_sync_settings(starting=True)
   assert instance.cruise_sync_settings == (False, True, False)
   state = params.get(KOVA_PARAMS_KEY)
@@ -162,3 +163,25 @@ def test_card_publishes_the_set_speed_while_the_pedal_is_held(monkeypatch):
   assert [(s.vCruise, s.vCruiseCluster) for s in published] == [(65.0, 65.0), (71.0, 71.0), (71.0, 71.0)]
   released = step(69.0, False)
   assert released.vCruise == released.vCruiseCluster == 71.0
+
+
+def test_cruise_sync_change_waits_for_the_accelerator_release(tmp_path):
+  # kova_settingsapply_1203 (janpoo 12/03 21:50): a change while the driver presses the accelerator (the sync may follow
+  # that press) applies from the release on
+  from types import SimpleNamespace
+  params = Params(tmp_path.as_posix())
+  instance = object.__new__(card.Car)
+  instance.params = params
+  instance.kova_params = KovaParamsStore(ParamsKovaParamsBackend(params))
+  gateway_store = KovaParamsStore(ParamsKovaParamsBackend(Params(tmp_path.as_posix())))
+  gateway_store.initialize_storage()
+  instance._read_cruise_sync_settings(starting=True)
+  assert instance.cruise_sync_settings[0] is False
+  revision = gateway_store.document()["revision"]
+  gateway_store.update(CRUISE_SYNC_KEY, 1, revision, is_offroad=False)
+  instance.CS_prev = SimpleNamespace(gasPressed=True)
+  instance._read_cruise_sync_settings()
+  assert instance.cruise_sync_settings[0] is False  # pressing: the old value
+  instance.CS_prev = SimpleNamespace(gasPressed=False)
+  instance._read_cruise_sync_settings()
+  assert instance.cruise_sync_settings[0] is True  # released: the new value
