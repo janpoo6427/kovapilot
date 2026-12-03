@@ -11,6 +11,7 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.lateral.auto_lane_change import (BLINDSPOT_CLEAR_TIME, DRIVER_PUSH_HOLD_TIME, MODE_AUTO, MODE_NUDGE,
+                                                         OPPOSITE_STEER_TIME, OPPOSITE_STEER_TORQUE,
                                                          RADAR_HOLD_FRAMES, REAR_CELL_HOLD_FRAMES, AutoLaneChange, AutoState,
                                                          side_cells_on_stock_highway)
 from openpilot.kovapilot.tests.test_auto_lane_change import LANE_WIDTH, Drive, car_params, model
@@ -174,7 +175,11 @@ def test_nudge_change_not_cancelled_by_driver_actions(what):
 def test_nudge_change_opposite_steer_cancels():
   d = Drive(mode=MODE_NUDGE)
   nudge_start(d, "right")
-  d.cs.steeringPressed, d.cs.steeringTorque = True, 1.0  # left torque during a right lane change
+  # left torque during a right lane change, OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME (kova_lcfix_1203)
+  d.cs.steeringPressed, d.cs.steeringTorque = True, float(OPPOSITE_STEER_TORQUE)
+  for _ in range(round(OPPOSITE_STEER_TIME / DT_MDL) - 1):
+    d.step()
+    assert d.dh.lane_change_state == LCS.laneChangeStarting
   d.step()
   assert d.dh.lane_change_state == LCS.off and d.alc.returning
 

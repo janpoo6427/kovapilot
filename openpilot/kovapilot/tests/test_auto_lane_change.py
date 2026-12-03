@@ -381,7 +381,11 @@ def test_cancel_during_change_returns(cancel):
   if cancel == "brake":
     d.cs.brakePressed = True
   elif cancel == "opposite":
-    d.cs.steeringPressed, d.cs.steeringTorque = True, 1.0  # left torque during a right lane change
+    # kova_lcfix_1203: left torque during a right lane change, OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME
+    d.cs.steeringPressed, d.cs.steeringTorque = True, float(alc_mod.OPPOSITE_STEER_TORQUE)
+    for _ in range(round(alc_mod.OPPOSITE_STEER_TIME / DT_MDL) - 1):
+      d.step()
+      assert d.dh.lane_change_state == LCS.laneChangeStarting and not d.alc.returning
   elif cancel == "disengage":
     d.cc.enabled = False  # always-on steering keeps latActive
   else:

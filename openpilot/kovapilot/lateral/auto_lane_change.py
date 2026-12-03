@@ -144,6 +144,14 @@ RADAR_CLEAR_TIME = 1.0  # s the side must have been clear of radar objects befor
 # |vEgo + vRel| reach 1.8 m/s on the impossible negative side (going backwards), so objects that stand still read up
 # to about 2 m/s; these drives stay below 80 km/h.
 RADAR_STATIONARY_SPEED = 2.0  # m/s
+# kova_lcfix_1203 (janpoo 12/03 09:27, cancel B): an object coming the other way over the ground (vEgo + vRel below
+# -RADAR_ONCOMING_SPEED) blocks only within RADAR_NEAR_DIST, like one standing still, not for closing in within
+# RADAR_HORIZON. Drive 000007cf segment 28 (07:48:51, 50 km/h, 0.75 m before the line): track 1501 93 m ahead, 10 m left
+# (radar yRel), vRel -31.8 m/s = -18 m/s over the ground, put in the target lane by the model lane 93 m ahead, cancelled
+# the lane change; other tracks there at 20-200 m read -11 to -18 m/s over the ground (the other carriageway).
+# The same margin as standing still (objects standing still read up to about 2 m/s).
+# KOVA: 땅 기준 맞은편에서 오는 물체는 서 있는 물체처럼 3m 안일 때만 막음(다가옴으로 안 막음).
+RADAR_ONCOMING_SPEED = RADAR_STATIONARY_SPEED  # m/s
 # A side-lane track lost while near. 2026-11-29 IONIQ 9 drive 000007ab segment 18 (83 km/h): a car 3.5 m/s slower in the
 # left lane came to dRel 0.0 m and the radar lost it at 1115.63 s; the car blind-spot warning came on only at 1116.57 s and
 # the automatic lane change started at 1116.58 s, the radar side having been clear for 1.0 s. The lost track keeps the
@@ -170,12 +178,29 @@ REAR_CELL_KEEP_TIME = 1.0  # s the side stays occupied after the rear cell stops
 REAR_CELL_HORIZON = 3.0  # s
 REAR_CELL_HOLD_FRAMES = 3  # model frames (0.15 s)
 REAR_CELL_RATE_FRAMES = 10  # model frames (0.5 s)
+# kova_lcfix_1203 (janpoo 12/03 09:27, cancel B): a rear cell distance that jumps by more than this from one model frame to
+# the next (40 m/s, faster than any car closes in) is a new reading, not motion: the closing speed starts over from it
+# and needs REAR_CELL_RATE_FRAMES readings in a row again (the near distance still blocks at once). Drive 000007cf segment
+# 49 (08:09:40, 0.10 m before the line): the left rear cell read 25.0 m (its end) for 1 s, then 20.1 m and 20.1-21.2 m
+# after it (falling back); the 25.0 -> 20.1 m step read as closing at 9.8 m/s and cancelled the lane change.
+# KOVA: 뒤 칸 거리가 한 장에 2m 넘게 바뀌면 새 값으로 보고 가까워지는 속도를 다시 셈(10장 잇따라 맞아야 받음).
+REAR_CELL_JUMP = 2.0  # m per model frame
 CROSSED_JUMP = 1.5  # m: the current-lane centre jumps by about a lane width when the model relabels the lines
 CROSSED_OFFSET = 0.5  # m past the line towards the target lane
 # m the car centre is past the line it crosses (the target-side line of the original lane) before the model relabels:
 # more than half of the car is over (janpoo 2026-11-30 21:13), with a margin for the model line noise (drive 000007ba
 # segment 25: the line read -0.01 m for one frame at 1540.25 s and +0.05 to +0.16 m around it before the cancel)
 CROSSED_PAST = 0.3
+# kova_lcfix_1203 (janpoo 12/03 09:27, cancel B): steering the other way cancels a lane change in progress only with the
+# driver torque OPPOSITE_STEER_TORQUE or more against it (steeringPressed alone: 250 on CAN-FD) for OPPOSITE_STEER_TIME in
+# a row. Drive 000007cf segment 59 (08:19:39, 0.25-0.37 m before the line): while the wheel turned back right at
+# 48-56 deg/s at the end of the left lane change, the torque read -135 to -373 and steeringPressed came on at 3551.16 s;
+# the next model frame (3551.22 s) cancelled the lane change. Before a lane change starts any opposite steeringPressed still
+# keeps the automatic start from coming (cancelled, as before). The driver steering against the lane change has the
+# wheel anyway: the angle carcontroller lowers its torque ceiling with the driver torque (kova_handover_1201).
+# KOVA: 차선 변경 중 반대 토크는 300 이상이 0.5초 이어져야 취소(시작 전 막음은 그대로).
+OPPOSITE_STEER_TORQUE = 300
+OPPOSITE_STEER_TIME = 0.5  # s
 
 # kova_lcfix_1203 (janpoo 12/03 09:27, curve A): before the car crosses, in a curve, a curvature toward the centre of the
 # target lane is added to the model's, only where the model steers less that way than pure pursuit to the target lane
@@ -379,12 +404,18 @@ def radar_object_stationary(v_rel: float, v_ego: float) -> bool:
   return abs(v_ego + v_rel) < RADAR_STATIONARY_SPEED
 
 
+def radar_object_oncoming(v_rel: float, v_ego: float) -> bool:
+  """The object comes the other way over the ground (vEgo + vRel below -RADAR_ONCOMING_SPEED)."""
+  return v_ego + v_rel < -RADAR_ONCOMING_SPEED
+
+
 def radar_object_blocks(d_rel: float, v_rel: float, v_ego: float | None = None) -> bool:
-  """Nearer than RADAR_NEAR_DIST now, or, unless it stands still (radar_object_stationary), at this relative speed
-  within RADAR_HORIZON (time to RADAR_NEAR_DIST). Without v_ego every object counts as moving."""
+  """Nearer than RADAR_NEAR_DIST now, or, unless it stands still (radar_object_stationary) or comes the other way
+  (radar_object_oncoming), at this relative speed within RADAR_HORIZON (time to RADAR_NEAR_DIST). Without v_ego every
+  object counts as moving the same way."""
   if d_rel < RADAR_NEAR_DIST:
     return True
-  if v_ego is not None and radar_object_stationary(v_rel, v_ego):
+  if v_ego is not None and (radar_object_stationary(v_rel, v_ego) or radar_object_oncoming(v_rel, v_ego)):
     return False
   return v_rel < 0.0 and d_rel + v_rel * RADAR_HORIZON < RADAR_NEAR_DIST
 
@@ -542,7 +573,10 @@ class RearCellSource:
     for side in (0, 1):
       blocks = fast = False
       if self.available and rear_cell(CS, side).detected:
-        self.distances[side].append(float(rear_cell(CS, side).distance))
+        distance = float(rear_cell(CS, side).distance)
+        if self.distances[side] and abs(distance - self.distances[side][-1]) > REAR_CELL_JUMP:
+          self.distances[side].clear()  # a new reading (REAR_CELL_JUMP): the closing speed starts over
+        self.distances[side].append(distance)
         blocks = rear_cell_blocks(self.distances[side])
         fast = rear_cell_fast(self.distances[side])
       else:
@@ -798,6 +832,7 @@ class AutoLaneChange:
     self.crossed = False
     self.prev_offset = None
     self.push_frames = [0, 0]  # model frames since the driver last steered towards that side (driver_pushes)
+    self.opposite_frames = 0  # model frames in a row of opposite_steer_held torque (OPPOSITE_STEER_*)
     self.assist_out = 0.0  # the curvature added toward the target lane (assist_curvature)
     self.returning = False
     self.return_dir = LaneChangeDirection.none  # the side of the cancelled lane change while returning
@@ -867,6 +902,9 @@ class AutoLaneChange:
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
+    hard = self.active_dir != LaneChangeDirection.none and self.opposite_steer(self.active_dir) and \
+      abs(CS.steeringTorque) >= OPPOSITE_STEER_TORQUE
+    self.opposite_frames = self.opposite_frames + 1 if hard else 0
 
     if self.active_dir != LaneChangeDirection.none:
       self.track_crossing(model)
@@ -877,6 +915,10 @@ class AutoLaneChange:
     CS = self.CS
     return bool(CS.steeringPressed) and ((direction == LaneChangeDirection.left and CS.steeringTorque < 0) or
                                          (direction == LaneChangeDirection.right and CS.steeringTorque > 0))
+
+  def opposite_steer_held(self) -> bool:
+    """The driver steers against the lane change in progress with OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME."""
+    return self.opposite_frames >= round(OPPOSITE_STEER_TIME / DT_MDL)
 
   def driver_pushes(self, direction) -> bool:
     """The driver steers towards that side now or did within DRIVER_PUSH_HOLD_TIME: the driver wins over a side car."""
@@ -996,7 +1038,7 @@ class AutoLaneChange:
         return "not_engaged"
       if CS.brakePressed:
         return "brake"
-    if self.opposite_steer(direction):
+    if self.opposite_steer_held():
       return "opposite_steer"
     for report in self.reports(direction):
       if report.source == BlindSpotSource.name and not report.available:
