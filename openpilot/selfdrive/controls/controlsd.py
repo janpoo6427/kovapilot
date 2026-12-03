@@ -12,7 +12,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requested
 from openpilot.kovapilot.hud.navigation import navigation_active
-from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
+from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
 from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
 
@@ -210,9 +210,10 @@ class Controls:
     model = self.sm['modelV2']
     hudControl.leftLaneLineSeen, hudControl.rightLaneLineSeen = self.lane_lines.update(model.laneLineProbs)
     hudControl.leftLaneChangeAvailable = model.meta.kovaLaneChangeAvailableLeft
-    # KOVA kova_lanemode2_1202: the cluster LKA icon green while the lane centering acts (more than 1 s), gray otherwise
+    # KOVA kova_lkaicona_1203 (janpoo 12/03 10:35, plan A): the cluster LKA icon green while openpilot steers with both
+    # lane lines seen (more than 1 s), gray otherwise, with steering.lane_centering on or off (kovapilot/hud/lane_display.py)
     hudControl.laneCentering = self.lane_centering_icon.update(
-      CC.latActive, self.sm.alive['modelV2'] and model.meta.kovaLaneCentering == log.KovaLaneCentering.active)
+      CC.latActive, self.sm.alive['modelV2'] and lka_icon_lines_seen(model.laneLineProbs))
     hudControl.rightLaneChangeAvailable = model.meta.kovaLaneChangeAvailableRight
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture

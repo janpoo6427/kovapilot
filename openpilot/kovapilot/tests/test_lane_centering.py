@@ -4,9 +4,10 @@ The carrot Rust centering tests (ajouatom/openpilot 1792e639 controlsd/src/cente
 the KOVA conditions one by one, the setting 0 (curvature untouched), the return after a cancelled lane change, the cluster
 LKA icon hold and the setting. kova_lanemode3_1202: nothing pulls further out once the car is past the lane centre to the
 left or to the outside of a curve (the carrot curve tests with the car on the centre put it 5 cm inside).
+kova_lkaicona_1203: the cluster LKA icon shows both lane lines seen while steering, not this correction (setting on or off).
 
 KOVA: carrot Rust 가운데 보정 시험을 20 Hz로 옮김 + 끄는 조건 하나하나 + 메뉴 0 + 복귀 + LKA 아이콘 + 메뉴
-+ 이미 가운데보다 왼쪽·커브 바깥이면 그쪽으로 더 안 당김."""
++ 이미 가운데보다 왼쪽·커브 바깥이면 그쪽으로 더 안 당김. LKA 아이콘은 보정 대신 양쪽 차선 봄(메뉴와 상관없음)."""
 import json
 import math
 from pathlib import Path
@@ -631,6 +632,17 @@ def test_returning_keeps_the_return_curvature():
 
 
 # *** cluster LKA icon (hudControl.laneCentering) ***
+# kova_lkaicona_1203 (janpoo 12/03 10:35 "A로 하자", plan A): the icon means "openpilot steers with the lane lines seen".
+# Both lane lines next to the car (modelV2.laneLineProbs 1 and 2) above 0.5 for more than 1 s: green; not for more than
+# 1 s: gray (one line only is not seen); not steering: off at once. The same with steering.lane_centering on or off.
+# Before (kova_lanemode2_1202) it was green only while this correction acted, so always gray with the setting off.
+
+ICON_FRAMES = int(round(lc.ICON_HOLD_S / 0.01))  # controlsd steps (100 Hz) in ICON_HOLD_S
+BOTH = (0.1, 0.9, 0.9, 0.1)
+LEFT_ONLY = (0.1, 0.9, 0.2, 0.1)
+RIGHT_ONLY = (0.1, 0.2, 0.9, 0.1)
+NO_LINES = (0.9, 0.1, 0.1, 0.9)  # the outer lines (0 and 3) do not count
+
 
 def test_icon_green_after_more_than_a_second_gray_after_more_than_a_second():
   icon = CenteringIcon()
@@ -638,18 +650,18 @@ def test_icon_green_after_more_than_a_second_gray_after_more_than_a_second():
   assert not icon.update(True, False)
   out = [icon.update(True, True) for _ in range(frames + 1)]
   assert not any(out[:frames]) and out[frames]
-  # a short rest (under 1 s) keeps it green
+  # a short gap (under 1 s) keeps it green
   assert all(icon.update(True, False) for _ in range(frames - 1))
   assert icon.update(True, True)
   out = [icon.update(True, False) for _ in range(frames + 1)]
   assert all(out[:frames]) and not out[frames]
-  # short acting under 1 s keeps it gray
+  # lines seen again under 1 s keeps it gray
   assert not any(icon.update(True, True) for _ in range(frames))
 
 
-def test_icon_gray_with_the_setting_off_and_off_without_steering():
+def test_icon_off_without_steering_and_gray_again_from_its_start():
   icon = CenteringIcon()
-  assert not any(icon.update(True, False) for _ in range(500))  # setting off: never active
+  assert not any(icon.update(True, False) for _ in range(500))  # lines never seen: never green
   for _ in range(200):
     icon.update(True, True)
   assert icon.green
@@ -657,10 +669,181 @@ def test_icon_gray_with_the_setting_off_and_off_without_steering():
   assert not icon.update(True, True)  # from the start of steering gray again until 1 s
 
 
+def test_icon_lines_seen_needs_both_lines_above_the_threshold():
+  from openpilot.kovapilot.hud import lane_display
+  assert lane_display.LKA_ICON_LINE_PROB == lane_display.LANE_SHOW_PROB == 0.5  # the cluster lane line threshold
+  seen = lane_display.lka_icon_lines_seen
+  assert seen(BOTH) and seen([0., 0.51, 0.51, 0.])
+  assert not seen(LEFT_ONLY) and not seen(RIGHT_ONLY) and not seen(NO_LINES)
+  assert not seen([0., 0.5, 0.9, 0.]) and not seen([0., 0.9, 0.5, 0.])  # 0.5 itself is not above
+  assert not seen([0., math.nan, 0.9, 0.])
+  assert not seen([0.9, 0.9]) and not seen([])  # fewer than 3 lines: not seen
+
+
+class _SubMaster(dict):
+  """What controlsd.publish() reads of its SubMaster."""
+  def __init__(self, msgs):
+    super().__init__(msgs)
+    self.alive = dict.fromkeys(msgs, True)
+    self.valid = {**dict.fromkeys(msgs, True), "driverAssistance": False}
+    self.logMonoTime = dict.fromkeys(msgs, 0)
+
+  def all_checks(self, services=None):
+    return True
+
+
+def _controls():
+  """controlsd.Controls with only what publish() needs (test_driver_condition._controls_cc does this for state_control)."""
+  from unittest.mock import MagicMock
+  from opendbc.car.structs import car
+  from openpilot.cereal import log
+  from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
+  from openpilot.selfdrive.controls import controlsd
+  c = object.__new__(controlsd.Controls)
+  c.CP = car.CarParams.new_message(steerControlType="angle")
+  c.curvature = c.desired_curvature = 0.
+  c.calibrated_pose = c.standstill_hold = c.angle_command_filter = None
+  c.steer_limited_by_safety = False
+  c.lane_lines = LaneLineDisplay()
+  c.lane_centering_icon = CenteringIcon()
+  c.LoC = MagicMock(long_control_state="off")
+  c.LoC.pid.p = c.LoC.pid.i = c.LoC.pid.f = 0.
+  c.pm = MagicMock()
+  c.sm = _SubMaster({"carState": car.CarState.new_message(vEgo=20., canValid=True),
+                     "longitudinalPlan": log.LongitudinalPlan.new_message(),
+                     "selfdriveState": log.SelfdriveState.new_message(),
+                     "kovaNavigation": None,
+                     "modelV2": log.ModelDataV2.new_message(),
+                     "driverMonitoringState": log.DriverMonitoringState.new_message()})
+  return c
+
+
+def _first_difference(a, b):
+  """The first step where two icon runs differ, None when the same (a short failure message: with CI=1 pytest would
+  ndiff the whole lists, which takes minutes)."""
+  assert len(a) == len(b)
+  return next((i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y), None)
+
+
+def _icons(c, frames, probs=BOTH, lat_active=True, centering="off"):
+  """frames controlsd steps (0.01 s each) with modelV2.laneLineProbs probs and modelV2.meta.kovaLaneCentering centering
+  ('off' is the setting off): hudControl.laneCentering of the carControl sent each step."""
+  from opendbc.car.structs import car
+  from openpilot.cereal import log
+  model = c.sm["modelV2"]
+  model.laneLineProbs = list(probs)
+  model.meta.kovaLaneCentering = centering
+  out = []
+  for _ in range(frames):
+    c.pm.reset_mock()
+    CC = car.CarControl.new_message(enabled=lat_active, latActive=lat_active)
+    c.publish(CC, log.ControlsState.LateralAngleState.new_message())
+    service, msg = c.pm.send.call_args.args
+    assert service == "carControl"
+    out.append(msg.carControl.hudControl.laneCentering)
+  return out
+
+
+def test_controlsd_icon_green_after_both_lines_seen_for_more_than_a_second():
+  c = _controls()  # the lane centering setting off (state 'off'), its default
+  out = _icons(c, ICON_FRAMES + 1)
+  assert not any(out[:ICON_FRAMES]) and out[ICON_FRAMES]
+  assert all(_icons(c, 500))
+
+
+def test_controlsd_icon_keeps_green_through_a_short_gap_gray_after_more_than_a_second():
+  c = _controls()
+  assert _icons(c, ICON_FRAMES + 1)[-1]
+  for gap in (NO_LINES, LEFT_ONLY, RIGHT_ONLY, ()):
+    assert all(_icons(c, ICON_FRAMES - 1, gap)), gap  # under 1 s: still green
+    assert all(_icons(c, 1))
+  out = _icons(c, ICON_FRAMES + 1, NO_LINES)
+  assert all(out[:ICON_FRAMES]) and not out[ICON_FRAMES]
+  assert not any(_icons(c, ICON_FRAMES))  # seen again for only 1 s: still gray
+  assert _icons(c, 1) == [True]
+
+
+@pytest.mark.parametrize("probs", (LEFT_ONLY, RIGHT_ONLY, NO_LINES, (0.9, 0.9), ()),
+                         ids=("left_only", "right_only", "no_lines", "two_lines", "empty"))
+def test_controlsd_icon_gray_with_one_line_or_none_also_while_the_centering_acts(probs):
+  c = _controls()
+  assert not any(_icons(c, 5 * ICON_FRAMES, probs, centering="active"))
+
+
+def test_controlsd_icon_off_at_once_without_steering():
+  c = _controls()
+  assert _icons(c, ICON_FRAMES + 1)[-1]
+  assert _icons(c, 1, lat_active=False) == [False]  # at once, with the lines still seen (opendbc: the camera's icon)
+  assert not any(_icons(c, 300, lat_active=False))
+  out = _icons(c, ICON_FRAMES + 1)  # steering again: gray until the lines were seen for more than 1 s again
+  assert not any(out[:ICON_FRAMES]) and out[ICON_FRAMES]
+
+
+def test_controlsd_icon_gray_without_a_live_model():
+  c = _controls()
+  assert _icons(c, ICON_FRAMES + 1)[-1]
+  c.sm.alive["modelV2"] = False  # the last laneLineProbs are not trusted: not seen
+  out = _icons(c, ICON_FRAMES + 1)
+  assert all(out[:ICON_FRAMES]) and not out[ICON_FRAMES]
+
+
+def test_controlsd_icon_the_same_with_the_lane_centering_on_or_off():
+  # setting off: modelV2.meta.kovaLaneCentering always 'off'. On: here 'active' exactly while the lines are not both seen
+  # and 'idle' while they are, so the old rule (green while the correction acts) would draw the opposite
+  pattern = [BOTH] * 150 + [LEFT_ONLY] * 60 + [BOTH] * 40 + [NO_LINES] * 150 + [RIGHT_ONLY] * 120 + [BOTH] * 200
+  off, on = _controls(), _controls()
+  icons_off = [_icons(off, 1, probs)[0] for probs in pattern]
+  icons_on = [_icons(on, 1, probs, centering="idle" if probs == BOTH else "active")[0] for probs in pattern]
+  assert _first_difference(icons_off, icons_on) is None
+  assert any(icons_off) and not all(icons_off)
+
+
+class _PlanAHold:
+  """The count behind the approved plan A numbers (kova_lkaicon_1203 lka2.py Hold with 'A_lines', carControl 100 Hz):
+  both laneLineProbs 1 and 2 above 0.5 wanted (fewer than 3 lines: not), a change only after more than 100 steps, off at
+  once without steering."""
+  def __init__(self):
+    self.on, self.n = False, 0
+
+  def update(self, steering, probs):
+    p = list(probs)
+    ll = (p[1], p[2]) if len(p) >= 3 else (0., 0.)
+    want = ll[0] > 0.5 and ll[1] > 0.5
+    if not steering:
+      self.on, self.n = False, 0
+      return False
+    if want != self.on:
+      self.n += 1
+      if self.n > 100:
+        self.on, self.n = want, 0
+    else:
+      self.n = 0
+    return self.on
+
+
+def test_controlsd_icon_matches_the_plan_a_count():
+  rng = np.random.default_rng(1203)
+  choices = (BOTH, BOTH, BOTH, LEFT_ONLY, RIGHT_ONLY, NO_LINES, (0.1, 0.5, 0.9, 0.1), (0.1, 0.5001, 0.5001, 0.1),
+             (0.9, 0.9), ())
+  states = ("off", "idle", "active", "fading")
+  c, ref = _controls(), _PlanAHold()
+  got, want = [], []
+  for _ in range(60):
+    probs = choices[rng.integers(len(choices))]
+    lat = bool(rng.random() < 0.85)
+    frames = int(rng.integers(1, 250))
+    got += _icons(c, frames, probs, lat_active=lat, centering=states[rng.integers(len(states))])
+    want += [ref.update(lat, probs) for _ in range(frames)]
+  assert _first_difference(got, want) is None
+  assert 0 < sum(got) < len(got)
+
+
 def test_controlsd_fills_the_hud_field():
   src = (ROOT / "selfdrive/controls/controlsd.py").read_text()
   assert "hudControl.laneCentering = self.lane_centering_icon.update(" in src
-  assert "model.meta.kovaLaneCentering == log.KovaLaneCentering.active" in src
+  # kova_lkaicona_1203: from the lane lines, not from the lane centering state
+  assert "CC.latActive, self.sm.alive['modelV2'] and lka_icon_lines_seen(model.laneLineProbs))" in src
+  assert "kovaLaneCentering" not in src
 
 
 # *** setting and log ***

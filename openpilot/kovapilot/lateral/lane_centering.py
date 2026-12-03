@@ -99,8 +99,9 @@ DRIVER_STEER_HOLD_S = 1.0
 LANE_CHANGE_HOLD_S = 2.0
 DESIRE_MIN = 0.2  # carrot: model desire 1-4 (turn and lane change) summed
 
-# KOVA cluster LKA icon (CCNC_0x161 LKA_ICON) while openpilot steers: green after the correction acted for more than
-# ICON_HOLD_S, gray after it rested for more than ICON_HOLD_S (janpoo 12/02 10:47, decision 2 A)
+# KOVA cluster LKA icon (CCNC_0x161 LKA_ICON, hudControl.laneCentering) while openpilot steers, CenteringIcon: green after
+# both lane lines were seen for more than ICON_HOLD_S, gray after they were not for more than ICON_HOLD_S (kova_lkaicona_1203,
+# janpoo 12/03 10:35 plan A; from kova_lanemode2_1202 it showed this correction acting, so always gray with the setting off)
 ICON_HOLD_S = 1.0
 
 
@@ -456,23 +457,26 @@ def corrected_curvature(model_curvature: float, correction: float) -> float:
 
 
 class CenteringIcon:
-  """controlsd: hudControl.laneCentering for the cluster LKA icon while openpilot steers. Green after the correction
-  acted (modelV2.meta.kovaLaneCentering active) for more than ICON_HOLD_S, gray after it rested for more than
-  ICON_HOLD_S; gray from the start of steering and with the setting off (never active)."""
+  """controlsd: hudControl.laneCentering for the cluster LKA icon while openpilot steers, "steering with the lane lines
+  seen" (kova_lkaicona_1203, janpoo 12/03 10:35 plan A). Green after lines_seen (kovapilot/hud/lane_display.py
+  lka_icon_lines_seen: both lane lines next to the car above 0.5) held for more than ICON_HOLD_S, gray after it was off
+  for more than ICON_HOLD_S (a shorter change keeps the colour); gray from the start of steering, off at once without
+  steering. It reads neither steering.lane_centering nor this correction: the same with the setting on or off. The name
+  stays with the hudControl field (opendbc reads laneCentering)."""
 
   def __init__(self, dt: float = DT_CTRL):
     self.frames = int(round(ICON_HOLD_S / dt))
     self.green = False
     self.count = 0
 
-  def update(self, steering: bool, acting: bool) -> bool:
+  def update(self, steering: bool, lines_seen: bool) -> bool:
     if not steering:
       self.green, self.count = False, 0
       return False
-    if acting != self.green:
+    if lines_seen != self.green:
       self.count += 1
       if self.count > self.frames:
-        self.green, self.count = acting, 0
+        self.green, self.count = lines_seen, 0
     else:
       self.count = 0
     return self.green

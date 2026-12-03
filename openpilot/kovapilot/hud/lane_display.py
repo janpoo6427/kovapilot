@@ -9,6 +9,12 @@ Seen: modelV2.laneLineProbs of the line next to the car (index 1 left, 2 right) 
 LANE_HIDE_PROB. 0.5 is the threshold openpilot used for hudControl.left/rightLaneVisible (controlsd, lateralPlan lProb /
 rProb > 0.5) before it set them always true; the lower hide threshold keeps a line near 0.5 from blinking.
 
+LKA icon (hudControl.laneCentering, CCNC_0x161 LKA_ICON; kova_lkaicona_1203, janpoo 12/03 10:35 plan A): "openpilot steers
+with the lane lines seen", the stock meaning of a green LKA (ready to act). Both lines next to the car above
+LKA_ICON_LINE_PROB (lka_icon_lines_seen; one line only is not seen), held in controlsd by lane_centering.CenteringIcon:
+green after more than 1 s seen, gray after more than 1 s not, off at once without steering. steering.lane_centering
+(the lane centering correction) does not change it.
+
 Lane change allowed: the same checks as the nudge in DesireHelper.update with the KOVA lane change mode
 (steering.lane_change_mode, kovapilot/lateral/auto_lane_change.py): the mode is not off and the cruise MAIN is on
 (AutoLaneChange.lane_change_disabled, janpoo 2026-12-01: no lane change with the MAIN off, so the cluster LCA icon is white
@@ -23,6 +29,8 @@ LaneChangeDirection = log.LaneChangeDirection
 
 LANE_SHOW_PROB = 0.5
 LANE_HIDE_PROB = 0.4
+# KOVA kova_lkaicona_1203: the cluster LKA icon wants both lane lines above this (over it, as the plan A count)
+LKA_ICON_LINE_PROB = LANE_SHOW_PROB
 
 
 class LaneLineDisplay:
@@ -39,6 +47,14 @@ class LaneLineDisplay:
     else:
       self.seen = [False, False]
     return self.seen[0], self.seen[1]
+
+
+def lka_icon_lines_seen(lane_line_probs) -> bool:
+  """The cluster LKA icon input (controlsd, kova_lkaicona_1203): both lane lines next to the car (laneLineProbs 1 left,
+  2 right) above LKA_ICON_LINE_PROB. One line or none, and fewer than 3 lines, is not seen."""
+  if len(lane_line_probs) < 3:
+    return False
+  return bool(lane_line_probs[1] > LKA_ICON_LINE_PROB and lane_line_probs[2] > LKA_ICON_LINE_PROB)
 
 
 def lane_change_available(alc, carstate, direction) -> bool:
