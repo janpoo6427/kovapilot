@@ -10,6 +10,13 @@ CRUISE_BUTTONS = (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.can
                   ButtonType.setCruise, ButtonType.resumeCruise, ButtonType.gapAdjustCruise)
 
 
+def stopped_or_braking(CS) -> bool:
+  """The car stands or is braked (brake pedal, regen, brake hold, parking brake): the set speed syncs do nothing then
+  (also the road speed limit sync, kova_limitsync_1203)."""
+  return bool(CS.standstill or CS.cruiseState.standstill or CS.brakePressed or CS.regenBraking or CS.brakeHoldActive or
+              CS.parkingBrake)
+
+
 class CruiseAcceleratorSyncBridge:
   def __init__(self, cruise: VCruiseHelper):
     self.cruise = cruise
@@ -62,10 +69,8 @@ class CruiseAcceleratorSyncBridge:
     else:
       mode_allowed = enabled and self.cruise.CP.openpilotLongitudinalControl
 
-    stopped_or_braking = (CS.standstill or CS.cruiseState.standstill or CS.brakePressed or CS.regenBraking or
-                          CS.brakeHoldActive or CS.parkingBrake)
     eligible = (mode_allowed and inputs_valid and cruise_engaged and not disengage_on_accelerator and
-                CS.cruiseState.available and not stopped_or_braking and not CS.accFaulted and
+                CS.cruiseState.available and not stopped_or_braking(CS) and not CS.accFaulted and
                 not (manual_input or CS.buttonEnable or CC.cruiseControl.resume))
     step_kph = 1.0 if is_metric else CV.MPH_TO_KPH
     target_kph = self.policy.update(

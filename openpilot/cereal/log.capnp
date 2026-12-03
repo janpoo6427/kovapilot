@@ -2653,6 +2653,11 @@ struct KovaNavigation {
   laneEtcInfo @19 :List(Int16);
   laneDistanceM @20 :Int32 = -1;  # distance_m of the value: m to the lane guide point as reported, not counted down; -1 none
   laneVisible @21 :Bool;  # visible of the value: the app shows the lane guide
+  # The road speed limit navcamd follows (navcamd.road_limit_choice): the v2 app while it reports, else the car navigation
+  # while no app is connected, kph rounded (a mph car navigation limit converted; its mph number survives the rounding); 0 none.
+  # The road speed limit profile and the road speed limit sync in card (kova_limitsync_1203) follow this value. UInt8 (the
+  # limits are 10-200) fits the free bits of the data section, so a message without it keeps its logged bytes.
+  selectedRoadLimitKph @22 :UInt8;
 
   struct Guide {
     valid @0 :Bool;

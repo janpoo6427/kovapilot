@@ -24,6 +24,8 @@ CURVE_SLOWDOWN_KEY = "cruise.curve_slowdown"
 NAV_TURN_SLOWDOWN_KEY = "cruise.nav_turn_slowdown"
 CAMERA_PROFILE_KEY = "navigation.speed_camera_profile"
 ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
+# kova_limitsync_1203 (janpoo 12/03 20:18): raise a lower cruise set speed to the road speed limit (card)
+ROAD_LIMIT_SYNC_KEY = "navigation.road_speed_limit_sync"
 SPEED_BUMP_PROFILE_KEY = "navigation.speed_bump_profile"
 CRUISE_SYNC_KEY = "cruise.accelerator_sync"
 CRUISE_SYNC_SHADOW_KEY = "cruise.accelerator_sync_stock_shadow"

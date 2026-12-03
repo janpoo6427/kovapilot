@@ -100,7 +100,12 @@ def test_kovalink_navigation_bytes_unchanged():
 
 
 def test_logged_kova_navigation_bytes():
-  states = {"capnp_v2": guided_state(), "capnp_none": NavCamera(None, session="s").navigation(SEC),
+  # kova_limitsync_1203 adds kovaNavigation.selectedRoadLimitKph (@22 since kova_limitsync2_1203; the road limit navcamd
+  # follows, here the app's 50): the bytes of everything else stay those pinned from kova_navlanefix_1203 on (LOGGED), and the
+  # new field is the only addition
+  guided = guided_state()
+  assert guided.pop("selectedRoadLimitKph") == 50.0
+  states = {"capnp_v2": guided, "capnp_none": NavCamera(None, session="s").navigation(SEC),
             "capnp_legacy": {"source": "kovaNaviLegacy", "lastReceivedMonoTime": SEC}}
   for name, state in states.items():
     data = capnp_bytes(state)

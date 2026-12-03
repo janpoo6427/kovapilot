@@ -17,7 +17,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, read_curve_slowdown
 from openpilot.kovapilot.config.kova_params import (CAMERA_PROFILE_KEY, CURVE_SLOWDOWN_KEY, KOVA_PARAMS_KEY, NAV_TURN_SLOWDOWN_KEY,
-                                                  ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
+                                                  ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
                                                   KovaParamsValidationError, load_bundled_catalog, validate_catalog)
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.longitudinal.curve_slowdown import DECEL_MPS2, JERK_MPS3, LATERAL_ACCEL_MPS2, CurveLimits
@@ -86,7 +86,8 @@ def test_bundles_draw_each_family_as_one_item():
       members.setdefault(setting["bundleId"], []).append(setting["key"])
       assert setting["groupId"] == bundles[setting["bundleId"]]["groupId"]
   assert members == {
-    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY],
+    # kova_limitsync_1203: the road speed limit sync sits next to the road speed limit profile
+    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY],
     "cruise.curve_slowdowns": [CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY],
   }
   assert bundles["navigation.speed_limits"]["title"]["ko"] == "내비 속도 제한"

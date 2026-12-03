@@ -64,6 +64,12 @@
       "reason": null
     },
     {
+      "id": "navigation.road_speed_limit_sync",
+      "name": "도로 제한 속도 동기화",
+      "state": "supported",
+      "reason": null
+    },
+    {
       "id": "navigation.speed_bump_profile",
       "name": "과속방지턱 감속 프로필",
       "state": "supported",

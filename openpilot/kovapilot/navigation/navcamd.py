@@ -27,7 +27,7 @@ from openpilot.kovapilot.navigation.kova_navi_udp import (APP_TIMEOUT_NS, DISCOV
                                                          SDI_TIMEOUT_NS, KovaNaviApp, EventTracker, advertisement, lan_peer)
 from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot, V2Receiver, received_within
 from openpilot.kovapilot.navigation.kova_navi_v2_server import V2Server
-from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
+from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker, valid_limit
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE, \
   VehicleCameraTracker, decode_hda_info_4a3, decode_navi_hu
 
@@ -58,6 +58,16 @@ def vehicle_navi_signal(CP) -> tuple[int, int] | None:
   return CanBusBase(CP, None).offset, NAVI_HU_ADDR
 
 
+def road_limit_choice(v2_live: bool, app_limit_kph: int, connected: bool, warning) -> float | None:
+  """The road speed limit followed: the v2 app while it reports, else the stock navigation while no app is connected
+  (carrot). The legacy UDP app carries no limit navcamd reads, so the stock one stays suppressed while it is connected."""
+  if v2_live:
+    return app_limit_kph or None
+  if connected:
+    return None
+  return warning.limit_kph if warning is not None and warning.limit_kph > 0 else None
+
+
 class NavCamera:
   def __init__(self, signal: tuple[int, int] | None, *, is_metric: bool = True, session: str | None = None,
                v2: V2Receiver | None = None, road_limit: bool = False, vehicle_cameras: bool = True):
@@ -85,6 +95,9 @@ class NavCamera:
     self.warning = None  # (mono ns, Warning)
     self.odo_m = 0.0
     self.last_speed: tuple[int, float] | None = None
+    # KOVA kova_limitsync_1203: the road limit of the last step (road_limit_choice), on every drive: the road speed limit
+    # profile below and the road speed limit sync in card (kovaNavigation.selectedRoadLimitKph) follow the same value
+    self.road_limit_kph: float | None = None
 
   def update_speed(self, now_ns: int, v_ego: float) -> None:
     if not 0.0 <= v_ego < 100.0:
@@ -142,20 +155,14 @@ class NavCamera:
     warning = self.warning[1] if self.warning is not None and 0 <= now_ns - self.warning[0] <= SIGNAL_TIMEOUT_NS else None
     # The car navigation reports road info: a road speed limit or a camera warning, within SIGNAL_TIMEOUT_NS.
     self.vehicle_valid = warning is not None and (warning.limit_kph > 0 or warning.camera)
+    self.road_limit_kph = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
     if not self.vehicle_cameras:
       warning = None
     # carrot uses the stock warning only while no navigation app is connected.
     self.vehicle.update(warning, now_ns, self.odo_m, suppressed=connected)
     events += self.vehicle.step(now_ns, self.odo_m)
-    # Road limit: the v2 app while it reports, else the stock navigation while no app is connected (carrot).
-    # The legacy UDP app carries no limit navcamd reads, so the stock one stays suppressed while it is connected.
     if self.road_limit is not None:
-      if self.v2_live:
-        road_limit = snapshot.road_limit_kph or None
-      elif connected:
-        road_limit = None
-      else:
-        road_limit = warning.limit_kph if warning is not None and warning.limit_kph > 0 else None
+      road_limit = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
       ego_mps = self.last_speed[1] if self.last_speed is not None else 0.0
       self.road_limit.update(road_limit, now_ns, self.odo_m, ego_mps)
       # Appended last: when a batch is full, cameras keep their place.
@@ -177,6 +184,9 @@ class NavCamera:
              "lastReceivedMonoTime": max(received) if received else 0}
     if self.vehicle_valid:
       state["vehicleNaviValid"] = True  # schema default false
+    limit = valid_limit(self.road_limit_kph)
+    if limit is not None:
+      state["selectedRoadLimitKph"] = round(limit)  # schema default 0: none; a valid limit is 10-200 (road_limit.valid_limit)
     if not self.v2_live:
       return state
     travelled = self.odo_m - self.guide_anchor[1] if self.guide_anchor is not None else 0.0
@@ -327,7 +337,8 @@ def main():
   profile = max(profiles.values(), default=0)
 
   # The stock navigation CAN gives camera warnings and the road limit, no speed bumps. It is read on every drive
-  # for kovaNavigation.vehicleNaviValid; its camera events only with a speed camera or road speed limit profile.
+  # for kovaNavigation.vehicleNaviValid and selectedRoadLimitKph; its camera events only with a speed camera or road speed
+  # limit profile.
   vehicle_cameras = bool(profiles.get(CAMERA_KIND) or profiles.get(ROAD_LIMIT_KIND))
   nav = NavCamera(vehicle_navi_signal(CP), is_metric=params.get_bool("IsMetric"), road_limit=bool(profiles.get(ROAD_LIMIT_KIND)),
                   vehicle_cameras=vehicle_cameras)

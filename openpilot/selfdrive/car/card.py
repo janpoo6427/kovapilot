@@ -12,6 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, read_road_limit_sync, road_limit_sync_supported
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
@@ -81,6 +82,9 @@ class Car:
   # __init__ keeps the earlier behaviour: the radar here, radarTracks on self.pm
   decode_radar: bool = True
   radar_pm: messaging.PubMaster | None = None
+  # KOVA kova_limitsync_1203: the road speed limit sync (navigation.road_speed_limit_sync); a Car made without __init__ has none
+  road_limit_sync: RoadLimitSyncBridge | None = None
+  road_limit_sync_mode: int = 0
 
   def __init__(self, CI=None, RI=None, decode_radar: bool | None = None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
@@ -199,9 +203,13 @@ class Car:
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(self.v_cruise_helper)
     self.resume_set_speed = ResumeSetSpeed()
+    # KOVA kova_limitsync_1203: the set speed follows the road speed limit (kovaNavigation from navcamd, read without
+    # waiting); only where KOVA owns the set speed. The setting is read with the others every 0.1 s, so it applies at once.
+    self.road_limit_sync = RoadLimitSyncBridge(self.v_cruise_helper) if road_limit_sync_supported(self.CP) else None
     # read every 0.1 s by params_thread: the catalog and the saved values again only when their files changed (kova_cpu50_1202)
     self.kova_params = CachedKovaValues(self.params)
     self._read_cruise_sync_settings(starting=True)
+    self._read_road_limit_sync()
     if not REPLAY:
       try:
         publish_applied_cruise_sync(self.cruise_sync_settings[0])
@@ -262,6 +270,7 @@ class Car:
     self.resume_set_speed.update(CS)
 
     self._update_cruise_accelerator_sync(CS, CC, can_rcv_valid, is_metric)
+    self._update_road_limit_sync(CS, CC, can_rcv_valid, is_metric)
 
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.planner_v_cruise_kph)
@@ -269,11 +278,15 @@ class Car:
 
     return CS, RD
 
+  def _cruise_inputs_valid(self, CS, can_rcv_valid: bool) -> bool:
+    """CAN, card and selfdrived as the set speed syncs need them: fresh, valid and no disable event."""
+    return (can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
+            self.sm.all_checks(['carControl', 'onroadEvents']) and
+            not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+
   def _update_cruise_accelerator_sync(self, CS, CC, can_rcv_valid: bool, is_metric: bool):
     enabled, stock_shadow, disengage_on_accelerator = self.cruise_sync_settings
-    inputs_valid = ((enabled or stock_shadow) and can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
-                    self.sm.all_checks(['carControl', 'onroadEvents']) and
-                    not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+    inputs_valid = (enabled or stock_shadow) and self._cruise_inputs_valid(CS, can_rcv_valid)
     stock_target_kph = self.cruise_accelerator_sync.update(
       CS, CC, inputs_valid=inputs_valid, cruise_engaged=CC.enabled and self.CC_prev.enabled,
       enabled=enabled, stock_shadow=stock_shadow, disengage_on_accelerator=disengage_on_accelerator, is_metric=is_metric,
@@ -282,6 +295,16 @@ class Car:
       cloudlog.event('cruise_accelerator_sync_stock_shadow', target_kph=stock_target_kph,
                      stock_set_kph=self.v_cruise_helper.v_cruise_kph,
                      stock_cluster_set_kph=self.v_cruise_helper.v_cruise_cluster_kph)
+
+  def _update_road_limit_sync(self, CS, CC, can_rcv_valid: bool, is_metric: bool):
+    if self.road_limit_sync is None:
+      return
+    mode = self.road_limit_sync_mode
+    now_ns = getattr(self, 'can_log_mono_time', 0) if REPLAY else time.monotonic_ns()
+    self.road_limit_sync.update(CS, CC, mode=mode, now_ns=now_ns,
+                                inputs_valid=bool(mode) and self._cruise_inputs_valid(CS, can_rcv_valid),
+                                engaging=CC.enabled and not self.CC_prev.enabled, start=self.resume_set_speed.last_start,
+                                held_buttons=self.cruise_accelerator_sync.held_buttons, is_metric=is_metric)
 
   def state_publish(self, CS: car.CarState, RD: structs.RadarDataT | None):
     """carState and carParams publish loop"""
@@ -346,6 +369,7 @@ class Car:
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       self._read_cruise_sync_settings()
+      self._read_road_limit_sync()
       self._update_stock_auto_cruise()
       time.sleep(0.1)
 
@@ -361,6 +385,9 @@ class Car:
     if not starting:
       enabled = self.cruise_sync_settings[0]
     self.cruise_sync_settings = enabled, stock_shadow, self.params.get_bool("DisengageOnAccelerator")
+
+  def _read_road_limit_sync(self):
+    self.road_limit_sync_mode = read_road_limit_sync(self.kova_params) if self.road_limit_sync is not None else 0
 
   def card_thread(self):
     e = threading.Event()

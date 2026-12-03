@@ -83,6 +83,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "power.auto_power_off_minutes": 1440, "display.onroad_screen_mode": 0,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
     "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+    "navigation.road_speed_limit_sync": 0,  # kova_limitsync_1203, default off
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -142,6 +143,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
     "steering.stock_hands_off_clear": 1, "steering.lane_centering": 0, "steering.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
       "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+      "navigation.road_speed_limit_sync": 0,
     },
   }
   assert backend.put_calls[0][2] is True
@@ -267,14 +269,15 @@ def test_janpoo_comma_settings_need_no_write():
             "display.onroad_brightness_mode": 0, "display.onroad_brightness_fixed": 95, "cruise.accelerator_sync": 1,
             "cruise.curve_slowdown": 1, "cruise.nav_turn_slowdown": 0, "cruise.accelerator_sync_stock_shadow": 1,
             "power.auto_power_off_minutes": 1440, "engagement.auto_cruise": 0, "cruise.lane_change_speed": 1}
-  # kova_lanemode2_1202 added steering.lane_centering, kova_clockimpl_1203 display.onroad_screen_mode (both default 0):
-  # that comma's store gets these keys once, nothing else
-  new_keys = {"steering.lane_centering", "display.onroad_screen_mode"}
+  # kova_lanemode2_1202 added steering.lane_centering, kova_clockimpl_1203 display.onroad_screen_mode, kova_limitsync_1203
+  # navigation.road_speed_limit_sync (all default 0): that comma's store gets these keys once, nothing else
+  new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync"}
   assert set(values) | new_keys == {setting["key"] for setting in load_bundled_catalog()["settings"]}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == 1
-  assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0}
+  assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
+                                    "navigation.road_speed_limit_sync": 0}
   writes = len(backend.put_calls)
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == writes
