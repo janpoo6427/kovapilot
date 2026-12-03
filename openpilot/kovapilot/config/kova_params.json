@@ -384,6 +384,28 @@
       "availability": "available"
     },
     {
+      "key": "display.onroad_screen_mode",
+      "groupId": "display",
+      "order": 90,
+      "type": "enum",
+      "defaultValue": 0,
+      "options": [0, 1],
+      "optionTitles": {
+        "0": {"ko": "주행", "en": "Driving"},
+        "1": {"ko": "시계", "en": "Clock"}
+      },
+      "title": {"ko": "주행 중 화면", "en": "Onroad screen"},
+      "description": {
+        "ko": "주행은 지금처럼 카메라 화면을 보여 줍니다. 시계는 카메라 화면과 그 위 표시(경로·설정 속도 등)를 그리지 않고 그 자리에 시계(24시간 시·분·초와 날짜)를 보여 주어 comma의 CPU를 아낍니다. 왼쪽의 핸들·운전자 감시·종방향 표시는 그대로입니다. 경고가 뜨는 동안에는 시계를 숨겼다가 경고가 사라지면 같은 자리에 다시 보여 주고, 길 안내 중에는 시계 대신 길 안내를 보여 줍니다. 시계는 comma의 시간대를 따릅니다. 차량 제어에는 영향을 주지 않습니다.",
+        "en": "Driving shows the camera view as before. Clock shows a clock (24 hour time with seconds and the date) where the camera view was, without the camera and its overlays (path, set speed and the like), which saves comma CPU. The steering wheel, driver monitoring and longitudinal icons on the left stay. While an alert is shown the clock is hidden and comes back in the same place, and route guidance replaces the clock while it is shown. The clock follows the comma's time zone. It does not affect vehicle control."
+      },
+      "access": "readWrite",
+      "risk": "display",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "display.onroad_brightness_mode",
       "groupId": "display",
       "order": 100,

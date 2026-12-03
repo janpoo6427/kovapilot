@@ -10,6 +10,7 @@ from openpilot.common.params import Params
 from openpilot.kovapilot.config.longitudinal_personality import FOUR_GAP_LEVELS, FOUR_LEVEL_CAR_PARAM, GAP_LEVELS, \
   get_longitudinal_personality
 from openpilot.kovapilot.display.brightness import DEFAULT_SETTINGS as DEFAULT_DISPLAY_BRIGHTNESS, load_display_brightness, onroad_brightness
+from openpilot.kovapilot.display.screen_mode import DEFAULT_SCREEN_MODE, load_screen_mode
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.lib.prime_state import PrimeState
@@ -123,6 +124,7 @@ class UIState:
     self.CP: car.CarParams | None = None
     self.light_sensor: float = -1.0
     self.display_brightness = DEFAULT_DISPLAY_BRIGHTNESS
+    self.screen_mode: int = DEFAULT_SCREEN_MODE  # display.onroad_screen_mode: 0 driving view, 1 clock
 
     self._params_thread: threading.Thread | None = None
 
@@ -282,6 +284,7 @@ class UIState:
     four = self.CP is not None and bool(self.CP.carFingerprint) and self.params.get(FOUR_LEVEL_CAR_PARAM) == self.CP.carFingerprint
     self.personality_levels_param = FOUR_GAP_LEVELS if four else GAP_LEVELS
     self.display_brightness = load_display_brightness(self.params)
+    self.screen_mode = load_screen_mode(self.params)
     self.navigation_enabled = self.params.get_bool("NavigationEnabled")
     self.nav_destination_set = self.params.get("NavDestination") is not None
     self.chestnut_active = self.params.get("ChestnutActive")

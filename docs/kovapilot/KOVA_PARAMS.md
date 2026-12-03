@@ -139,6 +139,21 @@ The launch and leaving a turn run while openpilot longitudinal is engaged (selfd
 - `fixed`: uses the screen brightness. Values below 30 % are produced by the dim overlay, not the backlight.
 - While an onroad alert is shown (`selfdriveState.alertSize != none`) the result is never dimmer than upstream auto (the auto cap is lifted for the alert). Offroad brightness, the sleep timeout and display power are unchanged. Onroad screen-off is intentionally not offered.
 
+## Display: onroad screen (clock)
+
+`display.onroad_screen_mode` (`주행 중 화면`, onroad screen) uses `0` for driving (the camera view, as before) and `1` for clock. It defaults to `0`, has `risk: display`, `applyPolicy: immediate` and `savePolicy: anytime`, so KovaLink may change it while driving (kova_clockimpl_1203, janpoo 2026-12-03).
+
+- The consumer is the comma 4 (mici) onroad page, `selfdrive/ui/mici/onroad/augmented_road_view.py` with `clock_view.py`; settings, clock text, placement and appearance live in `openpilot/kovapilot/display/screen_mode.py`. The UI reads it in its 5 Hz params thread with a tolerant reader: a missing or invalid value is `0`. Offroad, the home page and the comma 3X (tizi) UI are unchanged.
+- `1` draws the clock where the camera was (right of the side panel): `HH:MM:SS` in 24 hours in Inter Bold and `2026년 12월 3일 (목)` below it (digits in Inter Regular, Hangul from `assets/fonts/NotoSansCJKkr-Regular-clock.otf`, the 13 Hangul characters of Noto Sans CJK KR Regular 2.004 the clock writes; the bundled translation subset lacks 월 and 목). Digits sit in fixed width cells, so the line never shakes. Until the wall clock is set (`system_time_valid`) it shows `--:--:--` and `시간 확인 중`.
+- The camera frames are neither received nor drawn, nor the path, HUD (set speed, torque bar) and confidence ball; the VisionIPC clients stay connected, so `0` shows the camera again at once. camerad, modeld, driver monitoring, sounds and alerts are separate processes and keep running. The side panel (steering wheel engagement color, driver monitoring, longitudinal state) and the alerts stay; while an alert is drawn, fading out included, the clock is not drawn (and the camera is not shown for it) and keeps its place, so it comes back where it was once the alert is gone (janpoo 2026-12-03, ① B). While route guidance shows its panel, the panel replaces the clock (at the right edge, as in driving) and the camera stays off.
+- The clock uses the comma's local time (the OS time zone, `/etc/localtime`; timed sets the clock in UTC). `time.tzset()` runs about once a minute, so a changed time zone shows without restarting the UI.
+- Each time the clock appears (the onroad page shown, `0` to `1`, route guidance ending, the screen on again, a UI restart) the two line block takes a random place in the clock area, at least `CLOCK_MARGIN` (16 px) from every edge, centered on an axis it doesn't fit. While it stays on screen it moves again every 10 minutes (`CLOCK_REPLACE_INTERVAL`, janpoo 2026-12-03), at least 24 px away (8 picks, else it stays); hiding under an alert is not appearing anew, and a move that falls due under an alert shows in the first frame after it.
+- Brightness (`display.onroad_brightness_*`) works the same in both modes; it follows the road camera exposure, not the drawn image.
+
+## 화면: 주행 중 화면(시계)
+
+`display.onroad_screen_mode`는 `0` 주행(지금처럼 카메라 화면), `1` 시계이고 기본값은 `0`입니다. 주행 중에도 바로 바뀝니다(risk display, applyPolicy immediate). 시계는 카메라 자리에 24시간 `시:분:초`와 `2026년 12월 3일 (수)`를 그리고, 카메라 영상은 받지도 그리지도 않습니다(경로·설정 속도·토크 막대·신뢰 공도 안 그림). 왼쪽 판(핸들 색=인게이지, 운전자 감시, 종방향)과 경고는 그대로이며, 경고가 그려지는 동안(사라지는 중 포함)에는 시계를 그리지 않고 경고가 걷히면 같은 자리에 다시 그립니다(새로 뜬 것으로 치지 않음, 그사이 10분 옮김 때가 오면 걷힌 뒤 옮긴 자리에). 길 안내 판이 뜨는 동안에는 시계 대신 길 안내를 보여 줍니다. 시계는 comma의 시간대(`/etc/localtime`)를 따르고 1분마다 다시 읽습니다. 시계가 새로 뜰 때마다 가장자리에서 16 px 이상 떨어진 무작위 자리에 놓이고, 떠 있는 동안에는 10분마다 앞 자리에서 24 px 이상 떨어진 새 자리로 옮깁니다. 차량 제어에는 영향을 주지 않습니다.
+
 ## Power: automatic power off
 
 `power.auto_power_off_minutes` (`자동 전원 끄기`) is how long the comma stays on after the vehicle is switched off. Options are `0` (always on) and every 30 minutes from `30` to `1440` (24 hours), 49 values in total. The default is `1440`: the earlier fixed limit was 30 hours, and 24 hours is the closest listed value. The setting has `risk: behavior`, `applyPolicy: immediate` and `savePolicy: anytime`.

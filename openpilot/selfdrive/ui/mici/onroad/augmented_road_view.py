@@ -14,6 +14,8 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
+from openpilot.selfdrive.ui.mici.onroad.clock_view import ClockView
+from openpilot.kovapilot.display.screen_mode import SCREEN_MODE_CLOCK
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
@@ -179,6 +181,7 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._confidence_ball = ConfidenceBall()
+    self._clock_view = ClockView()
     self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, 255),
                                        alignment=TextAlignment.LEFT,
@@ -222,6 +225,10 @@ class AugmentedRoadView(CameraView):
       self._render_offroad_text(rl.Rectangle(self.rect.x + SIDE_PANEL_WIDTH, self.rect.y, self.rect.width - SIDE_PANEL_WIDTH, self.rect.height))
       self._hud_renderer.set_wheel_critical_icon(False)
       self._render_left_panel(False)
+      return
+
+    if ui_state.screen_mode == SCREEN_MODE_CLOCK:
+      self._render_clock()
       return
 
     self._switch_stream_if_needed(ui_state.sm)
@@ -286,6 +293,34 @@ class AugmentedRoadView(CameraView):
 
     self._bookmark_icon.render(self.rect)
 
+  def _render_clock(self):
+    # KOVA display.onroad_screen_mode 1 (kova_clockimpl_1203): a clock where the camera was. The side panel and the alerts
+    # stay and route guidance takes the clock's place. While an alert is drawn, fading out included, the clock is not drawn
+    # but keeps its place, so it comes back where it was (janpoo 12/03 15:55, ① B). The camera frames are neither
+    # received nor drawn (the VisionIPC clients stay for Driving), nor the path, HUD and confidence ball.
+    rl.draw_rectangle_rec(self.rect, rl.BLACK)
+    self._update_calibration()
+
+    alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
+    self._content_rect = rl.Rectangle(self.rect.x + SIDE_PANEL_WIDTH, self.rect.y, self.rect.width - SIDE_PANEL_WIDTH, self.rect.height)
+    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
+                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+
+    rl.begin_scissor_mode(int(self._content_rect.x), int(self._content_rect.y), int(self._content_rect.width), int(self._content_rect.height))
+    if alert_to_render is not None:
+      self._clock_view.hide_under_alert(self._content_rect)
+    elif not show_navigation:
+      self._clock_view.render(self._content_rect)
+    self._alert_renderer.render(self._content_rect)
+    rl.end_scissor_mode()
+
+    self._render_left_panel(False)
+    if show_navigation:
+      # the panel where it is in Driving, at the right edge
+      self._navigation.render(rl.Rectangle(self.rect.x + self.rect.width - PANEL_WIDTH, self.rect.y, PANEL_WIDTH, self.rect.height))
+    self._bookmark_icon.render(self.rect)
+
   def _render_offroad_text(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)
     if not self._offroad_sublabel.text:
@@ -319,6 +354,7 @@ class AugmentedRoadView(CameraView):
 
   def close(self):
     self._navigation.close()
+    self._clock_view.close()
     super().close()
 
   def _switch_stream_if_needed(self, sm):

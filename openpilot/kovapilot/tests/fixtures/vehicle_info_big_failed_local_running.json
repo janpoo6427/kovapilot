@@ -70,6 +70,12 @@
       "reason": null
     },
     {
+      "id": "display.onroad_screen_mode",
+      "name": "주행 중 화면",
+      "state": "supported",
+      "reason": null
+    },
+    {
       "id": "display.onroad_brightness_mode",
       "name": "주행 중 화면 밝기",
       "state": "supported",

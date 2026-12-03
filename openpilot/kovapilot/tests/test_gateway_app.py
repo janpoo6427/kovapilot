@@ -519,3 +519,30 @@ def test_corrupt_settings_are_unavailable_without_details():
       await test_case(client)
 
   asyncio.run(run_test())
+
+
+def test_onroad_screen_mode_switches_while_driving():
+  # kova_clockimpl_1203 (janpoo 12/03 14:11): KovaLink switches the onroad screen Driving 0 <-> Clock 1 while driving
+  key = "display.onroad_screen_mode"
+
+  async def check(client):
+    async with client.get("/v1/kova-params") as response:
+      item = next(s for s in (await response.json())["settings"] if s["key"] == key)
+    assert (item["value"], item["defaultValue"], item["options"], item["access"]) == (0, 0, [0, 1], "readWrite")
+    assert item["optionTitles"] == {"0": {"ko": "주행", "en": "Driving"}, "1": {"ko": "시계", "en": "Clock"}}
+    for revision, value in enumerate((1, 0, 1, 0)):
+      async with client.post("/v1/kova-params/update", json={"key": key, "value": value, "expectedRevision": revision}) as response:
+        assert response.status == 200
+        document = await response.json()
+      item = next(s for s in document["settings"] if s["key"] == key)
+      assert document["revision"] == revision + 1
+      assert type(item["value"]) is int and item["value"] == value
+      assert item["applyStatus"] == "available" and "appliedValue" not in item
+    for bad in (2, -1, True, "1", 1.0):
+      async with client.post("/v1/kova-params/update", json={"key": key, "value": bad, "expectedRevision": 4}) as response:
+        assert response.status == 400
+    async with client.get("/v1/kova-params") as response:
+      document = await response.json()
+    assert document["revision"] == 4 and next(s for s in document["settings"] if s["key"] == key)["value"] == 0
+
+  asyncio.run(_with_client(check, is_offroad=False))
