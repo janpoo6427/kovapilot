@@ -23,6 +23,19 @@ def _catalog_stamp() -> tuple[int, int, int] | None:
   return st.st_ino, st.st_mtime_ns, st.st_size
 
 
+def saved_stamp(params: Any) -> tuple[int, int, int] | None:
+  """(inode, mtime, size) of the saved KovaParams file, None when unknown: a process that reads a setting again while
+  driving looks at this first and reads only when it changed (kova_settingsapply_1203 B)."""
+  get_path = getattr(params, "get_param_path", None)
+  if get_path is None:
+    return None
+  try:
+    st = os.stat(get_path(KOVA_PARAMS_KEY))
+  except (OSError, TypeError, ValueError):
+    return None
+  return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 class CachedKovaValues:
   def __init__(self, params: Any) -> None:
     self._params = params

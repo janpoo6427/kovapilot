@@ -22,7 +22,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
-                                                      read_profiles)
+                                                      LiveProfiles, read_profiles)
 from openpilot.kovapilot.navigation.kova_navi_udp import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
                                                          SDI_TIMEOUT_NS, KovaNaviApp, EventTracker, advertisement, lan_peer)
 from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot, V2Receiver, received_within
@@ -335,6 +335,9 @@ def main():
   # road speed limit profile; the guidance (kovaNavigation) is published on every drive.
   profiles = read_profiles(params) if CP.openpilotLongitudinalControl and not CP.dashcamOnly else {}
   profile = max(profiles.values(), default=0)
+  # KOVA kova_settingsapply_1203 B: a profile turned on while driving gets its inputs from then on; one turned off keeps
+  # them until the next start (plannerd drops that kind once its point is finished, camera_runtime.profile_switches)
+  live_profiles = LiveProfiles(params, profiles) if CP.openpilotLongitudinalControl and not CP.dashcamOnly else None
 
   # The stock navigation CAN gives camera warnings and the road limit, no speed bumps. It is read on every drive
   # for kovaNavigation.vehicleNaviValid and selectedRoadLimitKph; its camera events only with a speed camera or road speed
@@ -366,6 +369,13 @@ def main():
       for event in messaging.drain_sock(can_sock):
         nav.handle_can(event)
     now_ns = time.monotonic_ns()
+    if live_profiles is not None and (changed := live_profiles.poll(now_ns)) is not None:
+      profile = max(profile, max(changed.values(), default=0))
+      if changed.get(CAMERA_KIND) or changed.get(ROAD_LIMIT_KIND):
+        nav.vehicle_cameras = True
+      if changed.get(ROAD_LIMIT_KIND) and nav.road_limit is None:
+        nav.road_limit = RoadLimitTracker(None)
+      cloudlog.info("navcamd: profiles %s while driving", changed)
     network.refresh(now_ns)
     for data, address in network.receive():
       nav.receive(data, address, now_ns, network.interface.network if network.interface is not None else None)

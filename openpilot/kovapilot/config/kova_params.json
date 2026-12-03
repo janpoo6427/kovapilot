@@ -338,12 +338,12 @@
       "defaultValue": 0,
       "title": {"ko": "카메라 감속 프로필", "en": "Speed camera profile"},
       "description": {
-        "ko": "카메라 목표속도 도달 지점과 통과 후 복귀 성향을 설정합니다.",
-        "en": "Selects where to reach the camera target speed and how quickly to resume after passing."
+        "ko": "카메라 목표속도 도달 지점과 통과 후 복귀 성향을 설정합니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
+        "en": "Selects where to reach the camera target speed and how quickly to resume after passing. Applies at once, also while driving (after the point that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",
-      "applyPolicy": "offroad",
+      "applyPolicy": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
     },
@@ -367,12 +367,12 @@
       "defaultValue": 0,
       "title": {"ko": "도로 제한속도 프로필", "en": "Road speed limit profile"},
       "description": {
-        "ko": "도로 제한속도가 크루즈 설정속도보다 낮으면 그 속도로 줄이고, 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다.",
-        "en": "Slows to the road speed limit when it is below your cruise set speed and selects how quickly to resume when the limit rises or ends. Uses the current limit from the stock navigation or the connected navigation app (TMAP)."
+        "ko": "도로 제한속도가 크루즈 설정속도보다 낮으면 그 속도로 줄이고, 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
+        "en": "Slows to the road speed limit when it is below your cruise set speed and selects how quickly to resume when the limit rises or ends. Uses the current limit from the stock navigation or the connected navigation app (TMAP). Applies at once, also while driving (after the point that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",
-      "applyPolicy": "offroad",
+      "applyPolicy": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
     },
@@ -425,12 +425,12 @@
       "defaultValue": 0,
       "title": {"ko": "과속방지턱 감속 프로필", "en": "Speed bump profile"},
       "description": {
-        "ko": "과속방지턱 앞 35km/h 도달 지점과 지난 뒤 복귀 성향을 설정합니다. 연결된 내비 앱(TMAP) 안내만 쓰고 고속도로에서는 쓰지 않습니다.",
-        "en": "Selects where to reach 35 km/h before a speed bump and how quickly to resume after it. Uses guidance from the connected navigation app (TMAP) only, not on motorways."
+        "ko": "과속방지턱 앞 35km/h 도달 지점과 지난 뒤 복귀 성향을 설정합니다. 연결된 내비 앱(TMAP) 안내만 쓰고 고속도로에서는 쓰지 않습니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
+        "en": "Selects where to reach 35 km/h before a speed bump and how quickly to resume after it. Uses guidance from the connected navigation app (TMAP) only, not on motorways. Applies at once, also while driving (after the point that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",
-      "applyPolicy": "offroad",
+      "applyPolicy": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
     },

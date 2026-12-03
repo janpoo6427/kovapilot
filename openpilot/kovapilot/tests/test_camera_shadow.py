@@ -153,7 +153,8 @@ class TestCameraShadow(unittest.TestCase):
     store = KovaParamsStore(backend)
     document = store.update(CAMERA_PROFILE_KEY, 2, 0, is_offroad=False)
     setting = next(item for item in document["settings"] if item["key"] == CAMERA_PROFILE_KEY)
-    self.assertEqual(setting["applyPolicy"], "offroad")
+    # kova_settingsapply_1203 B (janpoo 12/03 21:50): applies while driving, after the point that slows the car now
+    self.assertEqual(setting["applyPolicy"], "immediate")
     self.assertEqual(setting["optionTitles"]["2"]["ko"], "균형")
     self.assertEqual(setting["value"], 2)
     self.assertEqual(document["revision"], 1)

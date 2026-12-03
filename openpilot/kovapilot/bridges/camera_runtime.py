@@ -4,6 +4,7 @@ from math import isfinite
 from openpilot.kovapilot.bridges.camera_shadow import CameraShadow
 from openpilot.kovapilot.config.kova_params import (KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend, ROAD_LIMIT_PROFILE_KEY,
                                                    SPEED_BUMP_PROFILE_KEY)
+from openpilot.kovapilot.config.kova_params_cache import saved_stamp
 from openpilot.kovapilot.navigation.camera_input import CameraInput, MAX_CAMERA_AGE_NS
 from openpilot.kovapilot.navigation.camera_profile import CAMERA_PROFILE_KEY, PROFILE_ACCEL_MPS2, PROFILE_JERK_MPS3
 
@@ -35,6 +36,46 @@ def read_camera_profile(params) -> int:
 def read_profiles(params) -> dict[str, int]:
   """Profile of every kovaCameraEvents kind, 0 when off or unreadable."""
   return {kind: read_profile(params, key) for kind, key in PROFILE_KEYS.items()}
+
+
+# KOVA kova_settingsapply_1203 B (janpoo 2026-12-03 21:50 "주행 중에 바로 바꿔도 되는 건 그렇게 해"): the profiles are read again
+# while driving, until then once at the plannerd / navcamd start
+PROFILE_POLL_NS = 1_000_000_000
+
+
+class LiveProfiles:
+  """The profiles read again while driving: every PROFILE_POLL_NS one stat of the saved KovaParams file, and read_profiles
+  only when it changed."""
+
+  def __init__(self, params, profiles: dict[str, int], poll_ns: int = PROFILE_POLL_NS):
+    self.params = params
+    self.profiles = dict(profiles)
+    self.poll_ns = poll_ns
+    self.next_ns = 0
+    self.stamp = saved_stamp(params)
+    self.reads = 0
+
+  def poll(self, now_ns: int) -> dict[str, int] | None:
+    """The profiles when they changed since the last ones returned (or read at the start), None otherwise."""
+    if now_ns < self.next_ns:
+      return None
+    self.next_ns = now_ns + self.poll_ns
+    stamp = saved_stamp(self.params)
+    if stamp is not None and stamp == self.stamp:
+      return None
+    self.stamp = stamp
+    self.reads += 1
+    profiles = read_profiles(self.params)
+    if profiles == self.profiles:
+      return None
+    self.profiles = profiles
+    return dict(profiles)
+
+
+def profile_switches(pending: dict[str, int], caps: dict[str, float | None]) -> dict[str, int]:
+  """The pending profile changes to apply now: the kinds whose runtime does not limit the speed this frame. A camera, bump
+  or road limit point slowing the car now (and its way back up) keeps the old profile until it is finished."""
+  return {kind: profile for kind, profile in pending.items() if caps.get(kind) is None}
 
 
 def camera_event_kind(source: str, event_id: str) -> str:

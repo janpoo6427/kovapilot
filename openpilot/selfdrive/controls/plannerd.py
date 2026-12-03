@@ -8,8 +8,8 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND,
-                                                      ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, camera_cruise_speed,
-                                                      read_profiles)
+                                                      ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, LiveProfiles,
+                                                      camera_cruise_speed, profile_switches, read_profiles)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
@@ -62,7 +62,11 @@ def main():
   road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})
   bump = speed_runtime(BUMP_KIND, None)
   speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
-  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if speed_runtimes else None
+  # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
+  # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)
+  live_profiles = LiveProfiles(params, profiles) if longitudinal_supported else None
+  pending_profiles: dict[str, int] = {}
+  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if longitudinal_supported else None
   curve_supported = longitudinal_supported and isfinite(delay) and delay >= 0.0
   curve_preference = CurveSlowdownPreference(params) if curve_supported else None
   curve = None
@@ -165,6 +169,22 @@ def main():
                                   road_limit_recovery=road_limit is not None and road_limit.cap_recovery,
                                   bump_recovery=bump is not None and bump.cap_recovery)
       longitudinal_planner.publish(sm, pm)
+      if live_profiles is not None:
+        if (changed := live_profiles.poll(now_ns)) is not None:
+          pending_profiles = {kind: value for kind, value in changed.items() if value != profiles.get(kind, 0)}
+        ready = profile_switches(pending_profiles, {CAMERA_KIND: camera_cap, ROAD_LIMIT_KIND: road_limit_cap, BUMP_KIND: bump_cap})
+        if ready:
+          for kind, value in ready.items():
+            profiles[kind] = value
+            del pending_profiles[kind]
+          if CAMERA_KIND in ready:
+            camera = speed_runtime(CAMERA_KIND, {VEHICLE_SOURCE: STOCK_NAVI_DECEL_MPS2})
+          if ROAD_LIMIT_KIND in ready:
+            road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})
+          if BUMP_KIND in ready:
+            bump = speed_runtime(BUMP_KIND, None)
+          speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
+          cloudlog.event("plannerd_profiles", profiles=dict(profiles))
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])
       msg = messaging.new_message('driverAssistance')
