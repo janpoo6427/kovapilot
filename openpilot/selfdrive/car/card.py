@@ -24,6 +24,7 @@ from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_cl
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
+from openpilot.kovapilot.vehicle.lane_change_prompt import apply_lane_change_prompt, read_lane_change_prompt_mode
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
@@ -163,6 +164,9 @@ class Car:
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
+    # stock 'press OK to enable lane change assist' prompt cleared by panda only with the automatic lane change
+    # (steering.lane_change_mode 2) panda flag, also chosen once per session (kova_lcflag_1203)
+    apply_lane_change_prompt(self.CP, read_lane_change_prompt_mode(self.params))
 
     if self.CP.secOcRequired:
       # Copy user key if available
