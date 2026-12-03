@@ -5,7 +5,9 @@ test_lane_camera_release.py. Synthetic frames only (no car video)."""
 import hashlib
 import json
 import multiprocessing
+import os
 import sys
+import time
 import types
 import zipfile
 from pathlib import Path
@@ -342,6 +344,37 @@ def test_frames_sooner_than_the_interval_are_skipped_and_fields_filled():
   assert (first.leftDashedCount, first.rightDashedCount) == (1, 0)
   assert (last.leftDashedCount, last.rightDashedCount) == (min(len(pm.sent), 255), 0)
   assert engine.calls[0] == ((1208, 1928), 1928, 1208)  # the Y plane only, visible width (stride 2048 cut off)
+
+
+# ---- the real road camera stream (msgq VisionIpc), synthetic frames
+def test_road_camera_client_is_the_modeld_road_stream():
+  # carrot VISION_STREAM_ROAD is stream 0, the road camera modeld reads; kovapilot names it VISION_STREAM_NARROW_ROAD
+  from openpilot.cereal.visionipc import VisionStreamType
+  client = laned.road_camera_client()
+  assert int(VisionStreamType.VISION_STREAM_NARROW_ROAD) == 0
+  assert not client.connect(False)  # no camerad here: not connected, no error
+
+
+def test_real_visionipc_frames_reach_the_loop():
+  from msgq.visionipc import VisionIpcClient, VisionIpcServer
+  from openpilot.cereal.visionipc import VisionStreamType
+  name, stream = f"kovalaned_test_{os.getpid()}", VisionStreamType.VISION_STREAM_NARROW_ROAD
+  width, height, stride = 1928, 1208, 2048
+  size = stride * height * 3 // 2
+  server = VisionIpcServer(name)
+  server.create_buffers_with_sizes(stream, 4, width, height, size, stride, stride * height)
+  server.start_listener()
+  client = VisionIpcClient(name, stream, True)
+  assert client.connect(True)
+  pm, engine, clock = FakePM(), FakeEngine(), Clock()
+  quiet = laned._Log(SimpleNamespace(error=lambda t: None))
+  for k in range(3):
+    server.send(stream, np.full(size, 10 * k, np.uint8).tobytes(), 100 + k, (5 + k) * SEC, (5 + k) * SEC + 20_000_000)
+    clock.t += 0.5
+    laned.camera_loop(pm, engine, lambda: client, quiet, clock=clock, sleep=lambda s: time.sleep(0.002), steps=100)
+  lines = [m.kovaLaneLine for m in pm.sent]
+  assert [(line.frameId, line.timestampSof) for line in lines] == [(100, 5 * SEC), (101, 6 * SEC), (102, 7 * SEC)]
+  assert [c[0] for c in engine.calls] == [(height, width)] * 3  # the visible Y plane of the padded buffer
 
 
 def test_a_camera_error_does_not_end_the_loop():

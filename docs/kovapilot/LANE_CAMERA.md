@@ -38,7 +38,8 @@ once a second) and modeld reads the setting every second (`AutoLaneChange.poll_s
 carrot `selfdrive/carrot/xiaoge/v_asm_server.py` `run_road_camera` / `create_server` (2c380c9b), same timing, cores and
 threads:
 
-- VisionIpc road camera (`VISION_STREAM_ROAD`, conflated), `recv(timeout_ms=0)` and a 5 ms sleep without a frame.
+- VisionIpc road camera (`VISION_STREAM_NARROW_ROAD`, stream 0, the one modeld reads = carrot `VISION_STREAM_ROAD`; conflated),
+  `recv(timeout_ms=0)` and a 5 ms sleep without a frame.
 - The Y plane only; one result every 0.4 s, frames that come sooner are skipped (a slower model makes the interval grow).
 - `lane_inference.py` (carrot, unchanged): the centre square of the frame (1928x1208 on the comma: 1208x1208; qcamera
   526x330: 330x330) to 416, `lane.onnx` with `cv2.dnn`, NMS, nearest line on each side.
@@ -72,8 +73,9 @@ blinker side was lifted this frame), `wouldRelease` (1: it would have been; the 
 blinker side is `modelV2.meta.laneChangeDirection` / `carState`. `procLog` has the CPU of `kovalaned`.
 
 ## After a drive / 주행 뒤 셀 것
-- kovaLaneLine per second (2.5 expected), the share of valid results and of no candidate; when `kovalaned` started
-  (managerState) and whether it restarted; no managerState gap when it started.
+- kovaLaneLine per second: about 2.2-2.5 (results 0.40 or 0.45 s apart: a 20 Hz frame is taken when 0.4 s have passed
+  since the last taken one, carrot's check; the worker smoke run measured 2.31), the share of valid results and of no
+  candidate; when `kovalaned` started (managerState) and whether it restarted; no managerState gap when it started.
 - `inferenceMs` and `threadCpuMs`: median, 95 % and max. `procLog` CPU of kovalaned; modeld, controlsd, camerad, encoderd,
   loggerd CPU and `deviceState` core use / temperature against a drive with the setting 0.
 - `modelV2.frameDropPerc` and controlsd lag against a drive with the setting 0.
@@ -89,7 +91,8 @@ Proposed from the plan (kova_laneguard_1203 PLAN 8); not tuned on a car.
 - kovalaned CPU on average above **50 % of one core**, or cores 0-3 use more than **20 %p** above a setting-0 drive → 0.
 - modeld `frameDropPerc` or controlsd lag higher than on a setting-0 drive, or a managerState gap when kovalaned starts
   (the carrot C3X case) → **0 at once**, then look for the cause.
-- Fewer than **2.25 results per second** (90 % of 2.5) → 1.
+- Fewer than **2.0 results per second** (90 % of the 2.2-2.5 the 0.4 s check gives at 20 Hz; the plan had 2.25 = 90 % of
+  2.5, set lower on 12/04 after the worker smoke run measured 2.31) → 1.
 - R held with the camera side lane seen at a yellow centre line or a real outermost lane even once → 1, and plan again.
   (In the recorded drives used for the plan: 0 times; the 2 solid-line moments had no camera side lane, so the existing
   camera block held.)

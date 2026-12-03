@@ -5,7 +5,8 @@ kova_laneguardfix_1203; janpoo 2026-12-03 23:09 'carrot 방식', 23:42 record an
 carrot's road camera lane loop (selfdrive/carrot/xiaoge/v_asm_server.py VASMService.run_road_camera and create_server,
 2c380c9b) with the same timing, cores and threads:
 
-  * VisionIpc road camera (VISION_STREAM_ROAD, conflated), recv(timeout_ms=0) and a 5 ms sleep when there is no frame
+  * VisionIpc road camera (kovapilot VISION_STREAM_NARROW_ROAD = carrot VISION_STREAM_ROAD, stream 0, conflated),
+    recv(timeout_ms=0) and a 5 ms sleep when there is no frame
     (VisionIPC recv holds the GIL while waiting, carrot CAMERA_POLL_INTERVAL_SECONDS)
   * the Y plane only, every LANE_INTERVAL_S (0.4 s, carrot OnnxLaneIntervalMs 400): frames that come sooner are skipped,
     and with a slower model the interval grows (one frame at a time, the newest)
@@ -176,8 +177,11 @@ def camera_loop(pm, engine, client_factory, log: _Log, clock=time.monotonic, sle
 
 
 def road_camera_client():
-  from msgq.visionipc import VisionIpcClient, VisionStreamType
-  return VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+  # carrot: msgq VisionStreamType.VISION_STREAM_ROAD; kovapilot keeps the stream enum in openpilot.cereal.visionipc, where
+  # the same road camera stream (0, the one modeld reads) is VISION_STREAM_NARROW_ROAD (kova_laneguardfix_1203 fix)
+  from msgq.visionipc import VisionIpcClient
+  from openpilot.cereal.visionipc import VisionStreamType
+  return VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
 
 
 def set_cores() -> None:
