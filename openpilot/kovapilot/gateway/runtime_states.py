@@ -28,6 +28,7 @@ TITLES = {
   "steering.stock_hda_road_override": ("순정 HDA", "Stock HDA"),
   "steering.stock_hands_off_clear": ("손 놓음 경고 끄기", "Hands-off warning off"),
   "steering.lane_centering": ("가운데 보정", "Lane centering"),
+  "steering.lane_camera_nav_edge": ("차선 카메라", "Lane camera"),  # kova_laneguardfix_1203
   "steering.lane_change_mode": ("차선 변경", "Lane change"),
   "steering.auto_blinker": ("방향지시등", "Turn signal"),
   AUTO_CRUISE_KEY: ("자동 크루즈", "Automatic cruise"),
@@ -52,6 +53,7 @@ OFF_VALUES = {
   "steering.lane_change_mode": 0, "steering.auto_blinker": 0, "navigation.speed_camera_profile": 0,
   "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "navigation.road_speed_limit_sync": 0,
   "power.auto_power_off_minutes": 0,  # 0 = 항상 켜둠: never powers off
+  "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: 0 off, 1 record only, 2 allow when dashed
 }
 WAITING_APPLY_STATES = ("pendingRestart", "awaitingStart", "pendingParked", "applying", "awaitingLongitudinal")
 

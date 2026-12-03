@@ -634,6 +634,21 @@ def test_kova_lane_line_message():
   assert ordinals == {"kovaNavigation": 155, "kovaLaneLine": 156}
 
 
+def test_link_row_is_off_at_0():
+  # KovaLink runtime row (gateway runtime_states.py): 0 is 'off', 1 and 2 are on; a car without the blind-spot monitor
+  # shows unsupported (the dependency), as the lane change setting
+  from openpilot.kovapilot.gateway import runtime_states
+  setting = next(s for s in load_bundled_catalog()["settings"] if s["key"] == lc.LANE_CAMERA_KEY)
+  met = [{**d, "state": "met"} for d in setting["dependencies"]]
+  base = {**setting, "availability": "available", "applyStatus": "available", "dependencies": met, "applyState": "none"}
+  assert [runtime_states.row_state({**base, "value": v, "appliedValue": v}) for v in (0, 1, 2)] == ["off", "active", "active"]
+  missing = [{**d, "state": "unsupported"} for d in setting["dependencies"]]
+  assert runtime_states.row_state({**base, "value": 2, "dependencies": missing}) == "unsupported"
+  rows = [dict(base, value=0)]
+  runtime_states.add_runtime_states(rows)
+  assert rows[0]["runtimeStates"] == [{"title": {"ko": "차선 카메라", "en": "Lane camera"}, "state": "off"}]
+
+
 def test_catalog_json_stays_valid():
   catalog = json.loads((REPO / "openpilot/kovapilot/config/kova_params.json").read_text(encoding="utf-8"))
   keys = [s["key"] for s in catalog["settings"]]
