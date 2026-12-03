@@ -1,5 +1,8 @@
 """KOVA automatic turn signal (steering.auto_blinker, kovapilot/navigation/nav_blinker.py) and the outermost-lane block of
-the automatic lane change (kovapilot/lateral/auto_lane_change.py, navigation lane position)."""
+the automatic lane change (kovapilot/lateral/auto_lane_change.py, navigation lane position). The 2026-12-03 turn changes
+(turn and ramp codes, the start distance by speed, stopped at a light, the heading for turned) are in
+test_auto_blinker_turns.py."""
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -36,14 +39,19 @@ class SM(dict):
 
 
 class World:
-  """NavBlinker at the model rate. The car lamp follows the request; the driver's stalk, steering and gear are set here."""
+  """NavBlinker at the model rate. The car lamp follows the request; the driver's stalk, steering and gear are set here.
+  60 km/h: a turn comes on within TURN_START_DISTANCE_M as at any speed before 2026-12-03 (now about 7 s ahead, 100 m at
+  60 km/h). The heading (carControl.orientationNED, NED yaw: right raises it) turns by yaw_rate rad/s."""
 
   def __init__(self, mode=MODE_TURN, supported=True):
     self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=supported), mode=mode)
-    self.cs = SimpleNamespace(vEgo=10.0, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False, rightBlinkerStalk=False,
-                              blinkerStalkFresh=True, steeringPressed=False, steeringTorque=0.0, steeringAngleDeg=0.0,
-                              gearShifter="drive", buttonEvents=[], cruiseState=SimpleNamespace(available=True))
-    self.cc = SimpleNamespace(enabled=True, latActive=True)
+    self.cs = SimpleNamespace(vEgo=60 / 3.6, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False,
+                              rightBlinkerStalk=False, blinkerStalkFresh=True, steeringPressed=False, steeringTorque=0.0,
+                              steeringAngleDeg=0.0, gearShifter="drive", buttonEvents=[], cruiseState=SimpleNamespace(available=True),
+                              standstill=False, steerFaultTemporary=False, steerFaultPermanent=False)
+    self.cc = SimpleNamespace(enabled=True, latActive=True, orientationNED=[0.0, 0.0, 0.0])
+    self.ss = SimpleNamespace(active=True, alwaysOnLateralDriverOff=False, alwaysOnLateralActive=False)
+    self.yaw, self.yaw_rate, self.pose = 0.0, 0.0, True  # pose False: controlsd has no calibrated pose yet
     self.nav = navigation()
     self.nav_ns = 0
     self.now = 10 * SEC
@@ -59,7 +67,10 @@ class World:
         # the guide distance follows wheel distance between reports (navcamd)
         if self.nav.current.valid and self.nav.current.distanceM > 0:
           self.nav.current.distanceM = max(0.0, self.nav.current.distanceM - self.cs.vEgo * DT_MDL)
-      sm = SM({"carState": self.cs, "carControl": self.cc, "kovaNavigation": self.nav}, {"kovaNavigation": self.nav_ns})
+      self.yaw = math.remainder(self.yaw + self.yaw_rate * DT_MDL, 2 * math.pi)
+      self.cc.orientationNED = [0.0, 0.0, self.yaw] if self.pose else []
+      sm = SM({"carState": self.cs, "carControl": self.cc, "selfdriveState": self.ss, "kovaNavigation": self.nav},
+              {"kovaNavigation": self.nav_ns})
       self.signal = self.nb.update(sm, self.now, self.lc_state, self.lc_dir)
       if self.lamp:
         self.cs.leftBlinker, self.cs.rightBlinker = self.signal == TS.left, self.signal == TS.right
@@ -78,7 +89,9 @@ def test_catalog_and_rename():
   settings = {s["key"]: s for s in load_bundled_catalog()["settings"]}
   setting = settings["steering.auto_blinker"]
   assert (setting["groupId"], setting["options"], setting["defaultValue"], setting["applyPolicy"]) == ("steering", [0, 1, 2], 0, "restart")
-  assert [setting["optionTitles"][str(i)]["ko"] for i in range(3)] == ["끔", "내비 회전·분기", "내비 회전·분기 + 차선 변경"]
+  assert [setting["optionTitles"][str(i)]["ko"] for i in range(3)] == ["끔", "내비 회전·진출입 램프", "내비 회전·진출입 램프 + 차선 변경"]
+  assert [setting["optionTitles"][str(i)]["en"] for i in range(3)] == ["Off", "Navigation turns and ramps",
+                                                                     "Navigation turns, ramps and lane changes"]
   assert "navigation.auto_blinker" not in settings and "navigation.auto_blinker" in RETIRED_KEYS
 
 
@@ -123,11 +136,11 @@ def test_panda_flag_only_with_the_setting_on_a_capable_car():
     assert not session_supported(CP) and not apply_auto_blinker(CP, MODE_TURN)
 
 
-# ---- navigation turns and forks
+# ---- navigation turns and ramps
 def test_turn_signal_within_100m_then_off_30m_past():
-  w = World()
+  w = World()  # 60 km/h: within 100 m
   w.nav = navigation(12, 200.0)
-  assert w.until(TURN_START_DISTANCE_M + 0.5) == TS.none
+  assert w.until(TURN_START_DISTANCE_M + 0.9) == TS.none  # a 60 km/h frame is 0.83 m
   assert w.step() == TS.left  # within 100 m
   w.until(0.0)
   assert w.signal == TS.left
@@ -144,22 +157,27 @@ def test_turn_signal_off_when_the_wheel_is_back_after_the_turn():
   w = World()
   w.nav = navigation(13, 80.0)  # right turn
   assert w.step() == TS.right
+  w.cs.vEgo = 20 / 3.6
   w.until(5.0)
   w.cs.steeringAngleDeg = -90.0  # turning right (left positive)
-  assert w.step(10) == TS.right
+  w.yaw_rate = math.radians(45.0)  # the car turns right (NED yaw up), 2026-12-03: turned needs the heading too
+  assert w.step(20) == TS.right
+  w.yaw_rate = 0.0
   w.cs.steeringAngleDeg = -25.0
   assert w.step() == TS.right
   w.cs.steeringAngleDeg = -15.0  # back within 20 degrees
   assert w.step() == TS.none
+  assert w.nb.stop_reason == "turned"
 
 
-def test_forks_exits_and_turn_codes():
-  for code, side in ((12, TS.left), (16, TS.left), (13, TS.right), (19, TS.right), (101, TS.right), (7, TS.left), (6, TS.right),
-                     (118, TS.left), (124, TS.right)):
+def test_ramps_turns_and_codes_that_do_not_light():
+  # 2026-12-03 (janpoo 16:41): Y forks, 'direction' and beside an underpass / overpass are no longer lit, 18 is
+  for code, side in ((12, TS.left), (16, TS.left), (17, TS.left), (13, TS.right), (19, TS.right), (18, TS.right),
+                     (101, TS.right), (102, TS.left)):
     w = World()
     w.nav = navigation(code, 90.0)
     assert w.step() == side, code
-  for code in (14, 201, 51, 131, -1):  # U-turn, arrival, notices, rotaries: nothing
+  for code in (6, 7, 117, 118, 123, 124, 14, 201, 51, 131, -1):  # forks passed straight, U-turn, arrival, notices, rotaries
     w = World()
     w.nav = navigation(code, 90.0)
     assert w.step(5) == TS.none, code

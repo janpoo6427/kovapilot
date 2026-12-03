@@ -1,12 +1,19 @@
-"""KOVA automatic turn signal (steering.auto_blinker): 0 off, 1 navigation turns and forks, 2 that and lane changes.
+"""KOVA automatic turn signal (steering.auto_blinker): 0 off, 1 navigation turns and ramps, 2 that and lane changes.
 
-1 (navigation turns and forks): when the carrot-compatible navigation app (WebSocket v2, kovaNavigation from navcamd)
-guides a left or right turn, a fork or an exit (TMAP turn codes as carrot carrot_serv._update_tbt, TURN_TYPES), the turn
-signal on that side comes on within TURN_START_DISTANCE_M of the guide point (janpoo 2026-11-30 10:27: 100 m) and goes off
-once the wheel came back within TURN_DONE_ANGLE_DEG after turning that way (TURN_STEERED_ANGLE_DEG, carrot
-blink_turn_journey) or TURNED_PAST_DISTANCE_M past the point (wheel distance since the last guide report). It comes on also
-in the outermost lane (janpoo 10:57): the outermost-lane block (kovapilot/lateral/auto_lane_change.py) stops only an
-automatic lane change, never this turn signal, and this turn signal never starts a lane change (driver_blinkers below).
+1 (navigation turns and ramps): when the carrot-compatible navigation app (WebSocket v2, kovaNavigation from navcamd)
+guides a turn or a ramp (TMAP turn codes as carrot carrot_serv._update_tbt; janpoo 2026-12-03 16:41, the same number of
+codes on each side), the turn signal on that side comes on before the guide point:
+- turns (TURN_CODES) about TURN_START_S before it: within the car speed (carState.vEgo) x TURN_START_S, but at least
+  TURN_START_MIN_M and at most TURN_START_DISTANCE_M (60 km/h 100 m, 40 km/h 78 m, 20 km/h 39 m, 10 km/h and stopped 30 m);
+- ramps (RAMP_CODES, entrances and exits) within TURN_START_DISTANCE_M (janpoo 2026-11-30 10:27: 100 m).
+Forks a car often passes straight (Y forks, 'direction', beside an underpass or overpass), U-turns, rotaries, tollgates and
+merges do not light it. Once on, it stays on when the car slows down. It goes off once the car turned that way and the
+wheel came back within TURN_DONE_ANGLE_DEG while moving (faster than MOVING_MS), turned being the wheel
+TURN_STEERED_ANGLE_DEG that way while the car's heading (carControl.orientationNED) had turned TURN_HEADING_DEG that way
+since it came on (carrot blink_turn_journey: a bend before the point does not end it), or TURNED_PAST_DISTANCE_M past the
+point (wheel distance since the last guide report), or after TURN_MAX_S. It comes on also in the outermost lane (janpoo
+10:57): the outermost-lane block (kovapilot/lateral/auto_lane_change.py) stops only an automatic lane change, never this
+turn signal, and this turn signal never starts a lane change (driver_blinkers below).
 2 (and lane changes): also while openpilot moves into the next lane (DesireHelper laneChangeStarting), off when that ends;
 a lane change that did not start (outermost lane, blind spot, ...) gets no turn signal (carrot desire_helper: never in
 preLaneChange).
@@ -18,6 +25,11 @@ hand on the wheel does not: before a turn it is common, janpoo 2026-11-30 10:57 
 goes on through openpilot disengaging by the cruise MAIN off: that lane change is finished (auto_lane_change.py), so its turn
 signal stays on until it ends (janpoo 2026-12-01 12:52). A turn signal does not start
 while a lane change is pending or running (it would end the driver's lane change).
+Stopped at a light (janpoo 2026-12-03 16:41) the turn signal of a guide point stays on, and a turn whose point comes
+within reach while stopped comes on: carControl.latActive drops at a stop (controlsd standstill, Hyundai at or below
+0.3 m/s), which does not count while steering is requested (cruise engaged or always-on lateral, the selfdriveState values
+of controlsd steering_requested) and the car reports no steering fault (carState.steerFaultTemporary / Permanent). Anything
+else above still stops it at once. The lane change turn signal (2) still needs carControl.latActive.
 
 The car lights it from CarControl.kovaLeftTurnSignal / kovaRightTurnSignal on Hyundai CAN-FD camera-SCC cars with the
 parking ECU's SPAS frames (CarParams.kovaSpasBlinker, opendbc car/hyundai/spas_blinker.py) once card set the panda flag
@@ -28,6 +40,7 @@ The lamp openpilot lights is not the driver's turn signal: DesireHelper and Auto
 without the side openpilot lights (and MASK_TAIL_S after, while the lamp still flashes), unless the driver touched the
 stalk on that side, which hands the lamp back to the driver.
 """
+import math
 from dataclasses import dataclass
 
 from openpilot.cereal import log
@@ -37,18 +50,31 @@ AUTO_BLINKER_KEY = "steering.auto_blinker"
 MODE_OFF, MODE_TURN, MODE_LANE = 0, 1, 2
 MODE_DEFAULT = MODE_OFF
 LEFT, RIGHT = "left", "right"
-# carrot _update_tbt: off ramps (slight left/right), forks, and left/right turns (xTurnInfo 1-4)
-TURN_TYPES = {
-  **dict.fromkeys((12, 16), LEFT), **dict.fromkeys((13, 19), RIGHT),  # turn left / sharp left, turn right / sharp right
-  **dict.fromkeys((102, 105, 112, 115, 7, 44, 17, 75, 76, 118), LEFT),
-  **dict.fromkeys((101, 104, 111, 114, 6, 43, 73, 74, 123, 124, 117), RIGHT),
+# TMAP turnType, carrot _update_tbt numbers (janpoo 2026-12-03 16:41): turns at an intersection and ramps, 6 and 4 a side.
+# Not lit: Y forks 6 7, 'direction' 117 118, beside an underpass or overpass 123 124 (lit as forks before 12/03), the
+# U-turn 14, rotaries 131-142, tollgates, merges and any other code.
+TURN_CODES = {
+  **dict.fromkeys((12, 16, 17, 44, 75, 76), LEFT),  # left, 8 o'clock, 10 o'clock, left, 1st and 2nd left road
+  **dict.fromkeys((13, 19, 18, 43, 73, 74), RIGHT),  # right, 4 o'clock, 2 o'clock (new 12/03), right, 1st and 2nd right road
 }
+RAMP_CODES = {
+  **dict.fromkeys((102, 105, 112, 115), LEFT),  # expressway and urban expressway entrances and exits on the left
+  **dict.fromkeys((101, 104, 111, 114), RIGHT),
+}
+TURN_TYPES = {**TURN_CODES, **RAMP_CODES}
 NAVIGATION_TIMEOUT_NS = 2_000_000_000  # kovaNavigation comes every 0.2 s; older is lost navigation
 MAX_GUIDANCE_DISTANCE_M = 5000
-TURN_START_DISTANCE_M = 100.0  # janpoo 2026-11-30 10:27
+TURN_START_DISTANCE_M = 100.0  # ramps, and the most for turns (janpoo 2026-11-30 10:27)
+TURN_START_S = 7.0  # turns come on about this long before the point (janpoo 2026-12-03 16:41)
+TURN_START_MIN_M = 30.0  # turns come on at least this far before the point, also slow or stopped (janpoo 2026-12-03 16:41)
 TURNED_PAST_DISTANCE_M = 30.0  # carrot blink_turn_journey: the turn point + 30 m
-TURN_STEERED_ANGLE_DEG = 30.0  # carrot blink_turn_journey: steered that way this far = turned
+TURN_STEERED_ANGLE_DEG = 30.0  # carrot blink_turn_journey: steered that way this far, with TURN_HEADING_DEG = turned
+TURN_HEADING_DEG = 20.0  # carrot blink_turn_journey: the car's heading turned that way this far since the turn signal came on
+TURN_HEADING_RAD = math.radians(TURN_HEADING_DEG)
 TURN_DONE_ANGLE_DEG = 20.0  # carrot: back within 20 degrees after turning
+MOVING_MS = 1.0 / 3.6  # carrot blink_turn_journey: the heading counts and the wheel back ends a turn only moving (above 1 km/h)
+HEADING_JUMP_RAD = math.radians(30.0)  # more in one model frame (0.05 s) is a pose reset, not the car turning
+STANDSTILL_MS = 0.3  # controlsd: latActive is false at or below max(CarParams.minSteerSpeed, 0.3 m/s)
 SAME_POINT_M = 50.0  # a guide point within this of the previous one is the same point (the guide distance jumps a little)
 TURN_MAX_S = 300.0  # carrot blink_turn_journey
 MASK_TAIL_S = 3.0  # the lamp may keep flashing after the request ends [unverified on the car]
@@ -91,7 +117,7 @@ def navigation_live(navigation, received_ns: int, now_ns: int) -> bool:
 
 
 def guidance_from_navigation(navigation) -> Guidance | None:
-  """Turn, fork or exit guidance from kovaNavigation (the current guide distance there follows wheel distance between
+  """Turn or ramp guidance from kovaNavigation (the current guide distance there follows wheel distance between
   reports); None for anything else."""
   try:
     if str(navigation.source) != "kovaNaviV2" or navigation.offRoute or not navigation.current.valid:
@@ -104,6 +130,34 @@ def guidance_from_navigation(navigation) -> Guidance | None:
   if side is None or not 0 <= distance <= MAX_GUIDANCE_DISTANCE_M:
     return None
   return Guidance(side, distance, turn_type)
+
+
+def turn_start_distance(turn_type: int, v_ego: float) -> float:
+  """How far before the guide point the turn signal comes on: ramps TURN_START_DISTANCE_M, turns about TURN_START_S at
+  the speed now, between TURN_START_MIN_M and TURN_START_DISTANCE_M (janpoo 2026-12-03 16:41)."""
+  if turn_type in RAMP_CODES:
+    return TURN_START_DISTANCE_M
+  return min(max(v_ego * TURN_START_S, TURN_START_MIN_M), TURN_START_DISTANCE_M)
+
+
+def car_heading(CC) -> float | None:
+  """The car's heading now (rad, NED yaw: turning right raises it) from carControl.orientationNED, the calibrated pose
+  controlsd builds from deviceMotion; None while it is unknown."""
+  try:
+    orientation = CC.orientationNED
+    if len(orientation) < 3:
+      return None
+    yaw = float(orientation[2])
+  except (AttributeError, TypeError, ValueError, IndexError):
+    return None
+  return yaw if math.isfinite(yaw) else None
+
+
+def steering_requested(ss) -> bool:
+  """selfdriveState asks for steering, as kovapilot/bridges/always_lateral_runtime.steering_requested that controlsd
+  checks before the standstill and the steering faults for carControl.latActive (the same in the tests): cruise engaged
+  unless the driver turned the steering off with the LFA button, or always-on lateral active."""
+  return bool((ss.active and not ss.alwaysOnLateralDriverOff) or ss.alwaysOnLateralActive)
 
 
 def nav_lane(navigation, received_ns: int, now_ns: int) -> tuple[int, int] | None:
@@ -148,6 +202,7 @@ class NavBlinker:
 
   def __init__(self, CP, params=None, mode: int | None = None):
     self.supported = nav_blinker_output_supported(CP)
+    self.standstill_ms = max(float(getattr(CP, "minSteerSpeed", 0.0)), STANDSTILL_MS)  # controlsd standstill
     self.params = params
     self.fixed = mode
     self.mode = mode if mode is not None else (read_auto_blinker(params) if params is not None else MODE_DEFAULT)
@@ -159,16 +214,19 @@ class NavBlinker:
     self.mask_frames = 0
     self.driver_took = False  # the driver touched the stalk on the masked side: the lamp is the driver's
     self.enabled_prev = False
+    self.v_prev = math.inf  # carState.vEgo at the previous model frame
     # the turn journey
     self.turn_side: str | None = None
     self.turn_point = 0.0  # odo at the guide point
     self.turn_frames = 0
+    self.turn_rotation = 0.0  # rad the car's heading turned toward turn_side since it came on (moving only)
+    self.heading_prev: float | None = None  # car_heading at the previous model frame while lit
     self.turned = False
     self.done_side: str | None = None  # the last guide point lit (or stopped): not again
     self.done_point = 0.0
     self.lane_stopped = False  # the driver stopped the turn signal of this lane change
     self.stop_reason = ""  # why the last turn signal for a guide point went off
-    self.wait_reason = ""  # why a guide point within TURN_START_DISTANCE_M is not lit now ('' lit or none)
+    self.wait_reason = ""  # why a guide point within its start distance is not lit now ('' lit or none)
 
   # ---- the setting
   def poll_setting(self) -> None:
@@ -199,7 +257,8 @@ class NavBlinker:
     self.poll_setting()
     CS = sm["carState"]
     CC = sm["carControl"]
-    self.odo += max(float(CS.vEgo), 0.0) * DT_MDL
+    v_ego = float(CS.vEgo)
+    self.odo += max(v_ego, 0.0) * DT_MDL
     try:
       navigation, nav_ns = sm["kovaNavigation"], sm.logMonoTime["kovaNavigation"]
     except (KeyError, AttributeError):
@@ -213,9 +272,14 @@ class NavBlinker:
     self.enabled_prev = enabled
     stalk = bool(CS.leftBlinkerStalk) or bool(CS.rightBlinkerStalk)
     # why nothing may be lit now ('' = allowed)
-    blocked = ("unsupported" if not self.supported else "off" if self.mode < MODE_TURN else
-               "lat_off" if not CC.latActive else "gear" if str(CS.gearShifter) != "drive" else
-               "stalk_unknown" if not CS.blinkerStalkFresh else "stalk" if stalk else "cancel" if cancelled else "")
+    turn_blocked = blocked = "unsupported" if not self.supported else "off" if self.mode < MODE_TURN else ""
+    if not blocked:
+      rest = ("gear" if str(CS.gearShifter) != "drive" else "stalk_unknown" if not CS.blinkerStalkFresh else
+              "stalk" if stalk else "cancel" if cancelled else "")
+      blocked = "lat_off" if not CC.latActive else rest
+      # stopped at a light (janpoo 2026-12-03 16:41): latActive false only for the stop does not stop the navigation turn signal
+      turn_blocked = rest if blocked == "lat_off" and self._stopped_steering(sm, CS, v_ego) else blocked
+    self.v_prev = v_ego
     # The cruise MAIN off during a lane change (janpoo 12/01 12:52): the lane change is finished (AutoLaneChange.abort_reason,
     # decision 12/01 00:52 2 A) and its turn signal stays on until it ends, then goes off; no new lane change starts with the
     # MAIN off (AutoLaneChange.lane_change_disabled). Only the disengagement by the MAIN off: the cancel button, a disengagement
@@ -223,7 +287,7 @@ class NavBlinker:
     main_off_disengage = blocked == "cancel" and not cancel_pressed and not CS.cruiseState.available
     lane_blocked = "" if main_off_disengage else blocked
 
-    side = self._turn(CS, navigation if live else None, blocked, lane_change_state)
+    side = self._turn(CS, CC, navigation if live else None, turn_blocked, lane_change_state, v_ego)
     reason = "turn" if side is not None else ""
     if side is None:
       side = self._lane(CS, lane_blocked == "" and self.mode >= MODE_LANE, lane_change_state, lane_change_direction)
@@ -247,12 +311,24 @@ class NavBlinker:
     lamp = CS.rightBlinker if side == LEFT else CS.leftBlinker
     return "opposite_lamp" if lamp else ""
 
+  def _stopped_steering(self, sm, CS, v_ego: float) -> bool:
+    """carControl.latActive is false only because the car stands (controlsd): at or below standstill_ms now or at the
+    previous model frame (carControl comes from controlsd a little before this carState, also when pulling away), with
+    steering requested (selfdriveState) and no steering fault."""
+    if not (min(v_ego, self.v_prev) <= self.standstill_ms or CS.standstill):
+      return False
+    try:
+      ss = sm["selfdriveState"]
+    except KeyError:
+      return False
+    return steering_requested(ss) and not CS.steerFaultTemporary and not CS.steerFaultPermanent
+
   def _stop_turn(self, why: str) -> None:
     self.done_side, self.done_point = self.turn_side, self.turn_point
-    self.turn_side, self.turned, self.turn_frames = None, False, 0
+    self.turn_side, self.turned, self.turn_frames, self.turn_rotation = None, False, 0, 0.0
     self.stop_reason = why
 
-  def _turn(self, CS, navigation, blocked: str, lane_change_state) -> str | None:
+  def _turn(self, CS, CC, navigation, blocked: str, lane_change_state, v_ego: float) -> str | None:
     guidance = guidance_from_navigation(navigation) if navigation is not None else None
     if self.turn_side is not None:
       # the same guide point: follow its distance; another one (or none) leaves the point where it was
@@ -261,11 +337,19 @@ class NavBlinker:
         if abs(point - self.turn_point) < SAME_POINT_M:
           self.turn_point = point
       self.turn_frames += 1
+      # the car's heading toward turn_side since it came on, moving only (carrot blink_turn_journey)
+      moving = v_ego > MOVING_MS
+      heading = car_heading(CC)
+      if moving and heading is not None and self.heading_prev is not None:
+        step = math.atan2(math.sin(heading - self.heading_prev), math.cos(heading - self.heading_prev))
+        if abs(step) <= HEADING_JUMP_RAD:
+          self.turn_rotation += step if self.turn_side == RIGHT else -step
+      self.heading_prev = heading
       angle = float(CS.steeringAngleDeg) * (1.0 if self.turn_side == LEFT else -1.0)  # left positive
-      if angle >= TURN_STEERED_ANGLE_DEG:
+      if angle >= TURN_STEERED_ANGLE_DEG and self.turn_rotation >= TURN_HEADING_RAD:
         self.turned = True
       why = (blocked or ("nav_lost" if navigation is None else "") or self._opposite(CS, self.turn_side) or
-             ("turned" if self.turned and abs(float(CS.steeringAngleDeg)) < TURN_DONE_ANGLE_DEG else "") or
+             ("turned" if self.turned and moving and abs(float(CS.steeringAngleDeg)) < TURN_DONE_ANGLE_DEG else "") or
              ("passed" if self.odo - self.turn_point >= TURNED_PAST_DISTANCE_M else "") or
              ("time" if self.turn_frames * DT_MDL > TURN_MAX_S else ""))
       if why:
@@ -273,7 +357,7 @@ class NavBlinker:
         return None
       return self.turn_side
     self.wait_reason = ""
-    if guidance is None or not 0.0 < guidance.distance_m <= TURN_START_DISTANCE_M:
+    if guidance is None or not 0.0 < guidance.distance_m <= turn_start_distance(guidance.turn_type, v_ego):
       return None
     point = self.odo + guidance.distance_m
     if guidance.side == self.done_side and abs(point - self.done_point) < SAME_POINT_M:
@@ -283,6 +367,7 @@ class NavBlinker:
     if self.wait_reason:
       return None
     self.turn_side, self.turn_point, self.turned, self.turn_frames = guidance.side, point, False, 0
+    self.turn_rotation, self.heading_prev = 0.0, car_heading(CC)
     return self.turn_side
 
   def _lane(self, CS, allowed: bool, lane_change_state, lane_change_direction) -> str | None:
