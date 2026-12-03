@@ -1,8 +1,9 @@
 """kova_cpufix_1203 (janpoo 12/03 08:13 "cpu쪽은 추천대로 해바"): selfdrived A1, cruiseMismatch B, core placement C.
 
 A1: what selfdrived reads from managerState, radarState and pandaStates is looked at again only for a new message, and the
-automatic engagement reads its repeated values once per step; both must follow a new message (or a new step) at once,
-and the parameters (Params) are still read every step.
+automatic engagement reads its repeated values once per step; both must follow a new message (or a new step) at once.
+The big model parameters (ChestnutLoading, ChestnutActive) are read by params_thread since #39527 (kova_miciapply_1203,
+janpoo 12/03 13:04 "3 A"), the step uses the last value it read.
 """
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,35 +152,78 @@ class FakeParams:
 
   def get_bool(self, key):
     self.reads.append(key)
-    return bool(self.values[key])
+    return bool(self.values.get(key))
 
   def get(self, key):
     self.reads.append(key)
-    return self.values[key]
+    return self.values.get(key)
 
 
-def test_params_still_read_every_step():
-  # the big model loading state (Params written by modeld while driving) is followed at the next step (janpoo 07:43)
+class OnceEvent:
+  """params_thread goes through its loop once."""
+
+  def __init__(self):
+    self.checks = 0
+
+  def is_set(self):
+    self.checks += 1
+    return self.checks > 1
+
+
+def _params_thread_once(sd, monkeypatch):
+  monkeypatch.setattr(selfdrived.time, "sleep", lambda s: None)
+  monkeypatch.setattr(selfdrived, "get_longitudinal_personality", lambda params: 1)
+  monkeypatch.setattr(selfdrived, "clamp_personality", lambda personality, levels: personality)
+  sd.params_thread(OnceEvent())
+
+
+def test_chestnut_params_read_off_the_100hz_loop(monkeypatch):
+  # #39527: the big model loading state (Params written by modeld while driving) is read by params_thread (0.1 s), not in
+  # the 100 Hz step (a busy disk can hold a file read for 100+ ms); the step follows the value params_thread read last
   sd = object.__new__(selfdrived.SelfdriveD)
   sd.sm = FakeSM(controlsState=log.ControlsState.new_message().as_reader(), deviceState=log.DeviceState.new_message().as_reader(),
                  modelV2=log.ModelDataV2.new_message().as_reader())
   sd.params = FakeParams()
+  sd.gap_levels = SimpleNamespace(levels=3)
   sd.events = Events()
   sd.big_model_loading = sd.big_model_active = sd.big_model_failed = False
   sd.big_model_ready_t = 0.
   sd.enabled = False
   sd.startup_event = None
   sd.initialized = False
+  sd.chestnut_loading, sd.chestnut_active = False, None
   cs = car.CarState.new_message()
   sd.update_events(cs)
   assert EventName.bigModelLoading not in sd.events.names
   sd.params.values["ChestnutLoading"] = True
   sd.update_events(cs)
+  assert EventName.bigModelLoading not in sd.events.names  # the step does not read the file
+  _params_thread_once(sd, monkeypatch)
+  sd.update_events(cs)
   assert EventName.bigModelLoading in sd.events.names
   sd.params.values["ChestnutLoading"] = False
+  _params_thread_once(sd, monkeypatch)
   sd.update_events(cs)
   assert EventName.bigModelLoading not in sd.events.names
+  # a big model failure (ChestnutActive False) also comes through params_thread
+  sd.params.values["ChestnutActive"] = False
+  sd.update_events(cs)
+  assert EventName.bigModelFailed not in sd.events.names
+  _params_thread_once(sd, monkeypatch)
+  sd.update_events(cs)
+  assert EventName.bigModelFailed in sd.events.names
+  # only params_thread read them: 2 + 1 times, never in update_events
   assert sd.params.reads.count("ChestnutLoading") == 3 and sd.params.reads.count("ChestnutActive") == 3
+  assert sd.chestnut_active is False
+
+
+def test_chestnut_params_read_at_start():
+  src = _src("selfdrive/selfdrived/selfdrived.py")
+  init = src[src.index("  def __init__(self, CP=None):"):src.index("  def update_events(self, CS):")]
+  assert 'self.chestnut_loading = self.params.get_bool("ChestnutLoading")' in init
+  assert 'self.chestnut_active = self.params.get("ChestnutActive")' in init
+  events = src[src.index("  def update_events(self, CS):"):src.index("  def params_thread(self, evt):")]
+  assert '"ChestnutLoading"' not in events and '"ChestnutActive"' not in events
 
 
 # ***** A1: automatic engagement, once per step *****
