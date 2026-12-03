@@ -9,12 +9,14 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND,
                                                       ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, LiveProfiles,
-                                                      camera_cruise_speed, profile_switches, read_profiles)
+                                                      camera_cruise_speed, profile_switches, publish_plannerd_profiles,
+                                                      read_profiles)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
+from openpilot.kovapilot.config.kova_params_cache import param_stamp
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
 from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
@@ -34,12 +36,24 @@ def _report_curve_setting(enabled: bool, supported: bool, key: str = CURVE_SLOWD
     cloudlog.exception("failed to publish applied curve slowdown setting")
 
 
+def _report_profiles(profiles: dict[str, int], start: tuple[int, int, int] | None) -> None:
+  # KOVA kova_settingsapply2_1203 (마): the profiles the speed runtimes run, for navcamd (it stops the inputs of one turned off
+  # once this says 0); without this start's CarParams stamp navcamd could not tell it from the last start's, so none
+  if start is None:
+    return
+  try:
+    publish_plannerd_profiles(profiles, start)
+  except OSError:
+    cloudlog.exception("failed to publish the plannerd profiles")
+
+
 def main():
   config_realtime_process(6, Priority.CTRL_LOW)
 
   cloudlog.info("plannerd is waiting for CarParams")
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
+  start = param_stamp(params, "CarParams")
   cloudlog.info("plannerd got CarParams: %s", CP.brand)
 
   ldw = LaneDepartureWarning()
@@ -65,6 +79,8 @@ def main():
   # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
   # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)
   live_profiles = LiveProfiles(params, profiles) if longitudinal_supported else None
+  if live_profiles is not None:
+    _report_profiles(profiles, start)
   pending_profiles: dict[str, int] = {}
   camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if longitudinal_supported else None
   curve_supported = longitudinal_supported and isfinite(delay) and delay >= 0.0
@@ -187,6 +203,7 @@ def main():
             bump = speed_runtime(BUMP_KIND, None)
           speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
           cloudlog.event("plannerd_profiles", profiles=dict(profiles))
+          _report_profiles(profiles, start)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])
       msg = messaging.new_message('driverAssistance')

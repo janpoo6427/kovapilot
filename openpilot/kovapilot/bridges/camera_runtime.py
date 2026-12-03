@@ -1,10 +1,15 @@
 from collections import deque
+from contextlib import suppress
+import json
 from math import isfinite
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from openpilot.kovapilot.bridges.camera_shadow import CameraShadow
 from openpilot.kovapilot.config.kova_params import (KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend, ROAD_LIMIT_PROFILE_KEY,
                                                    SPEED_BUMP_PROFILE_KEY)
-from openpilot.kovapilot.config.kova_params_cache import saved_stamp
+from openpilot.kovapilot.config.kova_params_cache import file_stamp, saved_stamp
 from openpilot.kovapilot.navigation.camera_input import CameraInput, MAX_CAMERA_AGE_NS
 from openpilot.kovapilot.navigation.camera_profile import CAMERA_PROFILE_KEY, PROFILE_ACCEL_MPS2, PROFILE_JERK_MPS3
 
@@ -76,6 +81,106 @@ def profile_switches(pending: dict[str, int], caps: dict[str, float | None]) -> 
   """The pending profile changes to apply now: the kinds whose runtime does not limit the speed this frame. A camera, bump
   or road limit point slowing the car now (and its way back up) keeps the old profile until it is finished."""
   return {kind: profile for kind, profile in pending.items() if caps.get(kind) is None}
+
+
+# KOVA kova_settingsapply2_1203 (마) (janpoo 2026-12-03 23:53 "그렇게해"): navcamd stops the inputs of a profile turned off while
+# driving once plannerd runs that kind no more. plannerd writes the profiles it runs (at its start and after each switch)
+# with the stamp of this start's CarParams file, so navcamd never follows the file a plannerd of the last start left.
+PLANNERD_PROFILES_POLL_NS = 100_000_000  # navcamd's step, only while a profile turned off waits for plannerd
+
+
+def plannerd_profiles_path() -> Path:
+  from openpilot.common.hardware.hw import Paths
+  return Path(Paths.shm_path()) / f"kova-plannerd-profiles{os.getenv('OPENPILOT_PREFIX', '')}.json"
+
+
+def publish_plannerd_profiles(profiles: dict[str, int], start: tuple[int, int, int], path: Path | None = None) -> None:
+  """plannerd: the profiles its speed runtimes run now. When they cannot be written the last file goes too, so navcamd
+  keeps its inputs rather than follow an old one."""
+  path = plannerd_profiles_path() if path is None else path
+  try:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+      temporary = Path(stream.name)
+      try:
+        json.dump({"start": list(start), "profiles": dict(profiles)}, stream)
+        stream.flush()
+        temporary.replace(path)
+      finally:
+        temporary.unlink(missing_ok=True)
+  except OSError:
+    with suppress(OSError):
+      path.unlink(missing_ok=True)
+    raise
+
+
+def read_plannerd_profiles(start: tuple[int, int, int] | None, path: Path | None = None) -> dict[str, int] | None:
+  """The profiles this start's plannerd runs, None when unknown (no file, unreadable, or written at another start)."""
+  if start is None:
+    return None
+  path = plannerd_profiles_path() if path is None else path
+  try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+  except (OSError, ValueError):
+    return None
+  if not isinstance(data, dict) or data.get("start") != list(start) or not isinstance(data.get("profiles"), dict):
+    return None
+  return {kind: value for kind, value in data["profiles"].items() if kind in PROFILE_KEYS and type(value) is int}
+
+
+class ProvidedProfiles:
+  """navcamd: the profiles it gives inputs for while driving (kova_settingsapply2_1203 (마)). A profile turned on gets them at
+  once (plannerd takes it once that kind does not limit the speed, 1c757c5cd). One turned off keeps them while plannerd still
+  runs it: a point slowing the car now, and its way back up (profile_switches), keeps its inputs until it is finished, then
+  they stop. While one waits: one stat of plannerd's file every poll_ns, a read only when it changed. Without the file of
+  this start's plannerd the inputs stay until the next start, as before."""
+
+  def __init__(self, profiles: dict[str, int], start: tuple[int, int, int] | None, poll_ns: int = PLANNERD_PROFILES_POLL_NS,
+               path: Path | None = None):
+    self.saved = dict(profiles)
+    self.provided = dict(profiles)
+    self.start = start
+    self.poll_ns = poll_ns
+    self.path = path
+    self.next_ns = 0
+    self.stamp: tuple[int, int, int] | None = None
+    self.reads = 0
+
+  def waiting(self) -> list[str]:
+    """The kinds turned off whose inputs wait for plannerd."""
+    return [kind for kind, value in self.provided.items() if value and not self.saved.get(kind, 0)]
+
+  def saved_changed(self, saved: dict[str, int]) -> dict[str, int]:
+    """New saved profiles (LiveProfiles.poll): the profiles to give inputs for now."""
+    self.saved = dict(saved)
+    for kind, value in saved.items():
+      if value:
+        self.provided[kind] = value
+    self.stamp = None  # plannerd's file is read at the next poll, also when it did not change
+    return dict(self.provided)
+
+  def poll(self, now_ns: int) -> dict[str, int] | None:
+    """The profiles to give inputs for when plannerd runs a waiting one no more, None otherwise."""
+    if now_ns < self.next_ns:
+      return None
+    waiting = self.waiting()
+    if not waiting:
+      return None
+    self.next_ns = now_ns + self.poll_ns
+    path = plannerd_profiles_path() if self.path is None else self.path
+    stamp = file_stamp(path)
+    if stamp is None or stamp == self.stamp:
+      return None
+    self.stamp = stamp
+    self.reads += 1
+    running = read_plannerd_profiles(self.start, path)
+    if running is None:
+      return None
+    stopped = [kind for kind in waiting if running.get(kind) == 0]
+    if not stopped:
+      return None
+    for kind in stopped:
+      self.provided[kind] = 0
+    return dict(self.provided)
 
 
 def camera_event_kind(source: str, event_id: str) -> str:

@@ -36,6 +36,28 @@ def saved_stamp(params: Any) -> tuple[int, int, int] | None:
   return st.st_ino, st.st_mtime_ns, st.st_size
 
 
+def file_stamp(path: Any) -> tuple[int, int, int] | None:
+  """(inode, mtime, size) of a file, None when it cannot be seen (kova_settingsapply2_1203)."""
+  try:
+    st = os.stat(path)
+  except (OSError, TypeError, ValueError):
+    return None
+  return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def param_stamp(params: Any, key: str) -> tuple[int, int, int] | None:
+  """(inode, mtime, size) of one Params file, None when unknown. card writes CarParams once at every start (cleared at the
+  onroad transition), so its stamp tells one start from another (kova_settingsapply2_1203: plannerd and navcamd)."""
+  get_path = getattr(params, "get_param_path", None)
+  if get_path is None:
+    return None
+  try:
+    path = get_path(key)
+  except (OSError, RuntimeError, TypeError, ValueError):
+    return None
+  return file_stamp(path)
+
+
 class CachedKovaValues:
   def __init__(self, params: Any) -> None:
     self._params = params
