@@ -1,8 +1,8 @@
 """주행 중 화면(display.onroad_screen_mode): 0 주행·1 시계 설정 읽기, 시계 글자(콤마 시간대), 무작위 자리, 새로 뜸 판정.
-kova_clockimpl_1203, janpoo 12/03 14:11 (1 A, 2 B, 3 B, 4, 5, 6 B).
+kova_clockimpl_1203, janpoo 12/03 14:11 (1 A, 2 B, 3 B, 4, 5, 6 B). 날짜 줄 영문 `2026.12.03 THU`: kova_clockui_1203 (janpoo 12/03 17:08).
 
-Onroad screen mode: the tolerant reader, the catalog entry and store round trip, the clock text in the OS time zone,
-the random place inside the margins and when the clock counts as newly shown.
+Onroad screen mode: the tolerant reader, the catalog entry and store round trip, the clock text in the OS time zone (the date
+in English), the random place inside the margins and when the clock counts as newly shown.
 """
 import calendar
 import os
@@ -15,7 +15,6 @@ from openpilot.kovapilot.config.kova_params import KovaParamsStore, KovaParamsVa
 from openpilot.kovapilot.display import screen_mode
 from openpilot.kovapilot.display.screen_mode import (
   APPEARED,
-  CLOCK_HANGUL,
   CLOCK_MARGIN,
   CLOCK_REPLACE_INTERVAL,
   DEFAULT_SCREEN_MODE,
@@ -28,6 +27,7 @@ from openpilot.kovapilot.display.screen_mode import (
   SCREEN_MODE_KEY,
   SCREEN_MODES,
   TZSET_INTERVAL,
+  WEEKDAYS,
   Appearance,
   Area,
   ClockPlace,
@@ -156,25 +156,27 @@ def _utc(y, mo, d, h, mi, s):
 
 @pytest.mark.parametrize("zone, instant, expected", [
   # 2026-12-03 05:05:33 UTC is a Thursday
-  ("Asia/Seoul", (2026, 12, 3, 5, 5, 33), ("14:05:33", "2026년 12월 3일 (목)")),
-  ("UTC", (2026, 12, 3, 5, 5, 33), ("05:05:33", "2026년 12월 3일 (목)")),
+  ("Asia/Seoul", (2026, 12, 3, 5, 5, 33), ("14:05:33", "2026.12.03 THU")),
+  ("UTC", (2026, 12, 3, 5, 5, 33), ("05:05:33", "2026.12.03 THU")),
   # midnight in Seoul is 15:00 UTC
-  ("Asia/Seoul", (2026, 12, 2, 14, 59, 59), ("23:59:59", "2026년 12월 2일 (수)")),
-  ("Asia/Seoul", (2026, 12, 2, 15, 0, 0), ("00:00:00", "2026년 12월 3일 (목)")),
-  ("UTC", (2026, 12, 2, 15, 0, 0), ("15:00:00", "2026년 12월 2일 (수)")),
+  ("Asia/Seoul", (2026, 12, 2, 14, 59, 59), ("23:59:59", "2026.12.02 WED")),
+  ("Asia/Seoul", (2026, 12, 2, 15, 0, 0), ("00:00:00", "2026.12.03 THU")),
+  ("UTC", (2026, 12, 2, 15, 0, 0), ("15:00:00", "2026.12.02 WED")),
   # the year ends 9 hours earlier in Seoul
-  ("Asia/Seoul", (2026, 12, 31, 14, 59, 59), ("23:59:59", "2026년 12월 31일 (목)")),
-  ("Asia/Seoul", (2026, 12, 31, 15, 0, 0), ("00:00:00", "2027년 1월 1일 (금)")),
-  ("UTC", (2026, 12, 31, 23, 59, 59), ("23:59:59", "2026년 12월 31일 (목)")),
-  ("UTC", (2027, 1, 1, 0, 0, 0), ("00:00:00", "2027년 1월 1일 (금)")),
-  ("Asia/Seoul", (2027, 1, 1, 0, 0, 0), ("09:00:00", "2027년 1월 1일 (금)")),
-  # a leap day, every weekday once
-  ("Asia/Seoul", (2028, 2, 28, 15, 0, 1), ("00:00:01", "2028년 2월 29일 (화)")),
-  ("UTC", (2026, 11, 30, 12, 0, 0), ("12:00:00", "2026년 11월 30일 (월)")),
-  ("UTC", (2026, 12, 1, 12, 0, 0), ("12:00:00", "2026년 12월 1일 (화)")),
-  ("UTC", (2026, 12, 4, 12, 0, 0), ("12:00:00", "2026년 12월 4일 (금)")),
-  ("UTC", (2026, 12, 5, 12, 0, 0), ("12:00:00", "2026년 12월 5일 (토)")),
-  ("UTC", (2026, 12, 6, 12, 0, 0), ("12:00:00", "2026년 12월 6일 (일)")),
+  ("Asia/Seoul", (2026, 12, 31, 14, 59, 59), ("23:59:59", "2026.12.31 THU")),
+  ("Asia/Seoul", (2026, 12, 31, 15, 0, 0), ("00:00:00", "2027.01.01 FRI")),
+  ("UTC", (2026, 12, 31, 23, 59, 59), ("23:59:59", "2026.12.31 THU")),
+  ("UTC", (2027, 1, 1, 0, 0, 0), ("00:00:00", "2027.01.01 FRI")),
+  ("Asia/Seoul", (2027, 1, 1, 0, 0, 0), ("09:00:00", "2027.01.01 FRI")),
+  # a leap day and the day after it, every weekday once
+  ("Asia/Seoul", (2028, 2, 28, 15, 0, 1), ("00:00:01", "2028.02.29 TUE")),
+  ("UTC", (2028, 2, 29, 23, 59, 59), ("23:59:59", "2028.02.29 TUE")),
+  ("Asia/Seoul", (2028, 2, 29, 15, 0, 0), ("00:00:00", "2028.03.01 WED")),
+  ("UTC", (2026, 11, 30, 12, 0, 0), ("12:00:00", "2026.11.30 MON")),
+  ("UTC", (2026, 12, 1, 12, 0, 0), ("12:00:00", "2026.12.01 TUE")),
+  ("UTC", (2026, 12, 4, 12, 0, 0), ("12:00:00", "2026.12.04 FRI")),
+  ("UTC", (2026, 12, 5, 12, 0, 0), ("12:00:00", "2026.12.05 SAT")),
+  ("UTC", (2026, 12, 6, 12, 0, 0), ("12:00:00", "2026.12.06 SUN")),
 ])
 def test_clock_text_in_the_os_time_zone(tz, zone, instant, expected):
   tz(zone)
@@ -182,13 +184,19 @@ def test_clock_text_in_the_os_time_zone(tz, zone, instant, expected):
 
 
 def test_invalid_time_text():
-  assert clock_text(None) == (INVALID_TIME_TEXT, INVALID_DATE_TEXT) == ("--:--:--", "시간 확인 중")
+  # janpoo 12/03 17:08 (kova_clockui_1203): the dashed time only, no Korean words, an empty date line
+  assert clock_text(None) == (INVALID_TIME_TEXT, INVALID_DATE_TEXT) == ("--:--:--", "")
 
 
-def test_every_hangul_character_is_in_the_clock_font_list():
-  texts = [clock_text(time.gmtime(_utc(2026, 12, d, 0, 0, 0)))[1] for d in range(1, 8)] + [INVALID_DATE_TEXT]
-  hangul = {ch for text in texts for ch in text if "\uac00" <= ch <= "\ud7a3"}
-  assert hangul == set(CLOCK_HANGUL)
+def test_the_clock_writes_english_only():
+  # the weekday in English capitals in the digits' font (Inter): no Hangul anywhere on the clock, so no Hangul font
+  assert WEEKDAYS == ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+  dates = [clock_text(time.gmtime(_utc(2026, 12, d, 0, 0, 0)))[1] for d in range(1, 8)]
+  assert sorted(date.split(" ")[1] for date in dates) == sorted(WEEKDAYS)
+  assert all(len(date) == len("2026.12.03 THU") for date in dates)
+  texts = dates + list(clock_text(None)) + list(clock_text(time.gmtime(_utc(2027, 1, 1, 23, 59, 59))))
+  assert all(text.isascii() for text in texts)
+  assert not hasattr(screen_mode, "CLOCK_HANGUL") and not hasattr(screen_mode, "WEEKDAYS_KO")
 
 
 class FakeTime:

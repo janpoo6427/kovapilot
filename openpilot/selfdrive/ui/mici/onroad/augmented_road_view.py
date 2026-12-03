@@ -354,7 +354,6 @@ class AugmentedRoadView(CameraView):
 
   def close(self):
     self._navigation.close()
-    self._clock_view.close()
     super().close()
 
   def _switch_stream_if_needed(self, sm):

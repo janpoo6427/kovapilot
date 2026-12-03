@@ -1,12 +1,13 @@
 """시계 화면을 창 없이 실제로 그려 봄: 시계 모드에선 카메라 영상을 받지 않음(경고·길 안내 때도), 경고가 그려지는 동안(사라지는
 중 포함)은 시계 글자 픽셀 0·걷히면 같은 자리(새로 뜬 것 아님, 그사이 10분 옮김 때가 오면 걷힌 뒤 옮긴 자리), 길 안내 중엔 길 안내,
-시계는 여백 안 무작위 자리·새로 뜰 때만 자리 바꿈, 숫자 칸 폭 고정, 한글 글자 13자 모두 그려짐. kova_clockimpl_1203, kova_clockpush_1203.
+시계는 여백 안 무작위 자리·새로 뜰 때만 자리 바꿈, 숫자 칸 폭 고정, 날짜 줄은 영문이고 앱의 Inter 글꼴만 씀(한글 글꼴 없음).
+kova_clockimpl_1203, kova_clockpush_1203, kova_clockui_1203.
 
 The mici onroad page drawn headless with the real widgets: in clock mode the camera clients are never asked for a frame
 (also with alerts and route guidance), while an alert is drawn (fading out too) the clock adds no pixel and it comes back
 in the same place (not anew; a move due meanwhile shows after the alert, janpoo 12/03 15:55 ① B), route guidance takes the
-clock's place, the clock ink stays inside the margins, it moves only when newly shown, the digits keep their cells and every
-Hangul glyph draws.
+clock's place, the clock ink stays inside the margins, it moves only when newly shown, the digits keep their cells and the
+clock draws its English date with the app's Inter fonts only (no Hangul font, janpoo 12/03 17:08).
 """
 import os
 import random
@@ -19,13 +20,13 @@ import raylib_nb as rl
 
 from openpilot.cereal import log, messaging
 from openpilot.kovapilot.display import screen_mode
-from openpilot.kovapilot.display.screen_mode import (APPEARED, CLOCK_HANGUL, CLOCK_MARGIN, MOVE, REPLACE_MIN_MOVE, SCREEN_MODE_CLOCK,
-                                                     SCREEN_MODE_DRIVING, Appearance, ClockPlace, LocalClock)
+from openpilot.kovapilot.display.screen_mode import (APPEARED, CLOCK_MARGIN, MOVE, REPLACE_MIN_MOVE, SCREEN_MODE_CLOCK, SCREEN_MODE_DRIVING,
+                                                     WEEKDAYS, Appearance, ClockPlace, LocalClock)
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad import clock_view
 from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import FontWeight, gui_app
 
 pytestmark = pytest.mark.skipif(os.environ.get("RAYLIB_BACKEND") != "headless", reason="draws with the headless raylib backend")
 
@@ -404,10 +405,15 @@ def test_a_new_place_only_when_the_clock_is_newly_shown(page):
 
 
 def test_time_not_set_yet_shows_dashes(page, monkeypatch):
+  # the dashed time only, the date line empty (janpoo 12/03 17:08: no Korean words on the clock)
   view, drive, frame, _, _, _, _ = page
   monkeypatch.setattr(view._clock_view, "_clock", LocalClock(time_valid=lambda: False))
+  glyphs = []
+  real_draw = clock_view._draw_text
+  monkeypatch.setattr(clock_view, "_draw_text", lambda font, text, *args: glyphs.append(text) or real_draw(font, text, *args))
   screen = frame()
-  assert view._clock_view.text == ("--:--:--", "시간 확인 중")
+  assert view._clock_view.text == ("--:--:--", "")
+  assert "".join(glyphs) == "--:--:--"
   x0, y0, x1, y1 = ink_box(screen)
   assert x0 >= SIDE_PANEL_WIDTH + CLOCK_MARGIN and x1 <= W - CLOCK_MARGIN and y0 >= CLOCK_MARGIN and y1 <= H - CLOCK_MARGIN
 
@@ -438,23 +444,36 @@ def test_digits_keep_their_cells(page):
   widths = {round(width, 3) for _, width in lines}
   colons = {tuple(round(run.x, 3) for run in runs if run.text == ":") for runs, _ in lines}
   assert len(widths) == 1 and len(colons) == 1
-  dates = [clock._date_line(d) for d in ("2026년 1월 1일 (목)", "2026년 11월 11일 (수)", "2026년 12월 31일 (목)")]
-  assert dates[1][1] == pytest.approx(dates[2][1]) and dates[0][1] < dates[1][1]
-  assert clock.block_size[0] >= max(width for _, width in lines + dates)
+  # the date: the same width for every date of a weekday, the block holds the widest weekday
+  for day in WEEKDAYS:
+    dates = [clock._date_line(f"{d} {day}") for d in ("2026.01.01", "2026.11.11", "2027.12.31", "2028.02.29")]
+    assert len({round(width, 3) for _, width in dates}) == 1
+  widest_dates = [clock._date_line(f"2026.12.31 {day}") for day in WEEKDAYS]
+  assert clock.block_size[0] >= max(width for _, width in lines + widest_dates)
 
 
-def test_every_clock_hangul_glyph_draws_its_own_shape(app):
-  clock = clock_view.ClockView()
-  font = clock._hangul()
-  shapes = []
-  for ch in CLOCK_HANGUL:
-    next(app)
-    rl.clear_background(rl.BLACK)
-    clock_view._draw_text(font, ch, 10, 10, 40, rl.WHITE)
-    shapes.append(np.flipud(rl.cpu.screen()[..., 0])[:80, :80].copy())
-  clock.close()
-  assert all(shape.sum() > 255 * 50 for shape in shapes)
-  assert len({shape.tobytes() for shape in shapes}) == len(CLOCK_HANGUL)
+def test_the_clock_draws_with_the_apps_inter_fonts_only(page, monkeypatch):
+  # no font of its own (the Hangul subset is gone, kova_clockui_1203): the time in Inter Bold, the date in Inter Regular
+  view, drive, frame, _, _, _, _ = page
+  loads = []
+  real_load = rl.load_font_ex
+  monkeypatch.setattr(rl, "load_font_ex", lambda *args: loads.append(args) or real_load(*args))
+  drawn = []
+  real_draw = clock_view._draw_text
+  monkeypatch.setattr(clock_view, "_draw_text", lambda font, text, *args: drawn.append((font.texture.id, text)) or real_draw(font, text, *args))
+  shown = []
+  for day in range(1, 8):  # 2026-12-01 (Tuesday) .. 12-07 (Monday)
+    local = time.struct_time((2026, 12, day, 14, 5, 33, day % 7, 334 + day, 0))
+    monkeypatch.setattr(view._clock_view, "_clock", LocalClock(localtime=lambda local=local: local, time_valid=lambda: True))
+    frame()
+    shown.append(view._clock_view.text[1])
+  assert shown == ["2026.12.01 TUE", "2026.12.02 WED", "2026.12.03 THU", "2026.12.04 FRI", "2026.12.05 SAT", "2026.12.06 SUN",
+                   "2026.12.07 MON"]
+  assert loads == []
+  inter = {gui_app.font(FontWeight.DISPLAY).texture.id, gui_app.font(FontWeight.ROMAN).texture.id}
+  assert {font for font, _ in drawn} == inter
+  assert all(text.isascii() for _, text in drawn)
+  assert not hasattr(clock_view, "HANGUL_FONT_FILE")
 
 
 def test_driving_mode_does_not_touch_the_clock(page):

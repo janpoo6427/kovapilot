@@ -25,12 +25,11 @@ SCREEN_MODE_CLOCK = 1
 SCREEN_MODES = (SCREEN_MODE_DRIVING, SCREEN_MODE_CLOCK)
 DEFAULT_SCREEN_MODE = SCREEN_MODE_DRIVING
 
-# time.struct_time.tm_wday: Monday is 0
-WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
+# the date line in English, in the digits' font (janpoo 12/03 17:08, kova_clockui_1203); time.struct_time.tm_wday: Monday is 0
+WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 INVALID_TIME_TEXT = "--:--:--"
-INVALID_DATE_TEXT = "시간 확인 중"
-# every Hangul character the clock writes (the clock font subset must have all of them)
-CLOCK_HANGUL = "년월일화수목금토시간확인중"
+# until the wall clock is set the clock shows the dashed time only, the date line stays empty
+INVALID_DATE_TEXT = ""
 
 TZSET_INTERVAL = 60.0  # s, how often the OS time zone is read again
 TIME_VALID_INTERVAL = 1.0  # s, how often the wall clock is checked for being set (GPS/NTP)
@@ -72,12 +71,12 @@ def load_screen_mode(params) -> int:
 
 
 def clock_text(local: time.struct_time | None) -> tuple[str, str]:
-  """The clock's two lines, 24 hour time with seconds and the Korean date: ("14:05:33", "2026년 12월 3일 (목)").
-  None (the wall clock isn't set yet) gives ("--:--:--", "시간 확인 중")."""
+  """The clock's two lines, 24 hour time with seconds and the date in English: ("14:05:33", "2026.12.03 THU").
+  None (the wall clock isn't set yet) gives ("--:--:--", ""): the dashed time only."""
   if local is None:
     return INVALID_TIME_TEXT, INVALID_DATE_TEXT
   return (f"{local.tm_hour:02d}:{local.tm_min:02d}:{local.tm_sec:02d}",
-          f"{local.tm_year}년 {local.tm_mon}월 {local.tm_mday}일 ({WEEKDAYS_KO[local.tm_wday]})")
+          f"{local.tm_year:04d}.{local.tm_mon:02d}.{local.tm_mday:02d} {WEEKDAYS[local.tm_wday]}")
 
 
 def _system_time_valid() -> bool:
