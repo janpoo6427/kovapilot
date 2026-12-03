@@ -537,7 +537,8 @@ def test_onroad_screen_mode_switches_while_driving():
       item = next(s for s in document["settings"] if s["key"] == key)
       assert document["revision"] == revision + 1
       assert type(item["value"]) is int and item["value"] == value
-      assert item["applyStatus"] == "available" and "appliedValue" not in item
+      # kova_settingsapply_1203 (janpoo 12/03 21:43, 22:27): an immediate setting reports the saved value as applied
+      assert item["applyStatus"] == "available" and (item["appliedValue"], item["applyState"]) == (value, "applied")
     for bad in (2, -1, True, "1", 1.0):
       async with client.post("/v1/kova-params/update", json={"key": key, "value": bad, "expectedRevision": 4}) as response:
         assert response.status == 400

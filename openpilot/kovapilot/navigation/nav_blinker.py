@@ -34,7 +34,9 @@ else above still stops it at once. The lane change turn signal (2) still needs c
 The car lights it from CarControl.kovaLeftTurnSignal / kovaRightTurnSignal on Hyundai CAN-FD camera-SCC cars with the
 parking ECU's SPAS frames (CarParams.kovaSpasBlinker, opendbc car/hyundai/spas_blinker.py) once card set the panda flag
 for the session (kovapilot/vehicle/auto_blinker.py); on other cars the setting is unavailable (gateway condition
-blinkerOutput) and nothing is requested.
+blinkerOutput) and nothing is requested. A session started without the flag (the setting was off at the start) requests
+nothing either, the navigation and the lane change turn signal alike (kova_settingsapply_1203, janpoo 2026-12-03 21:50):
+panda would pass no SPAS frame, the lamp would stay off while the request masked the driver's lamp on that side.
 
 The lamp openpilot lights is not the driver's turn signal: DesireHelper and AutoLaneChange see driver_blinkers(), the lamp
 without the side openpilot lights (and MASK_TAIL_S after, while the lamp still flashes), unless the driver touched the
@@ -43,6 +45,7 @@ stalk on that side, which hands the lamp back to the driver.
 import math
 from dataclasses import dataclass
 
+from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 
@@ -88,6 +91,18 @@ TurnSignal = log.KovaTurnSignal
 def nav_blinker_output_supported(CP) -> bool:
   """Vehicles where openpilot can turn the turn signal on (opendbc spas_blinker.py, CarParams.kovaSpasBlinker)."""
   return bool(getattr(CP, "kovaSpasBlinker", False))
+
+
+SESSION_FLAG = HyundaiSafetyFlags.CANFD_SPAS_BLINKER.value  # card sets it at the start (vehicle/auto_blinker.py)
+
+
+def nav_blinker_session_output(CP) -> bool:
+  """This vehicle session can light the turn signal: the car can, and card set the panda flag on the Hyundai CAN-FD
+  safety config at this start (vehicle/auto_blinker.py apply_auto_blinker; without it panda passes no SPAS frame)."""
+  if not nav_blinker_output_supported(CP):
+    return False
+  configs = list(getattr(CP, "safetyConfigs", ()))
+  return bool(configs) and str(configs[-1].safetyModel) == "hyundaiCanfd" and bool(configs[-1].safetyParam & SESSION_FLAG)
 
 
 def read_auto_blinker(params) -> int:
@@ -202,6 +217,9 @@ class NavBlinker:
 
   def __init__(self, CP, params=None, mode: int | None = None):
     self.supported = nav_blinker_output_supported(CP)
+    # the panda flag of this session (kova_settingsapply_1203): without it nothing is requested, the setting applies from
+    # the next start (gateway/apply_states.py says so to KovaLink)
+    self.session_output = nav_blinker_session_output(CP)
     self.standstill_ms = max(float(getattr(CP, "minSteerSpeed", 0.0)), STANDSTILL_MS)  # controlsd standstill
     self.params = params
     self.fixed = mode
@@ -272,7 +290,8 @@ class NavBlinker:
     self.enabled_prev = enabled
     stalk = bool(CS.leftBlinkerStalk) or bool(CS.rightBlinkerStalk)
     # why nothing may be lit now ('' = allowed)
-    turn_blocked = blocked = "unsupported" if not self.supported else "off" if self.mode < MODE_TURN else ""
+    turn_blocked = blocked = ("unsupported" if not self.supported else "off" if self.mode < MODE_TURN else
+                              "no_panda_flag" if not self.session_output else "")
     if not blocked:
       rest = ("gear" if str(CS.gearShifter) != "drive" else "stalk_unknown" if not CS.blinkerStalkFresh else
               "stalk" if stalk else "cancel" if cancelled else "")

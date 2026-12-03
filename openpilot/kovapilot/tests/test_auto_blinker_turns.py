@@ -17,6 +17,10 @@ LEFT_TURNS, RIGHT_TURNS = (12, 16, 17, 44, 75, 76), (13, 19, 18, 43, 73, 74)
 LEFT_RAMPS, RIGHT_RAMPS = (102, 105, 112, 115), (101, 104, 111, 114)
 
 
+# card set the automatic turn signal panda flag at this start (nav_blinker.SESSION_FLAG, kova_settingsapply_1203)
+SESSION_CONFIGS = [SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=2048)]
+
+
 def side_of(code):
   return TS.left if code in LEFT_TURNS + LEFT_RAMPS else TS.right
 
@@ -206,7 +210,7 @@ def test_stop_rule_reads_selfdrive_state_as_controlsd():
 
 def test_stop_rule_follows_the_cars_min_steer_speed():
   w = World()
-  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, minSteerSpeed=2.0), mode=MODE_TURN)
+  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, minSteerSpeed=2.0, safetyConfigs=SESSION_CONFIGS), mode=MODE_TURN)
   lit_turn(kph=20.0, distance=25.0, w=w)
   w.cs.vEgo = 1.5  # below minSteerSpeed: controlsd counts it as standing
   w.step()

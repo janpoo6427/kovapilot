@@ -58,12 +58,21 @@ def keep_camera_hda_road(CP) -> bool:
   return bool(KEEP_CAMERA_HDA and CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.STOCK_HDA_SYNC)
 
 
+def stock_hda_road_available(CP) -> bool:
+  """This car and start take the stock HDA road class flag (apply_stock_hda_road; also read by gateway/apply_states.py)."""
+  return _session_supported(CP) and stock_hda_road_supported(CP)
+
+
+def stock_hands_off_clear_available(CP) -> bool:
+  """This car and start take the stock hands-off warning flag (apply_stock_hands_off_clear; gateway/apply_states.py)."""
+  return _session_supported(CP) and stock_hands_off_clear_supported(CP)
+
+
 def apply_stock_hda_road(CP, requested: bool) -> bool:
   """Set or clear the flag on a CarParams builder; returns whether it is set."""
-  return _apply(CP, requested and _session_supported(CP) and stock_hda_road_supported(CP), ALTERNATIVE_EXPERIENCE.STOCK_HDA_ROAD)
+  return _apply(CP, requested and stock_hda_road_available(CP), ALTERNATIVE_EXPERIENCE.STOCK_HDA_ROAD)
 
 
 def apply_stock_hands_off_clear(CP, requested: bool) -> bool:
   """Set or clear the flag on a CarParams builder; returns whether it is set."""
-  return _apply(CP, requested and _session_supported(CP) and stock_hands_off_clear_supported(CP),
-                ALTERNATIVE_EXPERIENCE.STOCK_HANDS_OFF_CLEAR)
+  return _apply(CP, requested and stock_hands_off_clear_available(CP), ALTERNATIVE_EXPERIENCE.STOCK_HANDS_OFF_CLEAR)

@@ -25,6 +25,10 @@ SEC = 1_000_000_000
 FRAME_NS = int(DT_MDL * SEC)
 
 
+# card set the automatic turn signal panda flag at this start (nav_blinker.SESSION_FLAG, kova_settingsapply_1203)
+SESSION_CONFIGS = [SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=2048)]
+
+
 def navigation(turn_type=12, distance=150.0, lanes=None, source="kovaNaviV2", off_route=False):
   current = SimpleNamespace(valid=turn_type is not None, turnType=-1 if turn_type is None else turn_type, distanceM=distance)
   count, lane = lanes if lanes is not None else (0, 0)
@@ -44,7 +48,7 @@ class World:
   60 km/h). The heading (carControl.orientationNED, NED yaw: right raises it) turns by yaw_rate rad/s."""
 
   def __init__(self, mode=MODE_TURN, supported=True):
-    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=supported), mode=mode)
+    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=supported, safetyConfigs=SESSION_CONFIGS), mode=mode)
     self.cs = SimpleNamespace(vEgo=60 / 3.6, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False,
                               rightBlinkerStalk=False, blinkerStalkFresh=True, steeringPressed=False, steeringTorque=0.0,
                               steeringAngleDeg=0.0, gearShifter="drive", buttonEvents=[], cruiseState=SimpleNamespace(available=True),
@@ -255,7 +259,7 @@ def test_setting_off_stops_at_once(monkeypatch):
   setting = {"mode": MODE_TURN}
   monkeypatch.setattr(nb, "read_auto_blinker", lambda params: setting["mode"])
   w = World()
-  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True), params=object())
+  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=SESSION_CONFIGS), params=object())
   w.nav = navigation(12, 90.0)
   assert w.nb.mode == MODE_TURN and w.step() == TS.left
   setting["mode"] = MODE_OFF
@@ -378,7 +382,7 @@ class NavDrive(Drive):
   def __init__(self, lanes=None, turn=None, blinker_mode=MODE_TURN, **kw):
     self.nav = navigation(turn, 90.0, lanes)
     self.now = 10 * SEC
-    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True), mode=blinker_mode)
+    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=SESSION_CONFIGS), mode=blinker_mode)
     self.signal = TS.none
     super().__init__(**kw)
     for name, value in (("leftBlinkerStalk", False), ("rightBlinkerStalk", False), ("blinkerStalkFresh", True),

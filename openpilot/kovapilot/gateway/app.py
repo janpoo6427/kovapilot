@@ -22,6 +22,7 @@ from openpilot.kovapilot.config.kova_params import (
   KovaParamsStore,
   KovaParamsValidationError,
 )
+from openpilot.kovapilot.gateway import apply_states
 from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_SETTING_KEY, AutoUpdate
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
@@ -45,6 +46,8 @@ APPLIED_NAV_TURN_PROVIDER_KEY = web.AppKey("applied_nav_turn_provider", Callable
 CURVE_PROVIDER_KEYS = {CURVE_SLOWDOWN_KEY: APPLIED_CURVE_PROVIDER_KEY, NAV_TURN_SLOWDOWN_KEY: APPLIED_NAV_TURN_PROVIDER_KEY}
 APPLIED_AUTO_ENGAGE_PROVIDER_KEY = web.AppKey("applied_auto_engage_provider", Callable[[], dict | None])
 DEPENDENCY_CONDITIONS_KEY = web.AppKey("dependency_conditions", Callable[[], dict[str, str]])
+# when a saved value takes effect (apply_states.py, kova_settingsapply_1203): this session's CarParams, read once per start
+SESSION_CAR_PARAMS_KEY = web.AppKey("session_car_params", apply_states.SessionCarParams)
 TELEMETRY_KEY = web.AppKey("telemetry", Callable)
 SOCKETS_KEY = web.AppKey("telemetry_sockets", set)
 CAMERA_KEY = web.AppKey("camera", Callable)
@@ -106,6 +109,9 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   allowed = _allowed_write_risks(request)
   applied_cruise = request.app.get(APPLIED_CRUISE_PROVIDER_KEY)
   conditions = _dependency_conditions(request)
+  offroad = bool(document["device"]["offroad"])
+  session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
+  session = session_cache.get(offroad) if session_cache is not None else None
   for setting in document["settings"]:
     if allowed is not None and setting.get("risk") not in allowed:
       setting["access"] = "readOnly"
@@ -144,6 +150,13 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           {"title": {"ko": "조향", "en": "Steering"}, "state": auto_engage["lateral"]},
           {"title": {"ko": "크루즈", "en": "Cruise"}, "state": auto_engage["longitudinal"]},
         ]
+      if session_cache is not None:
+        # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
+        setting.pop("applyState", None)
+        setting.pop("appliedValue", None)
+        apply_states.apply_auto_cruise(setting, session, offroad)
+    elif setting["key"] in apply_states.SESSION_KEYS and session_cache is not None:
+      apply_states.apply_session_setting(setting, session, offroad)
     if provider is not None:
       applied = provider()
       if applied is None:
@@ -154,6 +167,9 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           setting["applyState"] = "applied"
         else:
           setting["applyState"] = "pendingParked" if setting["applyPolicy"] == "parked" else "pendingRestart"
+    if "applyState" not in setting and setting["applyPolicy"] == "immediate" and setting.get("applyStatus") != "unsupported":
+      # read again while running: the saved value is the applied one (no reads for the display, janpoo 2026-12-03 22:27)
+      apply_states.apply_immediate_setting(setting)
   native = request.app.get(NATIVE_LONGITUDINAL)
   if native is not None:
     document["settings"].append(native.setting())
@@ -523,7 +539,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
-               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None) -> web.Application:
+               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None,
+               car_params: Callable[[], bytes | None] | None = None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -539,6 +556,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[APPLIED_AUTO_ENGAGE_PROVIDER_KEY] = applied_auto_engage_provider
   if dependency_conditions is not None:
     app[DEPENDENCY_CONDITIONS_KEY] = dependency_conditions
+  if car_params is not None:
+    app[SESSION_CAR_PARAMS_KEY] = apply_states.SessionCarParams(car_params)
   app[SOCKETS_KEY] = set()
   app[LAN_SOCKETS_KEY] = set()
   if lan_access is not None:

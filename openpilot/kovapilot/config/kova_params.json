@@ -314,7 +314,7 @@
       },
       "access": "readWrite",
       "risk": "control",
-      "applyPolicy": "immediate",
+      "applyPolicy": "restart",
       "savePolicy": "anytime",
       "availability": "available"
     },

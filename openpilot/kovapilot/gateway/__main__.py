@@ -138,6 +138,8 @@ def main() -> None:
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
     owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update, models=models,
+    # when a saved value takes effect (gateway/apply_states.py): this session's CarParams, read once per start
+    car_params=lambda: device_state_params.get("CarParams"),
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")
