@@ -19,15 +19,15 @@ blinker side:
 - Dashed / solid are carrot's: model class 1 (dotted-line) dashed; 0 divider-line, 2 double-line, 5 solid-line solid;
   3, 4 ignored. A solid+dashed double line is read as solid (carrot), so R does not lift there.
 
-차선 변경 '자동'에서 내비가 맨 왼쪽(오른쪽) 차선이라 해 그쪽 자동 시작을 막을 때, 앞 카메라로 방향지시등 쪽 선을 0.4초마다 본다.
-최근 3번(약 1초) 모두 점선이면 그쪽 내비 끝 차선 막기만 푼다(2일 때). 다른 막기는 그대로이고 새로 막는 일은 없다.
+차선 변경 '자동'에서 내비가 맨 왼쪽(오른쪽) 차선이라 해 그쪽 자동 차선 변경을 차단할 때, 앞 카메라로 방향지시등 쪽 선을 0.4초마다 본다.
+최근 3번(약 1초) 모두 점선이면 내비가 끝 차로라고 해도 그쪽 차선 변경을 허용한다(2일 때). 다른 차단은 그대로이고 새로 차단하는 일은 없다.
 
 ## Setting / 설정 (`openpilot/kovapilot/config/kova_params.json`)
 | value | ko | en | what runs |
 |---|---|---|---|
 | 0 (default) | 끔 | Off | no process (`kovalaned` is not started), nothing changes |
 | 1 | 기록만 | Record only | `kovalaned` runs and logs `kovaLaneLine`; the lane change only records `wouldRelease` |
-| 2 | 내비 끝 차로 막기 풀기 | Release the navigation outermost-lane block | as 1, and R lifts the block (`released`) |
+| 2 | 점선이면 허용 | Allow when dashed | as 1, and R allows the lane change there (lifts the block: `released`) |
 
 Title `차선 카메라로 내비 끝 차로 확인` / `Lane camera check for the navigation outermost lane`, steering group, right
 after lane change, dependency `blindSpotMonitor` (the automatic lane change needs it), risk control, applies at once: the

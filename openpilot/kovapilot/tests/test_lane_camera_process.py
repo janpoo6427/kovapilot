@@ -94,7 +94,8 @@ def test_setting_in_the_catalog():
   setting = next(s for s in load_bundled_catalog()["settings"] if s["key"] == lc.LANE_CAMERA_KEY)
   assert setting["type"] == "enum" and setting["options"] == [0, 1, 2] and setting["defaultValue"] == 0
   assert setting["groupId"] == "steering" and setting["applyPolicy"] == "immediate" and setting["risk"] == "control"
-  assert setting["optionTitles"]["2"]["ko"] == "내비 끝 차로 막기 풀기" and setting["optionTitles"]["1"]["ko"] == "기록만"
+  assert setting["optionTitles"]["2"] == {"ko": "점선이면 허용", "en": "Allow when dashed"}  # janpoo 12/04 01:08 차단·허용
+  assert setting["optionTitles"]["1"]["ko"] == "기록만"
   assert setting["title"]["ko"] == "차선 카메라로 내비 끝 차로 확인"
   assert [d["condition"] for d in setting["dependencies"]] == ["blindSpotMonitor"]
 
