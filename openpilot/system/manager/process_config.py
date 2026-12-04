@@ -1,14 +1,15 @@
 import os
 import operator
 import platform
+import time
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.kovapilot.bridges.cloud_upload import comma_connect_enabled, route_upload_enabled
-from openpilot.kovapilot.config.git_update_request import active_request as link_git_update_request
 from openpilot.kovapilot.config.driver_monitoring import monitoring_enabled
 from openpilot.kovapilot.gateway.runtime import runtime_ready
+from openpilot.kovapilot.vision.lane_camera import MODE_OFF, CachedLaneCameraMode
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
@@ -77,11 +78,14 @@ def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
-def link_git_update(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # A KovaLink version change is accepted in Park with the vehicle on; updated
-  # waits for Park or offroad before it stages and finalizes the checkout,
-  # except a pull of the installed branch, staged at any vehicle state.
-  return link_git_update_request(params) is not None
+_lane_camera_mode = CachedLaneCameraMode()
+
+def lane_line_camera(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # KOVA steering.lane_camera_nav_edge (kova_laneguardfix_1203): 1 record only and 2 record and release run kovalaned
+  # onroad; 0 (default) starts no process, as carrot ShareData (janpoo 2026-12-03 23:09). Read at most once a second.
+  # kova_settingsfix_1204 (janpoo 12/04 decision 4 A): only while its conditions hold - the lane change 'Automatic' on a
+  # car with the blind-spot monitor (config/setting_conditions.py, the judgement KovaLink shows) - else no process.
+  return started and _lane_camera_mode.get(params, time.monotonic(), CP) != MODE_OFF
 
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
@@ -123,6 +127,7 @@ procs = [
   PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
   PythonProcess("selfdrived", "openpilot.selfdrive.selfdrived.selfdrived", only_onroad),
   PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
+  PythonProcess("radartracksd", "openpilot.selfdrive.car.radartracksd", only_onroad),  # KOVA kova_cpu50impl_1202: radar CAN out of card
   PythonProcess("deleter", "openpilot.system.loggerd.deleter", always_run),
   PythonProcess("dmonitoringd", "openpilot.selfdrive.monitoring.dmonitoringd", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", qcomgps, enabled=COMMA_HARDWARE),
@@ -133,12 +138,13 @@ procs = [
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("navcamd", "openpilot.kovapilot.navigation.navcamd", only_onroad),
+  PythonProcess("kovalaned", "openpilot.kovapilot.vision.laned", lane_line_camera, spawn=True),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
-  PythonProcess("updated", "openpilot.system.updated.updated", or_(only_offroad, link_git_update), enabled=not PC),
+  PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", cloud_upload),
   PythonProcess("kovalink_gateway_prepare", "openpilot.kovapilot.gateway.bootstrap", kovalink_gateway_prepare, enabled=COMMA_HARDWARE),
   PythonProcess("kovalink_gateway", "openpilot.kovapilot.gateway.__main__", kovalink_gateway),

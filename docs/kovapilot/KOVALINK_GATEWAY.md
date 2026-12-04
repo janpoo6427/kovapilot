@@ -29,7 +29,7 @@ Devices on the same private subnet can use the Gateway's allowlisted
 telemetry, camera and settings APIs. Automatic Wi-Fi connections can save
 catalog settings marked writable, including control preferences. Each
 setting follows its save and apply policies. Git maintenance uses the
-authorized updater workflow below.
+authorized in-place change below.
 Use a network whose members you trust.
 
 ### Owner phone
@@ -82,6 +82,85 @@ the current vehicle supports alpha longitudinal and the device sees Park,
 standstill and disengaged controls. Writes include `expectedValue` for the
 last reviewed preference. The next normal vehicle session performs the
 standard capability checks and applies the preference.
+
+The `software.auto_update` switch (group `software`, janpoo6427 2026-12-01)
+is the stock `DisableUpdates` param: 1 (on, the default when the param is
+missing) = 0 in the param. A value already on the comma is kept. It is
+written by the same clients as a branch or commit (native loopback or the
+registered phone; otherwise `access: readOnly`, 403), at any vehicle state,
+with or without `expectedValue`. Off:
+
+- the Gateway removes `finalized/.overlay_consistent` and sets
+  `UpdateAvailable`/`UpdaterFetchAvailable` false at once;
+- `updated` no longer exits when it starts with the param set. It reads the
+  param every second, stops a running Git/LFS command or the finalize copy
+  (commands run as root finish), drops the downloaded version (the ready flag,
+  then the finalized copy; never the running folder) and waits;
+- the launch script does not swap in a downloaded version and removes its
+  ready flag (`kova_auto_update`).
+
+On again, `updated` wakes within a second and checks and downloads as before
+(the overlay is made again after a stopped download). The setting item and
+`GET /v1/git/status` report `stagedUpdate` (below).
+
+## Settings shown, hidden or unsupported (kova_settingsfix_1204)
+
+janpoo6427 2026-12-04 13:47: KovaLink does not judge conditions. It shows and
+hides settings by the rules the comma sends. The comma judges every setting
+in one place (`openpilot/kovapilot/config/setting_conditions.py`) from the
+definition (`kova_params.json`), this start's `CarParams` and the saved
+values. The car uses the same judgement: a setting hidden by its conditions
+is off on the car. Hiding never changes a saved value (janpoo 11:45 A).
+
+Definition (`kova_params.json`, the one place every setting is defined,
+including `cruise.openpilot_longitudinal` and `software.auto_update`, which
+keep their stock Params as `storage`):
+
+- `statusTitle`: the title of the setting's `runtimeStates` row (the old
+  gateway list `TITLES` is gone).
+- `offValue`: the value that turns it off (row `off`; the value the car runs
+  while a condition is not met); `"none"` = never off (display settings).
+- `errorValue`: the value the car code uses when the saved settings cannot be
+  read (the `defaultValue` when absent).
+- `dependencies`: in order = the order of the guide text. A car or start
+  condition is `{"condition": id}`; with `"setting"` it names the setting that
+  changes it (openpilot longitudinal: the setting stays in its own place). A
+  setting value is `{"setting": key, "equals": v}` or `{"setting": key,
+  "in": [..]}`; the first one is the parent the setting is drawn under.
+- `optionRequires`: conditions of single values, keyed by the value as text:
+  `{"2": {"requires": [dependencies], "fallback": 1}}`. The value is hidden
+  while they do not hold and the car runs `fallback`.
+- top-level `conditions`: `id`, `title`, `guide` (how to meet it),
+  `restartGuide` (while it waits for the next start), `unsupportedReason`.
+
+`GET /v1/kova-params` keeps every earlier field as it was (KovaLink 1.0.37
+shows the same) and adds, for every setting:
+
+| field | value |
+|---|---|
+| `visibility` | `shown`, `conditionHidden` (a condition is `unmet` or `pendingRestart`) or `unsupported` (this car or release cannot). Never `hidden`: KovaLink 1.0.37 does not draw a setting with `visibility: hidden` or `hidden: true` at all. A condition still `unknown` (no `CarParams` yet) keeps the setting `shown`. |
+| `hiddenBy` | the dependencies that hide it, in definition order, each with its `state` |
+| `guide` | `{ko, en}`: how to show it (only what does not hold now, in order) or why this car cannot; `null` when shown |
+| `parent` | the key of the setting it is drawn under (its first setting dependency), or `null` |
+| `hiddenOptions` | values hidden by their own conditions: `value`, `visibility`, `hiddenBy`, `guide` |
+| `dependents` | keys of the settings that need this one; the `cruise.openpilot_longitudinal` switch lists what it brings |
+
+and the document carries the definition's `conditions` table. Example
+(openpilot longitudinal off, road speed limit sync off):
+
+```json
+{"key": "navigation.road_speed_limit_profile", "value": 2, "visibility": "conditionHidden",
+ "hiddenBy": [{"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "state": "unmet", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
+              {"setting": "navigation.road_speed_limit_sync", "equals": 2, "state": "unmet", "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}],
+ "guide": {"ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값으로 하기", "en": "..."},
+ "parent": "navigation.road_speed_limit_sync", "hiddenOptions": [], "dependents": []}
+```
+
+`GET /v1/vehicle-info` `supportedFeatures[]` keeps `id`, `name`, `state` and
+`reason` (the car conditions only, as before) and adds `guide`: the same
+judgement and text as the setting, or the guides of its hidden values (for
+example the lane change 'Automatic' on a car without a blind-spot monitor);
+`null` when nothing hides it.
 
 ## Optional bearer authentication
 
@@ -166,14 +245,15 @@ uv run --no-project --with pip python -m pip download --require-hashes \
 | `POST /v1/owner/confirm` | `{"code"}` from the comma screen; returns the owner token once |
 | `GET /v1/kova-params` | Settings document and device state |
 | `POST /v1/kova-params/update` | Revision-checked settings update |
+| `GET /v1/vehicle-info` | Read only: recognized vehicle, supported features, running driving model |
 | `WS /v1/telemetry` | Flat scene JSON at up to 20 Hz when a fresh carState is available |
 | `POST /v1/stream` | SDP answer for a single road or wideRoad camera offer |
-| `GET /v1/git/status` | Current branch, head, upstream, dirty flag and updater state |
+| `GET /v1/git/status` | Current branch, head, upstream, local changes, updater state, Park, last change |
 | `GET /v1/git/branches` | Refreshes origin branch refs, then returns their commits |
-| `GET /v1/git/log?limit=20&cursor=0` | Current HEAD history and next offset |
+| `GET /v1/git/log?limit=20&cursor=0[&branch=<origin branch>]` | HEAD history (or a fetched origin branch's) and next offset |
 | `POST /v1/git/plan` | Validated switch or reset preview |
 | `POST /v1/git/switch`, `POST /v1/git/reset` | Operation-specific preview aliases |
-| `POST /v1/git/apply` | Queue a reviewed branch or commit for the updater (Park or offroad; a pull of the installed branch at any vehicle state) |
+| `POST /v1/git/apply` | Change the checkout in place to a reviewed branch or commit, at any vehicle state |
 | `POST /v1/device/restart` | Ask manager to reboot the device, at any time |
 
 Telemetry frames include `schemaVersion: 2`, `monotonicTimeNanos` and
@@ -186,6 +266,62 @@ to far right, `probability`, `points`; lines under 0.2 are left out),
 `roadEdges` with `roadEdgeStds` (both edges or none) and `modelFrameId`. Camera signaling takes `sdp` and `cameras`.
 The proxy sends the daemon an allowlisted request with empty cereal bridges.
 
+`GET /v1/vehicle-info` (schema 1, same access as `GET /v1/kova-params`):
+`selectedVehicleName` is the `carFingerprint` of this drive's `CarParams`
+(`vehicleSource: auto_fingerprint`), else of `CarParamsPersistent`
+(`last_route`), else `null` (`unknown`; also when the car was not recognized).
+`supportedFeatures` lists every `kova_params.json` setting (`name` = its Korean
+title) plus `cruise.openpilot_longitudinal` (`name: null`) with `supported`,
+`unsupported` or `unknown` from the vehicle conditions and a short `reason`.
+`models` names a model as `<file>@<first 12 sha256 hex>` only when the modeld
+pid in `KovaModelProvenance` is alive with the same `/proc` start time, a
+`modelV2` arrived within 1 s after that model was loaded and started running,
+and `modelV2.big` matches; otherwise names are `null` and states `unknown`.
+Offroad: `running: none`, `modelV2Fresh: false`, both `not_loaded`. Example
+responses: `openpilot/kovapilot/tests/fixtures/vehicle_info_*.json`.
+
+Model display names (kova_modelname_1202, janpoo6427 2026-12-02; added beside
+the fields above, which keep their meaning):
+
+- `models.local` / `models.big` also carry `displayName` (string or `null`),
+  `nameStatus` (`verified` or `unknown`) and `provenance` (object or `null`).
+- `models.displayName` / `models.nameStatus` are those of the running model
+  (`null` / `unknown` while `running` is `none` or `unknown`).
+- `nameStatus: verified` only when the model has a `name` under the evidence
+  above and the sha256 modeld recorded after the load is in
+  `openpilot/kovapilot/vehicle/model_names.json`: the big model by the sha256
+  of `big_driving_tinygrad.pkl` itself (`source: egpu-release`), the local
+  model by the sha256 of the `driving_supercombo.onnx` it was built from
+  (`source: local-build`), read from `driving_tinygrad.pkl.kova_build.json`
+  that the build writes, and only when that record names the sha256 of the
+  pkl modeld loaded. A file name, a setting or a path never gives a name.
+  Everything else is `displayName: null`, `nameStatus: unknown`.
+- `provenance` (only for a model with a `name` whose whole sha256 modeld
+  recorded): `file`, `sha256` (64 hex, the loaded file), `source`
+  (`local-build` or `egpu-release`), `sourceFile` (`driving_supercombo.onnx`
+  for local, else `null`), `sourceSha256` (the onnx sha256 for local, `null`
+  when there is no matching build record, always `null` for big), `modelId`
+  and `evidence` (`kind`, `repository`, `commit`, `title`, `url`, and the
+  table's other evidence fields; both `null` when the sha256 is not in the table).
+- Model files are hashed once by modeld after each load; requests and
+  telemetry frames never hash or read a model file.
+
+```json
+"models": {
+  "running": "big", "modelV2Fresh": true,
+  "local": {"name": "driving_tinygrad.pkl@<first 12 hex>", "state": "loaded",
+            "displayName": "Cheddar Model", "nameStatus": "verified",
+            "provenance": {"file": "driving_tinygrad.pkl", "sha256": "<sha256 of the pkl built on this comma>",
+                           "source": "local-build", "sourceFile": "driving_supercombo.onnx",
+                           "sourceSha256": "350a47ea…", "modelId": "c8198a2a-…/16384",
+                           "evidence": {"kind": "upstream-commit", "repository": "commaai/openpilot",
+                                        "commit": "b3ab22efe…", "title": "Cheddar Model  (#39255)", "url": "https://github.com/commaai/openpilot/commit/b3ab22efe…"}}},
+  "big": {"name": "big_driving_tinygrad.pkl@e62c2ae933bd", "state": "running",
+          "displayName": "Fairy Tale Model", "nameStatus": "verified", "provenance": {"…": "…"}},
+  "displayName": "Fairy Tale Model", "nameStatus": "verified"
+}
+```
+
 If Git cannot inspect the working tree, status and previews return
 `dirtyKnown: false`. Previews compare committed snapshots and can show the
 file count with local changes still unknown.
@@ -194,38 +330,82 @@ Git plans refresh origin before resolving an `operation` of `switch` or
 `reset` against the current remote branch refs. Fetches update only
 `refs/remotes/origin/*`; the checkout and `FETCH_HEAD` are left in place.
 If a fetch fails or reaches its deadline, the request returns `git_unavailable`.
-Reset previews also require a full `commit` SHA
-reachable from the selected ref. Plans return the target, current HEAD,
-dirty status, affected file count, restart requirement and a digest.
-`mutationEnabled` indicates whether the updater accepts maintenance
-from this client. It requires bearer authorization over Wi-Fi, or native
-loopback, the device offroad or stopped in Park with steering and
-longitudinal control released (the check Park settings use), updates not
-disabled, no update already waiting and an idle updater. Otherwise
-`mutationBlock` is `authorization` or `parkedOrUpdaterBusy` (gateways before
-2026-11-27 said `offroadOrUpdaterBusy` and required offroad). Many installs
-power the comma down with the ignition, so Park is enough.
-A pull, a `switch` to the branch the comma is on (`branch` = `beforeBranch`,
-the newest commit of the installed branch), skips the vehicle check
-(janpoo6427 2026-11-28): status `pullEnabled` says whether the comma takes a
-pull now (authorization, updates not disabled, no update already waiting, an
-idle updater and no Link request), and its plan answers `mutationEnabled` the
-same way. Fetching origin refs (`/v1/git/branches`) never had a vehicle check.
-With a Link request queued or staged, manager keeps `updated` running with the
-vehicle on; for a branch switch or a reset it starts staging only offroad or
-in Park and fails the request if neither holds right before finalizing. A pull
-is staged at any vehicle state. Staging never changes the running checkout:
-`updated` fetches into the overlay and copies a finalized tree, and the launch
-script moves to it at the next start. While driving that fetch, copy and
-`git gc` still load the CPU and storage, and an AGNOS change is written to the
-other slot. Send the preview's operation, branch,
-optional reset commit and `planDigest` to `POST /v1/git/apply`. The server
-rechecks the installed checkout, clean worktree and fetched origin target.
-HTTP 202 returns the queued maintenance request. Status reports queued,
-staged, installed or failed. The updater stages the reviewed commit. The
-prepared update is eligible for installation at the next device restart.
-The status and branch
-APIs avoid changing Git refs while a Link update is queued or staged.
+Reset previews also require a full `commit` SHA reachable from the selected
+origin branch, which may be another branch than the one the comma is on: an
+older commit of another branch is reached in one change (janpoo6427
+2026-11-30). `GET /v1/git/log?branch=<name>` lists that branch's history.
+Plans return the target, current HEAD, local changes (`dirty`, `dirtyCount`,
+up to 20 `dirtyFiles`), affected file count, restart requirement, `guarded`
+(the target's launch script goes back by itself when it does not come up; an
+older commit without it cannot be changed from KovaLink again) and a digest.
+`mutationEnabled` says whether the comma takes a change from this client: bearer
+authorization over Wi-Fi or native loopback, an idle updater and no change
+running. With automatic updates off a change is taken also when `updated` is
+not running and left another state (it is stopped while driving, janpoo6427
+2026-12-01). There is no vehicle condition. Otherwise
+`mutationBlock` is `authorization` or `updaterBusy`. `pullEnabled` (apps from
+2026-11-28) answers the same.
+
+`GET /v1/git/status` also reports `autoUpdate` (true, false; null when
+unknown) and `stagedUpdate`: null when no downloaded version is ready, else
+`{commit, branch, subject, commitTime, appliesOnRestart, blockedBy,
+sameAsRunning}`. `blockedBy` is `pinned` or `autoUpdateOff` (then
+`appliesOnRestart` is false). The launch script's check that `.git` did not
+change after the overlay was made is not part of it.
+
+A change runs in place (janpoo6427 2026-11-30, `gateway/link_switch.py`), in
+its own process at the lowest CPU and I/O priority, so it continues if the
+gateway restarts. There is no download beside the checkout and no backup:
+
+1. fetch the selected origin branch, then the submodule commits the target
+   records. A failed fetch leaves the folder as it was (`fetchFailed`,
+   `submoduleFetchFailed`, `targetMissing`).
+2. write the commit that ran as one line (`<git dir>/kova_link/previous`, kept
+   from the first change until a good start) and copy the change code beside it
+   (`guard.py`).
+3. `checkout --force -B <branch> <commit>`, `reset --hard`, `clean -fd`,
+   `submodule sync` and `submodule update --init --recursive --force`, the same
+   reset and clean inside every submodule, then the target's LFS files. Ignored
+   build outputs, `/data/params` and `/data/media` stay. A failure here puts the
+   previous commit back (`switchFailed`; `restoreFailed` if that also failed).
+4. set `UpdaterTargetBranch` so the overlay updater does not stage the previous
+   branch before the restart.
+
+Pin (janpoo6427 2026-11-30, decision B): a commit that is not the head of its
+origin branch when it is picked (`reset` to an older commit; `switch` and the
+head are never pinned) is written to `<git dir>/kova_link/pinned`
+(`<commit> <branch>`). While the folder runs that commit the overlay updater
+neither checks nor downloads (`skipping update, pinned by KovaLink`), does not
+mark a download that finished meanwhile ready, and the launch script does not
+swap in `finalized` (`kova_link_pin`). Picking the head of a branch removes the
+pin; a change by hand (another HEAD) ends it too. Every change, pinned or not,
+first drops an overlay update downloaded before it (removes
+`finalized/.overlay_consistent`, `UpdateAvailable` false). The pin before the
+first change is kept with `previous` (`previous_pin`, `-` = none) and a
+rollback restores it. The status reports `pinned` (`{commit, branch}` or
+null); plans report `pins` and `pinHonored` (false: that commit's own updater
+and launch script do not know the pin, so it is updated as before).
+
+The status `maintenance` reports `queued` (changing now), `staged` (changed;
+the comma runs it after a restart), `verifying` (started after a change),
+`installed`, `failed` with `reason`, or `rolledBack` with `reason`
+(`buildFailed`, `startTimeout`), `rolledBackFrom` and `detail` (the processes
+that died). `parked` says whether the comma is offroad or stopped in Park with
+openpilot released: KovaLink asks to restart only then and says to restart in
+Park while driving (decision 1 A). Running processes keep the files they
+loaded; a process that starts or imports later reads the new files.
+
+On the next start the launch script sees `previous`, builds with
+`KOVA_LINK_BUILD_GUARD=1` (no error screen) and, when the build fails, puts the
+previous commit back and starts again. After a build it starts
+`guard.py watch`: openpilot is up when every process manager started stays
+alive (or ended with 0) for 10 s within 180 s of `managerState`; then the
+change is `installed` and `previous` is removed. Otherwise it waits until
+modeld, card and controlsd are not running, puts the previous commit back and
+reboots. The overlay updater (`updated`) runs offroad only again; its staged
+updates are skipped after an in-place change because `.git` is newer than
+`.overlay_init`. The status and branch APIs avoid changing Git refs while a
+change is running.
 
 Telemetry frames also carry, display only:
 
@@ -236,9 +416,24 @@ Telemetry frames also carry, display only:
   for rotaries and toll gates), `turnType`, `distanceMeters`, `mainText`, `roadName`, `nearDirection`,
   `nextManeuver`/`nextTurnType`/`nextDistanceMeters` (from the car)/`nextRoadName`,
   `remainingDistanceMeters`, `remainingSeconds`; `speedLimitKph` is the app road speed limit.
+- `laneGuidance` (v2 while the app shows a lane picture, kova_navlanefix_1203): one
+  `{"directions": [...], "recommended": bool}` per lane, left to right, the KovaLink `LaneGuide`.
+  From navcamd `kovaNavigation` `laneTurnInfo` / `laneAvailable` (the app's `lane_current` `turn_info[]` /
+  `available[]`, kept only with `laneValid` and `laneCount` values each, dropped with the lane count
+  after 2 s): `directions` from the TMAP SDK arrow bits (1 `uTurn`, 2 and 4 `left`, 8 `straight`,
+  16 and 32 `right`; KovaLink has no side arrow, other bits are left out; that the app sends these bits
+  is not checked against a drive log), `recommended` when `available` is above 0 (carrot). Left out
+  when the app shows none (`laneVisible` false) or sent none that fits; KovaLink reads a missing field
+  as no lanes. No lane is sent as the car's lane (`currentLane` follows the guidance, kova_navlane_1203).
 - `autoLaneChange`: `setting` (`on`/`off`/`unknown`), `laneChange` (modelV2 lane change state),
   `direction`, `auto` (`modelV2.meta.kovaAutoLaneChange` when the build has it, else `unknown`),
   `blindSpotLeft`/`blindSpotRight` and `blindSpotFresh` (`null` when the build has no such field).
+- `drivingModel` (kova_modelname_1202): `{"running": "big" | "local" | "none" | "unknown",
+  "displayName": string | null, "nameStatus": "verified" | "unknown"}`, the running model of
+  `GET /v1/vehicle-info` (same evidence and name table), worked out at most once a second. A frame
+  without it comes from an older kovapilot (show no name). `GET /v1/vpn/device` carries it in its
+  `telemetry` frame too. Example: `"drivingModel": {"running": "big", "displayName": "Fairy Tale Model",
+  "nameStatus": "verified"}`.
 
 `GET /v1/git/status` also returns `restartEnabled`. `POST /v1/device/restart`
 sets `DoReboot`, the same request as the device's Reboot button, and returns
@@ -248,8 +443,9 @@ on and while driving, where it ends steering and longitudinal control at
 once, and while an update is written. Without authorization it returns 403
 `restart_blocked`. The launch script installs only an update that was
 finalized completely (`.overlay_consistent`), so a restart during a download
-or finalize keeps the installed version and the queued Link request starts
-again. A staged Link update is installed by that restart.
+or finalize keeps the installed version. A KovaLink change (status `staged`)
+runs after that restart; a restart while it is still `queued` stops it, and the
+next start builds and checks whatever the folder holds against `previous`.
 
 Boot migrates old external Git LFS filter configuration to the included LFS
 client when the external command is missing.

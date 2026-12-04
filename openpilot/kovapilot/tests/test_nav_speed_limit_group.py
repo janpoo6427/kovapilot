@@ -17,13 +17,13 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, read_curve_slowdown
 from openpilot.kovapilot.config.kova_params import (CAMERA_PROFILE_KEY, CURVE_SLOWDOWN_KEY, KOVA_PARAMS_KEY, NAV_TURN_SLOWDOWN_KEY,
-                                                  ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
+                                                  ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
                                                   KovaParamsValidationError, load_bundled_catalog, validate_catalog)
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.longitudinal.curve_slowdown import DECEL_MPS2, JERK_MPS3, LATERAL_ACCEL_MPS2, CurveLimits
 from openpilot.kovapilot.longitudinal.nav_turn import TURN_RADIUS_M, TURN_SAFE_S, estimate_turns, turn_points, turn_speed
 from openpilot.kovapilot.navigation.camera_profile import RECOVERY_ACCEL_MPS2, STOCK_NAVI_DECEL_MPS2
-from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot
+from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot
 from openpilot.kovapilot.navigation.navcamd import NavCamera, camera_message
 from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
 from openpilot.kovapilot.navigation.vehicle_navi import CAMERA_DISTANCE_TIME_S, HDA_INFO_4A3_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE
@@ -65,7 +65,12 @@ def test_road_limit_and_bump_use_the_camera_choices():
     assert setting["defaultValue"] == 0
     for field in ("groupId", "type", "access", "risk", "applyPolicy", "savePolicy", "availability"):
       assert setting[field] == camera[field], field
-    assert [d["condition"] for d in setting["dependencies"]] == [d["condition"] for d in camera["dependencies"]]
+    # kova_speedfix_1204: the road speed limit profile also needs the road speed limit sync 'Raise and lower' (a setting
+    # dependency, no condition); the vehicle conditions are the camera's as before
+    assert [d["condition"] for d in setting["dependencies"] if "condition" in d] == [d["condition"] for d in camera["dependencies"]]
+  assert [(d["setting"], d["equals"]) for d in all_settings[ROAD_LIMIT_PROFILE_KEY]["dependencies"] if "condition" not in d] == [
+    ("navigation.road_speed_limit_sync", 2)]
+  assert all("condition" in d for d in all_settings[SPEED_BUMP_PROFILE_KEY]["dependencies"])
 
 
 def test_nav_turn_uses_the_curve_slowdown_switch():
@@ -86,7 +91,9 @@ def test_bundles_draw_each_family_as_one_item():
       members.setdefault(setting["bundleId"], []).append(setting["key"])
       assert setting["groupId"] == bundles[setting["bundleId"]]["groupId"]
   assert members == {
-    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY],
+    # kova_limitsync_1203: the road speed limit sync sits next to the road speed limit profile; kova_settingsfix_1204: the
+    # profile after its parent, the sync
+    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY],
     "cruise.curve_slowdowns": [CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY],
   }
   assert bundles["navigation.speed_limits"]["title"]["ko"] == "내비 속도 제한"
@@ -160,12 +167,12 @@ def batch(*rows, mono=SEC):
 
 
 def test_each_kind_follows_its_own_runtime():
-  assert camera_event_kind("carrot_app", "camera-1") == CAMERA_KIND
-  assert camera_event_kind("carrot_app", "section-2") == CAMERA_KIND
+  assert camera_event_kind("kova_navi_app", "camera-1") == CAMERA_KIND
+  assert camera_event_kind("kova_navi_app", "section-2") == CAMERA_KIND
   assert camera_event_kind(VEHICLE_SOURCE, "car-1") == CAMERA_KIND
-  assert camera_event_kind("carrot_app", "bump-3") == BUMP_KIND
+  assert camera_event_kind("kova_navi_app", "bump-3") == BUMP_KIND
   assert camera_event_kind(ROAD_LIMIT_SOURCE, "road-1") == ROAD_LIMIT_KIND
-  event = batch(("carrot_app", "camera-1", 300.0, 16.7), ("carrot_app", "bump-2", 200.0, 9.72),
+  event = batch(("kova_navi_app", "camera-1", 300.0, 16.7), ("kova_navi_app", "bump-2", 200.0, 9.72),
                 (VEHICLE_SOURCE, "car-1", 360.0, 16.7), (ROAD_LIMIT_SOURCE, "road-1", 300.0, 13.9))
   seen = {}
   for kind in (CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND, None):
@@ -383,7 +390,7 @@ def guide(turn_type=-1, distance=0.0):
   return SimpleNamespace(valid=turn_type >= 0, turnType=turn_type, distanceM=distance)
 
 
-def navigation(current=None, following=None, *, source="carrotV2", active=True, off_route=False):
+def navigation(current=None, following=None, *, source="kovaNaviV2", active=True, off_route=False):
   return SimpleNamespace(source=source, guidanceActive=active, offRoute=off_route, current=current or guide(),
                          next=following or guide())
 
@@ -563,7 +570,8 @@ async def gateway_nav_turn_flow():
     assert response.status == 200
     applied["turn"] = 0
     turn = (await get())[NAV_TURN_SLOWDOWN_KEY]
-    assert (turn["value"], turn["appliedValue"], turn["applyState"]) == (1, 0, "pendingParked")
+    # kova_settingsapply_1203 B (janpoo 12/03 21:50): applies while driving, applying until plannerd took it
+    assert (turn["value"], turn["appliedValue"], turn["applyState"]) == (1, 0, "applying")
     applied["turn"] = 1
     assert (await get())[NAV_TURN_SLOWDOWN_KEY]["applyState"] == "applied"
     assert (await get())[CURVE_SLOWDOWN_KEY]["applyState"] == "applied"  # the curve keeps its own provider

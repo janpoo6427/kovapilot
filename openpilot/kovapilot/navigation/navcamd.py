@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Local navigation input: carrot-compatible app on Wi-Fi + stock navigation CAN.
 
-The app (carrot modified TMAP) speaks WebSocket v2 on TCP 7714 (carrot_navi_v2) or the legacy
-UDP 7706 JSON (carrot_link); both find the comma from the UDP 7705 advertisement and are
+The app (carrot modified TMAP) speaks WebSocket v2 on TCP 7714 (kova_navi_v2) or the legacy
+UDP 7706 JSON (kova_navi_udp); both find the comma from the UDP 7705 advertisement and are
 accepted only from the Wi-Fi subnet. When both report, v2 is followed.
 
 Publishes kovaCameraEvents for plannerd when plannerd consumes them this drive (openpilot
@@ -19,14 +19,16 @@ import time
 from opendbc.car.structs import car
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
+from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
-                                                      read_profiles)
-from openpilot.kovapilot.navigation.carrot_link import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
-                                                       SDI_TIMEOUT_NS, CarrotApp, EventTracker, advertisement, lan_peer)
-from openpilot.kovapilot.navigation.carrot_navi_v2 import Snapshot, V2Receiver
-from openpilot.kovapilot.navigation.carrot_navi_v2_server import V2Server
-from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker
+                                                      LiveProfiles, ProvidedProfiles, read_profiles)
+from openpilot.kovapilot.config.kova_params_cache import param_stamp
+from openpilot.kovapilot.navigation.kova_navi_udp import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
+                                                         SDI_TIMEOUT_NS, KovaNaviApp, EventTracker, advertisement, lan_peer)
+from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot, V2Receiver, received_within
+from openpilot.kovapilot.navigation.kova_navi_v2_server import V2Server
+from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker, valid_limit
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE, \
   VehicleCameraTracker, decode_hda_info_4a3, decode_navi_hu
 
@@ -40,6 +42,9 @@ MAX_SPEED_GAP_NS = 250_000_000
 MAX_DATAGRAMS_PER_LOOP = 32
 NAVIGATION_SERVICE = "kovaNavigation"
 NAVIGATION_INTERVAL_NS = 200_000_000
+# KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
+# the threads it starts (the v2 server) follow
+NAVCAMD_CORE = 7
 
 
 def vehicle_navi_signal(CP) -> tuple[int, int] | None:
@@ -54,19 +59,31 @@ def vehicle_navi_signal(CP) -> tuple[int, int] | None:
   return CanBusBase(CP, None).offset, NAVI_HU_ADDR
 
 
+def road_limit_choice(v2_live: bool, app_limit_kph: int, connected: bool, warning) -> float | None:
+  """The road speed limit followed: the v2 app while it reports, else the stock navigation while no app is connected
+  (carrot). The legacy UDP app carries no limit navcamd reads, so the stock one stays suppressed while it is connected."""
+  if v2_live:
+    return app_limit_kph or None
+  if connected:
+    return None
+  return warning.limit_kph if warning is not None and warning.limit_kph > 0 else None
+
+
 class NavCamera:
   def __init__(self, signal: tuple[int, int] | None, *, is_metric: bool = True, session: str | None = None,
                v2: V2Receiver | None = None, road_limit: bool = False, vehicle_cameras: bool = True):
     session = session or secrets.token_hex(6)
     # UDP 7706 and WebSocket v2 describe the same app; they share one tracker so a camera
     # keeps its event id when the app switches protocol.
-    self.app = CarrotApp(EventTracker("carrot_app", session))
+    self.app = KovaNaviApp(EventTracker("kova_navi_app", session))
     self.v2 = v2 if v2 is not None else V2Receiver()
     self.v2_live = False
     self.v2_speed_ns: int | None = None  # reception time of the last speed item observed
     self.v2_sdi_ns: int | None = None
     self.snapshot = Snapshot()
     self.guide_anchor: tuple[int, float] | None = None  # (reception ns, odo m) of the current guide point
+    # (reception ns, odo m) of the traffic_signal and crossroad distances (kovaNavigation, recorded only)
+    self.point_anchors: dict[str, tuple[int, float]] = {}
     self.vehicle = VehicleCameraTracker(VEHICLE_SOURCE, session)
     # Road limit events only while plannerd follows them (navigation.road_speed_limit_profile).
     self.road_limit = RoadLimitTracker(session) if road_limit else None
@@ -79,6 +96,9 @@ class NavCamera:
     self.warning = None  # (mono ns, Warning)
     self.odo_m = 0.0
     self.last_speed: tuple[int, float] | None = None
+    # KOVA kova_limitsync_1203: the road limit of the last step (road_limit_choice), on every drive: the road speed limit
+    # profile below and the road speed limit sync in card (kovaNavigation.selectedRoadLimitKph) follow the same value
+    self.road_limit_kph: float | None = None
 
   def update_speed(self, now_ns: int, v_ego: float) -> None:
     if not 0.0 <= v_ego < 100.0:
@@ -110,7 +130,7 @@ class NavCamera:
   def step(self, now_ns: int) -> list[dict]:
     snapshot = self.snapshot = self.v2.snapshot(now_ns)
     received = snapshot.last_received_ns
-    self.v2_live = snapshot.connected and received is not None and 0 <= now_ns - received <= APP_TIMEOUT_NS
+    self.v2_live = snapshot.connected and received is not None and received_within(now_ns, received, APP_TIMEOUT_NS)
     if self.v2_live and snapshot.speed_received_ns is not None and snapshot.speed_received_ns != self.v2_speed_ns:
       self.v2_speed_ns, self.v2_sdi_ns = snapshot.speed_received_ns, now_ns
       self.app.tracker.observe(snapshot.speed_items, now_ns, self.odo_m)
@@ -118,6 +138,11 @@ class NavCamera:
       self.guide_anchor = None
     elif self.guide_anchor is None or self.guide_anchor[0] != snapshot.current_received_ns:
       self.guide_anchor = snapshot.current_received_ns, self.odo_m
+    for name, received in (("signal", snapshot.signal_received_ns), ("crossroad", snapshot.crossroad_received_ns)):
+      if received is None:
+        self.point_anchors.pop(name, None)
+      elif name not in self.point_anchors or self.point_anchors[name][0] != received:
+        self.point_anchors[name] = received, self.odo_m
 
     legacy = self.app.connected(now_ns)
     connected = legacy or self.v2_live
@@ -131,20 +156,14 @@ class NavCamera:
     warning = self.warning[1] if self.warning is not None and 0 <= now_ns - self.warning[0] <= SIGNAL_TIMEOUT_NS else None
     # The car navigation reports road info: a road speed limit or a camera warning, within SIGNAL_TIMEOUT_NS.
     self.vehicle_valid = warning is not None and (warning.limit_kph > 0 or warning.camera)
+    self.road_limit_kph = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
     if not self.vehicle_cameras:
       warning = None
     # carrot uses the stock warning only while no navigation app is connected.
     self.vehicle.update(warning, now_ns, self.odo_m, suppressed=connected)
     events += self.vehicle.step(now_ns, self.odo_m)
-    # Road limit: the v2 app while it reports, else the stock navigation while no app is connected (carrot).
-    # The legacy UDP app carries no limit navcamd reads, so the stock one stays suppressed while it is connected.
     if self.road_limit is not None:
-      if self.v2_live:
-        road_limit = snapshot.road_limit_kph or None
-      elif connected:
-        road_limit = None
-      else:
-        road_limit = warning.limit_kph if warning is not None and warning.limit_kph > 0 else None
+      road_limit = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
       ego_mps = self.last_speed[1] if self.last_speed is not None else 0.0
       self.road_limit.update(road_limit, now_ns, self.odo_m, ego_mps)
       # Appended last: when a batch is full, cameras keep their place.
@@ -162,10 +181,13 @@ class NavCamera:
     snapshot = self.snapshot
     legacy = self.app.connected(now_ns)
     received = [t for t in (snapshot.last_received_ns, self.app.last_packet_ns) if t is not None]
-    state = {"source": "carrotV2" if self.v2_live else ("carrotLegacy" if legacy else "none"),
+    state = {"source": "kovaNaviV2" if self.v2_live else ("kovaNaviLegacy" if legacy else "none"),
              "lastReceivedMonoTime": max(received) if received else 0}
     if self.vehicle_valid:
       state["vehicleNaviValid"] = True  # schema default false
+    limit = valid_limit(self.road_limit_kph)
+    if limit is not None:
+      state["selectedRoadLimitKph"] = round(limit)  # schema default 0: none; a valid limit is 10-200 (road_limit.valid_limit)
     if not self.v2_live:
       return state
     travelled = self.odo_m - self.guide_anchor[1] if self.guide_anchor is not None else 0.0
@@ -177,6 +199,21 @@ class NavCamera:
       current=_guide(current, max(0.0, current.distance_m - travelled)),
       next=_guide(following, float(following.distance_m)),
     )
+    if snapshot.lane_count:
+      # lane_current within 2 s (kova_navi_v2.LANE_TIMEOUT_NS), 1 the leftmost lane
+      state.update(laneValid=True, laneCount=snapshot.lane_count, currentLane=snapshot.current_lane)
+      guide = snapshot.lane_guide
+      if guide is not None:
+        # the lane picture of the same value, laneCount values each, left to right (kova_navlanefix_1203); schema defaults
+        # (empty lists, -1, false) when the app sent none or a picture that does not fit laneCount
+        state.update(laneAvailable=list(guide.available), laneTurnInfo=list(guide.turn_info),
+                     laneEtcInfo=list(guide.etc_info), laneDistanceM=guide.distance_m, laneVisible=guide.visible)
+    # the next traffic signal and junction while the app shows them, counted down like the guide point; schema default -1
+    for name, key, distance in (("signal", "trafficSignalDistanceM", snapshot.signal_distance_m),
+                                ("crossroad", "crossroadDistanceM", snapshot.crossroad_distance_m)):
+      anchor = self.point_anchors.get(name)
+      if distance is not None and anchor is not None:
+        state[key] = max(0.0, distance - (self.odo_m - anchor[1]))
     return state
 
 
@@ -289,18 +326,41 @@ def _advertisement(version: str, sm, nav: NavCamera, ip: str) -> bytes:
                        active=bool(sm["selfdriveState"].active), sdi_dist=nav.app.tracker.nearest_distance(nav.odo_m))
 
 
+def provide_inputs(nav: NavCamera, provided: dict[str, int]) -> int:
+  """KOVA kova_settingsapply2_1203 (마): the inputs of the profiles navcamd provides, as a start with them makes them (the
+  stock camera warnings with a speed camera or road speed limit profile, the road limit with its profile). Returns the
+  profile that decides whether kovaCameraEvents is sent. kovaNavigation does not depend on them."""
+  nav.vehicle_cameras = bool(provided.get(CAMERA_KIND) or provided.get(ROAD_LIMIT_KIND))
+  if not provided.get(ROAD_LIMIT_KIND):
+    nav.road_limit = None
+  elif nav.road_limit is None:
+    # a session of its own: plannerd takes it as a new source session (camera_input.CameraInputs); 1c757c5cd made it
+    # with None, which no kovaCameraEvents message takes (capnp KjException at the first road limit event)
+    nav.road_limit = RoadLimitTracker(secrets.token_hex(6))
+  return max(provided.values(), default=0)
+
+
 def main():
+  set_core_affinity([NAVCAMD_CORE])
   from openpilot.kovapilot.gateway.wifi import WIFI_INTERFACE
 
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
+  # this start: plannerd names the same CarParams file stamp with the profiles it runs (kova_settingsapply2_1203 (마))
+  start = param_stamp(params, "CarParams")
   # plannerd reads camera events only with openpilot longitudinal and a speed camera, speed bump or
   # road speed limit profile; the guidance (kovaNavigation) is published on every drive.
   profiles = read_profiles(params) if CP.openpilotLongitudinalControl and not CP.dashcamOnly else {}
   profile = max(profiles.values(), default=0)
+  # KOVA kova_settingsapply_1203 B: a profile turned on while driving gets its inputs from then on. kova_settingsapply2_1203
+  # (마) (janpoo 2026-12-03 23:53): one turned off keeps them until plannerd runs that kind no more (its point and the way
+  # back up are finished, camera_runtime.profile_switches), then they stop
+  live_profiles = LiveProfiles(params, profiles) if CP.openpilotLongitudinalControl and not CP.dashcamOnly else None
+  provided = ProvidedProfiles(profiles, start) if live_profiles is not None else None
 
   # The stock navigation CAN gives camera warnings and the road limit, no speed bumps. It is read on every drive
-  # for kovaNavigation.vehicleNaviValid; its camera events only with a speed camera or road speed limit profile.
+  # for kovaNavigation.vehicleNaviValid and selectedRoadLimitKph; its camera events only with a speed camera or road speed
+  # limit profile.
   vehicle_cameras = bool(profiles.get(CAMERA_KIND) or profiles.get(ROAD_LIMIT_KIND))
   nav = NavCamera(vehicle_navi_signal(CP), is_metric=params.get_bool("IsMetric"), road_limit=bool(profiles.get(ROAD_LIMIT_KIND)),
                   vehicle_cameras=vehicle_cameras)
@@ -328,11 +388,17 @@ def main():
       for event in messaging.drain_sock(can_sock):
         nav.handle_can(event)
     now_ns = time.monotonic_ns()
+    if live_profiles is not None and (changed := live_profiles.poll(now_ns)) is not None:
+      profile = provide_inputs(nav, provided.saved_changed(changed))
+      cloudlog.info("navcamd: profiles %s while driving", changed)
     network.refresh(now_ns)
     for data, address in network.receive():
       nav.receive(data, address, now_ns, network.interface.network if network.interface is not None else None)
     if now_ns >= next_step_ns:
       next_step_ns = now_ns + STEP_NS
+      if provided is not None and (running := provided.poll(now_ns)) is not None:
+        profile = provide_inputs(nav, running)
+        cloudlog.info("navcamd: inputs %s, plannerd runs a profile turned off no more", running)
       events = nav.step(now_ns)
       if events and profile:
         pm.send(CAMERA_EVENT_SERVICE, camera_message(events))

@@ -135,6 +135,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     alwaysLateralUnavailable @108;
     autoLaneChange @109;
     commaPreparing @110;
+    doorOpenDriving @111;
+    seatbeltUnlatchedDriving @112;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -417,6 +419,35 @@ enum KovaAutoLaneChange {
   pending @1;    # starts by itself after the blinker delay
   waiting @2;    # waits for the side lane (blind spot cleared just now, lane not seen yet)
   returning @3;  # canceled before crossing, steering back to the original lane
+  edgeLane @4;   # navigation reports the leftmost / rightmost lane: no automatic start towards that side
+  # KOVA kova_lcsettle_1204: crossed, steering to the centre of the new lane (kovapilot/lateral/auto_lane_change.py)
+  settlePath @5;        # the model path 4 s ahead is past the far line of the new lane (normal row)
+  settlePathUrgent @6;  # the same, urgent row (the normal plan comes within 0.5 m of the far line)
+  settlePast @7;        # the car is more than 0.5 m past the new lane centre and still moving on (normal row)
+  settlePastUrgent @8;  # the same, urgent row
+  settleLate @9;        # the lane change started within 0.4 m of the line: from the crossing (urgent row)
+}
+
+# KOVA lane centering (steering.lane_centering, kovapilot/lateral/lane_centering.py)
+enum KovaLaneCentering {
+  off @0;     # setting off
+  idle @1;    # nothing added: a condition is not met
+  active @2;  # the correction acts (also while ramping in)
+  fading @3;  # a condition ended, the correction ramps out
+}
+
+# KOVA automatic turn signal (steering.auto_blinker, kovapilot/navigation/nav_blinker.py): the side openpilot lights
+enum KovaTurnSignal {
+  none @0;
+  left @1;
+  right @2;
+}
+
+# KOVA lane line camera at the navigation outermost-lane block (steering.lane_camera_nav_edge, modelV2.meta)
+enum KovaLaneCameraRelease {
+  none @0;          # no navigation outermost-lane block with rule R this frame (or the setting is 0)
+  released @1;      # 2 record and release: rule R held on the blinker side and lifted the block (nav_edge) this frame
+  wouldRelease @2;  # 1 record only: rule R held there and would have lifted it; the block stayed (edgeLane)
 }
 
 struct CanData {
@@ -1159,6 +1190,14 @@ struct ModelDataV2 {
     # KOVA: a lane change to that side would be allowed now (cluster lane line and lane change icon, kovapilot/hud/lane_display.py)
     kovaLaneChangeAvailableLeft @12 :Bool;
     kovaLaneChangeAvailableRight @13 :Bool;
+    # KOVA: openpilot lights the turn signal on that side (steering.auto_blinker); controlsd passes it in CarControl
+    kovaTurnSignal @14 :KovaTurnSignal;
+    # KOVA steering.lane_centering: its state and the lateral acceleration it adds to desiredCurvature (m/s^2, + right)
+    kovaLaneCentering @15 :KovaLaneCentering;
+    kovaLaneCenteringAccel @16 :Float32;
+    # KOVA steering.lane_camera_nav_edge (kovapilot/vision/lane_camera.py rule R, kova_laneguardfix_1203): the automatic
+    # lane change met the navigation outermost-lane block of the blinker side this frame while rule R held there
+    kovaLaneCameraRelease @17 :KovaLaneCameraRelease;
 
 
     deprecated :group {
@@ -2608,6 +2647,33 @@ struct KovaNavigation {
   remainingDistanceM @9 :UInt32;
   remainingTimeS @10 :UInt32;
   vehicleNaviValid @11 :Bool;  # the car navigation reported road info (speed limit or camera) within the last second
+  # lane_current of the app within 2 s: lanes on the road and the car's lane (1 the leftmost, carrot lane strip); 0 unknown
+  laneValid @12 :Bool;
+  laneCount @13 :UInt8;
+  currentLane @14 :UInt8;
+  # traffic_signal / crossroad of the app within 4 s while visible, m, counted down with the wheel distance since the report;
+  # -1 none. Recorded only (janpoo 2026-12-02 12:37 A): no control reads them yet.
+  trafficSignalDistanceM @15 :Float32 = -1.0;
+  crossroadDistanceM @16 :Float32 = -1.0;
+  # The lane picture of the same lane_current value (carrot_navi_api.md 5.2 Lane), set with laneValid and only while each of
+  # its available[], turn_info[] and etc_info[] has laneCount values in the Int16 range carrot keeps (carrot_navi_cereal
+  # _int16_list); empty lists, -1 and false otherwise. One value per lane, left to right (carrot draws index 0 at the left),
+  # as the app sent them (kova_navlanefix_1203, janpoo 2026-12-03 21:57). The gateway sends KovaLink laneGuidance from
+  # laneTurnInfo and laneAvailable; it sends no lane as the car's lane.
+  laneAvailable @17 :List(Int16);  # > 0: a recommended lane (carrot cluster_renderer and overlay.js draw it so)
+  # arrow bits (TMAP SDK LaneTurnType): 1 U-turn, 2 left, 4 left side, 8 straight, 16 right side, 32 right; that the app
+  # sends these bits is from the TMAP SDK, not checked against a drive log
+  laneTurnInfo @18 :List(Int16);
+  # other info bits (TMAP SDK LaneEtcType): 1 left pocket, 2 right pocket, 4 overpass, 8 underpass, 16 rotary, 32 P-turn,
+  # 64 bus, 0x80 suggested lane; not checked against a drive log either
+  laneEtcInfo @19 :List(Int16);
+  laneDistanceM @20 :Int32 = -1;  # distance_m of the value: m to the lane guide point as reported, not counted down; -1 none
+  laneVisible @21 :Bool;  # visible of the value: the app shows the lane guide
+  # The road speed limit navcamd follows (navcamd.road_limit_choice): the v2 app while it reports, else the car navigation
+  # while no app is connected, kph rounded (a mph car navigation limit converted; its mph number survives the rounding); 0 none.
+  # The road speed limit profile and the road speed limit sync in card (kova_limitsync_1203) follow this value. UInt8 (the
+  # limits are 10-200) fits the free bits of the data section, so a message without it keeps its logged bytes.
+  selectedRoadLimitKph @22 :UInt8;
 
   struct Guide {
     valid @0 :Bool;
@@ -2622,9 +2688,41 @@ struct KovaNavigation {
 
   enum Source {
     none @0;
-    carrotV2 @1;  # carrot modified TMAP, WebSocket v2 on TCP 7714
-    carrotLegacy @2;  # UDP 7706 JSON: cameras only, no guidance here
+    kovaNaviV2 @1;  # carrot modified TMAP, WebSocket v2 on TCP 7714
+    kovaNaviLegacy @2;  # UDP 7706 JSON: cameras only, no guidance here
   }
+}
+
+# KOVA lane line camera (openpilot/kovapilot/vision/laned.py, process kovalaned, steering.lane_camera_nav_edge 1 or 2;
+# kova_laneguardfix_1203): the carrot xiaoge lane model (lane.onnx, kovapilot/vision/lane_inference.py) on the road camera
+# Y plane, one message per result, a result every 0.4 s (about 2.5 Hz). Logged for tuning after drives; the automatic lane
+# change (modeld) reads leftDashedCount / rightDashedCount for rule R (kovapilot/vision/lane_camera.py).
+struct KovaLaneLine {
+  frameId @0 :UInt32;  # road camera frame of this result (VisionIpc frame_id); 0 without a frame
+  timestampSof @1 :UInt64;  # that frame's start of frame, ns (camerad clock); 0 without a frame
+  valid @2 :Bool;  # OpenCV and the model loaded and this frame ran (lane_inference valid)
+  leftType @3 :Int8;  # lane_inference leftLine: -1 no candidate, 0 dashed (class 1), 1 solid (classes 0, 2, 5)
+  rightType @4 :Int8;  # lane_inference rightLine, the same
+  leftConf @5 :Float32;  # lane_inference leftConf: class score of the chosen candidate, 0 without one
+  rightConf @6 :Float32;  # lane_inference rightConf
+  # dashed results in a row on that side, neighbouring results at most 0.8 s apart by timestampSof (rule R: >= 3); 0 after
+  # a solid line, no candidate or an invalid result; at most 255
+  leftDashedCount @7 :UInt8;
+  rightDashedCount @8 :UInt8;
+  candidates @9 :UInt8;  # lane_inference candidatesCount: lines kept after the mask checks, at most 255
+  inferenceMs @10 :Float32;  # wall time of infer() for this frame, ms (carrot last_lane_inference_ms)
+  threadCpuMs @11 :Float32;  # CPU time of the kovalaned thread for it, ms (time.thread_time; OpenCV worker threads not included)
+}
+
+# KOVA road speed limit sync as card runs it (navigation.road_speed_limit_sync, kovapilot/longitudinal/road_limit_sync.py;
+# kova_speedfix_1204, janpoo 2026-12-04 09:04): card sends it every step on cars where KOVA owns the set speed, and plannerd
+# lets the road speed limit profile slow the car only while mode is 2 and follows (kovapilot/bridges/road_limit_sync.py).
+struct KovaRoadLimitSync {
+  mode @0 :UInt8;  # the setting card runs now: 0 off, 1 raise only, 2 raise and lower
+  limitNumber @1 :UInt8;  # the last valid limit as the cluster shows it (km/h, mph on an imperial car), 0 none
+  # mode 2: the cluster number is set to that limit, or will be once it has lasted 3 s; false after the driver changed the
+  # set speed under that limit (until a different limit held 3 s or a new engagement), and with mode 0 or 1
+  follows @2 :Bool;
 }
 
 struct Event {
@@ -2816,6 +2914,8 @@ struct Event {
     navRoute @83 :NavRoute;
     kovaCameraEvents @154 :List(KovaCameraEvent);
     kovaNavigation @155 :KovaNavigation;
+    kovaLaneLine @156 :KovaLaneLine;
+    kovaRoadLimitSync @157 :KovaRoadLimitSync;
     navThumbnailDEPRECATED @84 :Thumbnail;
     gnssMeasurementsDEPRECATED @91 :GnssMeasurements;
     mapRenderStateDEPRECATED @105: MapRenderState;

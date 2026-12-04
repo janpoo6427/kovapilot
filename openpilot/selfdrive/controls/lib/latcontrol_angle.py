@@ -1,11 +1,46 @@
 import math
 
+import numpy as np
+
 from openpilot.cereal import log
+from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.structs import car
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 
 # TODO This is speed dependent
 STEER_ANGLE_SATURATION_THRESHOLD = 2.5  # Degrees
+
+
+def angle_steer_limited(angle_command_deg, angle_sent_deg):
+  # the car sent a different angle than the command it got: limited by its own limits (steer_limited_by_safety)
+  return abs(angle_command_deg - angle_sent_deg) > STEER_ANGLE_SATURATION_THRESHOLD
+
+
+class AngleCommandFilter:
+  """kovapilot kova_takectlfix_1201: the command a Hyundai CAN-FD angle carcontroller limits.
+  It smooths the request at low speed (opendbc carcontroller ANGLE_FILTER_RC_BP / ANGLE_FILTER_RC_V, 0.2 s at 5 m/s, none
+  from 20 m/s) and sets the smoothing to the measured angle while it does not steer, then applies its limits. The sent
+  angle trails the raw request by the smoothing alone, so it is compared with this smoothed request instead."""
+
+  def __init__(self, rc_bp, rc_v, dt):
+    self.rc_bp = rc_bp
+    self.rc_v = rc_v
+    self.filter = FirstOrderFilter(0.0, rc_v[1], dt)
+
+  def update(self, lat_active, v_ego, steering_angle_deg, angle_request_deg):
+    if not lat_active:
+      self.filter.x = steering_angle_deg
+      return float(steering_angle_deg)
+    self.filter.update_alpha(float(np.interp(v_ego, self.rc_bp, self.rc_v)))
+    return float(self.filter.update(angle_request_deg))
+
+
+def get_angle_command_filter(CP, dt):
+  # only Hyundai angle cars smooth the request in the carcontroller; the values come from opendbc, not copies
+  if CP.brand == "hyundai" and CP.steerControlType == car.CarParams.SteerControlType.angle:
+    from opendbc.car.hyundai.carcontroller import ANGLE_FILTER_RC_BP, ANGLE_FILTER_RC_V
+    return AngleCommandFilter(ANGLE_FILTER_RC_BP, ANGLE_FILTER_RC_V, dt)
+  return None
 
 
 def get_angle_hold_limit(CP):

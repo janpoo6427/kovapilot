@@ -36,12 +36,17 @@ async def _with_client(test_case, *, is_offroad=True):
     await test_case(client)
 
 
-def test_auto_engage_is_saved_while_driving_and_shows_both_axes():
-  # janpoo 11/27: selfdrived re-reads the preference about once a second, so it is
-  # saved while driving (previously Park only) and reports "applying" until acknowledged.
-  observed = {"value": 0, "lateral": "off", "longitudinal": "off"}
+def test_auto_engage_is_saved_while_driving_and_shows_one_row():
+  # janpoo 11/27: saved while driving (previously Park only). kova_settingsapply_1203 (janpoo 12/03 22:36 "응 그렇게 고쳐"):
+  # one row like every setting, from this start's CarParams (no live steering and cruise rows from selfdrived's status
+  # file): on needs the panda flag of the start (pedal resume), off applies at once.
+  from openpilot.kovapilot.tests.test_gateway_apply_states import VehicleParams, car_params
+  # kova_settingsfix_1204: the automatic cruise names its car condition (autoCruiseCapable): the app takes the conditions
+  # from the same CarParams, as the gateway does on the comma
+  vehicle = VehicleParams(car_params(long=True, pedal_resume=True))
   app = create_app(KovaParamsStore(MemoryBackend()), lambda: False, parked_provider=lambda: False,
-                   applied_auto_engage_provider=lambda: observed)
+                   car_params=lambda: car_params(long=True, pedal_resume=True),
+                   dependency_conditions=lambda: vehicle_dependency_conditions(vehicle))
 
   async def check():
     data = {"key": AUTO_CRUISE_KEY, "value": 1, "expectedRevision": 0}
@@ -49,12 +54,12 @@ def test_auto_engage_is_saved_while_driving_and_shows_both_axes():
       response = await client.post("/v1/kova-params/update", json=data)
       assert response.status == 200
       item = next(s for s in (await response.json())["settings"] if s["key"] == AUTO_CRUISE_KEY)
-      assert item["applyState"] == "applying"
-      observed.update(value=1, lateral="paused", longitudinal="active")
-      response = await client.get("/v1/kova-params")
+      assert (item["appliedValue"], item["applyState"]) == (1, "applied")
+      assert [(s["title"]["ko"], s["state"]) for s in item["runtimeStates"]] == [("자동 크루즈", "active")]
+      response = await client.post("/v1/kova-params/update", json={"key": AUTO_CRUISE_KEY, "value": 0, "expectedRevision": 1})
       item = next(s for s in (await response.json())["settings"] if s["key"] == AUTO_CRUISE_KEY)
-      assert [s["state"] for s in item["runtimeStates"]] == ["paused", "active"]
-      assert item["applyState"] == "applied"
+      assert (item["appliedValue"], item["applyState"]) == (0, "applied")
+      assert [s["state"] for s in item["runtimeStates"]] == ["off"]
 
   asyncio.run(check())
 
@@ -111,7 +116,9 @@ def test_gateway_reports_saved_and_applied_dependency_states_without_rewriting_p
         return next(d["state"] for d in item["dependencies"] if d["condition"] == condition)
 
       assert state(await setting(CRUISE_SYNC_KEY), "openpilotLongitudinalApplied") == "unknown"
-      assert state(await setting("navigation.speed_camera_profile"), "verifiedCameraInput") == "unknown"
+      # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
+      assert state(await setting("navigation.speed_camera_profile"), "openpilotLongitudinalApplied") == "unknown"
+      assert "verifiedCameraInput" not in {d.get("condition") for d in (await setting("navigation.speed_camera_profile"))["dependencies"]}
       # The screen brightness is the Fixed level and the auto maximum: no mode condition in any mode.
       assert not (await setting("display.onroad_brightness_fixed")).get("dependencies")
       assert (await update("display.onroad_brightness_mode", 2, 0))["revision"] == 1
@@ -130,7 +137,7 @@ def test_gateway_reports_saved_and_applied_dependency_states_without_rewriting_p
       assert state(cruise, "openpilotLongitudinalApplied") == "met"
       assert state(cruise, "openpilotCruiseSpeedOwner") == "met"
       assert state(cruise, "acceleratorDisengagementOff") == "unmet"
-      assert state(await setting("navigation.speed_camera_profile"), "verifiedCameraInput") == "met"
+      assert state(await setting("navigation.speed_camera_profile"), "openpilotLongitudinalApplied") == "met"
 
       cp = car.CarParams.new_message(pcmCruise=True)
       vehicle.values["CarParams"] = cp.to_bytes()
@@ -196,12 +203,14 @@ def test_same_subnet_can_save_control_preferences_without_a_token(tmp_path, monk
 
         doc, settings = await save(CRUISE_SYNC_KEY, 1, 0)
         assert doc["revision"] == 1
-        assert settings[CRUISE_SYNC_KEY]["applyState"] == "pendingRestart"
+        # kova_settingsapply_1203 (janpoo 12/03 21:50): applies while driving, card takes it within 0.1 s
+        assert settings[CRUISE_SYNC_KEY]["applyState"] == "applying"
         assert settings[CRUISE_SYNC_KEY]["appliedValue"] == 0
 
         doc, settings = await save(CURVE_SLOWDOWN_KEY, 1, 1)
         assert doc["device"] == {"offroad": False, "parked": False}
-        assert settings[CURVE_SLOWDOWN_KEY]["applyState"] == "pendingParked"
+        # kova_settingsapply_1203 B (janpoo 12/03 21:50): applies while driving, plannerd takes it after the curve now
+        assert settings[CURVE_SLOWDOWN_KEY]["applyState"] == "applying"
         assert settings[CURVE_SLOWDOWN_KEY]["appliedValue"] == 0
 
         _, settings = await save("steering.always_on", 1, 2)
@@ -250,8 +259,10 @@ def test_curve_slowdown_preference_is_saved_and_remains_pending():
         assert setting["type"] == "enum"
         assert setting["defaultValue"] == 0
         assert type(setting["value"]) is int and setting["value"] == value
-        assert setting["applyStatus"] == "pendingConsumer"
-        assert "appliedValue" not in setting
+        # kova_settingsfix_1204: plannerd reads both curve switches (the definition says available, not pendingConsumer);
+        # without a planner report this app shows the saved value of an immediate setting as applied
+        assert setting["applyStatus"] == "available"
+        assert (setting["appliedValue"], setting["applyState"]) == (value, "applied")
 
   asyncio.run(_with_client(check, is_offroad=False))
 
@@ -319,7 +330,8 @@ def test_gateway_updates_cruise_config_seen_by_another_store():
       response = await client.post("/v1/kova-params/update", json=payload)
       assert response.status == 200
       settings = {setting["key"]: setting for setting in (await response.json())["settings"]}
-      assert settings[CRUISE_SYNC_KEY]["applyState"] == "pendingRestart"
+      # kova_settingsapply_1203 (janpoo 12/03 21:50): applies while driving, card takes it within 0.1 s
+      assert settings[CRUISE_SYNC_KEY]["applyState"] == "applying"
       assert type(settings[CRUISE_SYNC_KEY]["appliedValue"]) is int
       assert settings[CRUISE_SYNC_KEY]["appliedValue"] == 0
       assert read_cruise_sync_settings(runtime) == (True, False)
@@ -369,8 +381,9 @@ def test_curve_slowdown_reports_planner_application_and_unsupported_vehicle():
       assert (await setting(await client.get("/v1/kova-params")))["applyState"] == "awaitingStart"
       applied = 0
       saved = await setting(await client.get("/v1/kova-params"))
-      assert saved["applyPolicy"] == "parked"
-      assert saved["applyState"] == "pendingParked"
+      assert saved["applyPolicy"] == "immediate"  # kova_settingsapply_1203 B: applies while driving (was parked)
+      # kova_settingsapply_1203 B: applies while driving (applying until plannerd took it)
+      assert saved["applyState"] == "applying"
       assert saved["value"] == 1 and saved["appliedValue"] == 0
       applied = 1
       active = await setting(await client.get("/v1/kova-params"))
@@ -519,3 +532,31 @@ def test_corrupt_settings_are_unavailable_without_details():
       await test_case(client)
 
   asyncio.run(run_test())
+
+
+def test_onroad_screen_mode_switches_while_driving():
+  # kova_clockimpl_1203 (janpoo 12/03 14:11): KovaLink switches the onroad screen Driving 0 <-> Clock 1 while driving
+  key = "display.onroad_screen_mode"
+
+  async def check(client):
+    async with client.get("/v1/kova-params") as response:
+      item = next(s for s in (await response.json())["settings"] if s["key"] == key)
+    assert (item["value"], item["defaultValue"], item["options"], item["access"]) == (0, 0, [0, 1], "readWrite")
+    assert item["optionTitles"] == {"0": {"ko": "주행", "en": "Driving"}, "1": {"ko": "시계", "en": "Clock"}}
+    for revision, value in enumerate((1, 0, 1, 0)):
+      async with client.post("/v1/kova-params/update", json={"key": key, "value": value, "expectedRevision": revision}) as response:
+        assert response.status == 200
+        document = await response.json()
+      item = next(s for s in document["settings"] if s["key"] == key)
+      assert document["revision"] == revision + 1
+      assert type(item["value"]) is int and item["value"] == value
+      # kova_settingsapply_1203 (janpoo 12/03 21:43, 22:27): an immediate setting reports the saved value as applied
+      assert item["applyStatus"] == "available" and (item["appliedValue"], item["applyState"]) == (value, "applied")
+    for bad in (2, -1, True, "1", 1.0):
+      async with client.post("/v1/kova-params/update", json={"key": key, "value": bad, "expectedRevision": 4}) as response:
+        assert response.status == 400
+    async with client.get("/v1/kova-params") as response:
+      document = await response.json()
+    assert document["revision"] == 4 and next(s for s in document["settings"] if s["key"] == key)["value"] == 0
+
+  asyncio.run(_with_client(check, is_offroad=False))

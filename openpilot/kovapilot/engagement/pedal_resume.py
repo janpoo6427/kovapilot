@@ -14,19 +14,23 @@ is covered by the press and the release. The accelerator never starts when it di
 carrot waits 20 s after entering Drive; here the start waits only for comma to be ready after ignition (the end of
 the "Getting Ready" alert, bridges/auto_engage_runtime.py CommaStartUp; janpoo 11/30 09:01 "D 넣고 20초 지나기 전은
 준비중 메시지가 끝날 때부터는 켜지는것으로"). Drive is still needed.
-Starts that carrot makes without a driver pedal moment (soft hold, forward collision distance,
-desired speed, traffic light) are not made here.
+Starts that carrot makes without a driver pedal moment (forward collision distance, desired speed, traffic light) are not
+made here. carrot's soft hold is (kova_hillhold_fix_1201, janpoo 12/01 decision 1 A): standing in Drive with the brake
+held longer than SOFT_HOLD_BRAKE_NS, the brake release starts cruise standing still also without a close lead or with the
+wheel between 20 and 70 degrees; kovapilot/longitudinal/standstill_hold.py then keeps the car standing until the
+accelerator, or until the planner starts behind a lead that drives off.
 """
 
 from dataclasses import dataclass
 
 GAS_TOK_NS = 400_000_000              # carrot _gas_tok_timer: accelerator held longer than 0.4 s
 AUTO_GAS_TOK_SPEED_KPH = 0            # carrot AutoGasTokSpeed default
-GAS_WHILE_BRAKING_NS = 5_000_000_000  # carrot "Cruise off (gas pressed while braking)" timer
+GAS_WHILE_BRAKING_NS = 5_000_000_000  # carrot "Cruise off (gas pressed while braking)" timer, with the brake pedal pressed too
 MAX_STEERING_ANGLE_DEG = 70.0         # carrot AUTO_CRUISE_MAX_STEERING_ANGLE
 LOW_SPEED_STEERING_ANGLE_DEG = 20.0   # carrot brake release below AutoGasTokSpeed
 LOW_SPEED_LEAD_DISTANCE_M = 20.0      # carrot "Cruise on (lead car)"
 AUTHORITY_WAIT_NS = 500_000_000       # wait for panda controlsAllowed after the release
+SOFT_HOLD_BRAKE_NS = 600_000_000      # carrot soft hold: stood in Drive with the brake held longer than 0.6 s
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,7 @@ class PedalResume:
     self.gas_prev = False
     self.gas_since: int | None = None
     self.pending_until: int | None = None
+    self.brake_stand_since: int | None = None  # brake held standing in Drive since (soft hold)
 
   def update(self, i: PedalResumeInputs) -> bool:
     if i.cancel_pressed:
@@ -85,12 +90,24 @@ class PedalResume:
       self.cancel_state = False
 
     brake_released = self.brake_prev and not i.brake_pressed
+    standing = int(i.v_ego_cluster * 3.6 + 0.5) == 0
+    soft_hold = (brake_released and self.brake_stand_since is not None and
+                 i.now_ns - self.brake_stand_since > SOFT_HOLD_BRAKE_NS)
+    if i.brake_pressed and i.driving and standing:
+      if self.brake_stand_since is None:
+        self.brake_stand_since = i.now_ns
+    else:
+      self.brake_stand_since = None
     gas_pressed = i.gas_pressed and not self.gas_prev
     gas_released = self.gas_prev and not i.gas_pressed
     if i.gas_pressed:
       if not self.gas_prev:
         self.gas_since = i.now_ns
-      elif i.now_ns - self.gas_since > GAS_TOK_NS and i.a_ego < -0.5:
+      elif i.now_ns - self.gas_since > GAS_TOK_NS and i.a_ego < -0.5 and i.brake_pressed:
+        # both pedals: the brake pressed while the accelerator is held (kova_drive2_1201). The deceleration alone also
+        # comes with a light accelerator (000007c3 16:38:31-16:38:32.8 at 14-20 km/h, no brake): that blocked the next
+        # accelerator press at 16:38:35.58 with every start condition met, while panda allowed controls at 16:38:35.57.
+        # KOVA: 브레이크 없이 악셀만 살짝 밟아 느려진 것은 막지 않음(7c3 16:38:35.58 조건 다 맞는데 안 켜짐).
         self.blocked_until = i.now_ns + GAS_WHILE_BRAKING_NS
     self.brake_prev, self.gas_prev = i.brake_pressed, i.gas_pressed
 
@@ -99,7 +116,7 @@ class PedalResume:
       return False
 
     accelerator = gas_pressed or gas_released
-    if (brake_released or accelerator) and self._starts(i, brake_released, accelerator):
+    if (brake_released or accelerator) and self._starts(i, brake_released, accelerator, soft_hold):
       self.pending_until = i.now_ns + AUTHORITY_WAIT_NS
     if self.pending_until is None:
       return False
@@ -116,7 +133,7 @@ class PedalResume:
             steering_blocks(i.steering_angle_deg) or i.now_ns < self.blocked_until)
 
   @staticmethod
-  def _starts(i: PedalResumeInputs, brake_released: bool, accelerator: bool) -> bool:
+  def _starts(i: PedalResumeInputs, brake_released: bool, accelerator: bool, soft_hold: bool = False) -> bool:
     v_kph = int(i.v_ego_cluster * 3.6 + 0.5)
     if accelerator:
       # the accelerator press or release, at any speed (no AutoGasCancelSpeed floor, janpoo 11/28)
@@ -126,6 +143,9 @@ class PedalResume:
                                        blinker=i.blinker)
     if brake_released and not i.blinker:
       if v_kph > AUTO_GAS_TOK_SPEED_KPH:
+        return True
+      if soft_hold:
+        # soft hold: standing with the brake held longer than 0.6 s (the wheel limit stays in _blocked)
         return True
       return abs(i.steering_angle_deg) < LOW_SPEED_STEERING_ANGLE_DEG and 0 < i.lead_distance < LOW_SPEED_LEAD_DISTANCE_M
     return False

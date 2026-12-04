@@ -8,6 +8,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config import auto_engage_settings
 from openpilot.kovapilot.longitudinal.cruise_accelerator_sync import MIN_PRESS_SAMPLES
 from openpilot.kovapilot.tests.test_auto_engage import _runtime
@@ -147,9 +148,10 @@ def test_lfa_turning_always_on_lateral_on_keeps_waiting_and_off_locks(monkeypatc
 
 
 def card_setup(*, is_metric=True):
-  # card order: update_v_cruise, initialize_v_cruise and initialize_on_accelerator on the engaging step, then the bridge
+  # card order: update_v_cruise, initialize_v_cruise and resume_set_speed on the engaging step, then the bridge
   helper = VCruiseHelper(car.CarParams(pcmCruise=False, openpilotLongitudinalControl=True))
   bridge = CruiseAcceleratorSyncBridge(helper)
+  resume = ResumeSetSpeed()
   state = {"enabled_prev": False, "cs_prev": None}
 
   def step(speed_kph, pressed, *, enabled=True, buttons=()):
@@ -159,8 +161,11 @@ def card_setup(*, is_metric=True):
     CC = car.CarControl.new_message(enabled=enabled, longActive=enabled and not pressed)
     helper.update_v_cruise(CS, CC.enabled, is_metric=is_metric)
     if enabled and not state["enabled_prev"]:
+      kept_kph = helper.v_cruise_kph_last
       helper.initialize_v_cruise(state["cs_prev"], V_CRUISE_INITIAL)
-      bridge.initialize_on_accelerator(state["cs_prev"], is_metric)
+      resume.initialize(state["cs_prev"], helper, kept_kph=kept_kph, accelerator_alone=bridge.accelerator_alone(state["cs_prev"]),
+                        is_metric=is_metric)
+    resume.update(CS)
     bridge.update(CS, CC, inputs_valid=True, cruise_engaged=enabled and state["enabled_prev"], enabled=True,
                   stock_shadow=False, disengage_on_accelerator=False, is_metric=is_metric)
     state["enabled_prev"] = enabled
@@ -194,14 +199,14 @@ def test_set_speed_on_a_press_starts_at_the_current_speed():
     assert step(speed_kph, True) == shown, speed_kph
 
 
-def test_set_button_engagement_keeps_the_initial_cruise_speed():
-  # the SET button while pressing keeps the initial cruise speed (at least 40 km/h), then follows the pedal
+def test_set_button_engagement_sets_the_current_speed():
+  # the SET button while pressing sets the current speed (janpoo 11/30 20:25; before at least 40 km/h), then follows the pedal
   step = card_setup()
   step(12.8, False, enabled=False)
   step(12.8, True, enabled=False)
   step(12.8, True, enabled=False, buttons=[("decelCruise", True)])
   step(12.8, True, enabled=False, buttons=[("decelCruise", False)])
-  assert step(12.8, True) == V_CRUISE_INITIAL
+  assert step(12.8, True) == 13
   speed = 12.8
   while speed < 71.0:
     speed += 0.05
@@ -210,10 +215,10 @@ def test_set_button_engagement_keeps_the_initial_cruise_speed():
   assert step(speed, False) == 71
 
 
-def test_engagement_without_the_pedal_keeps_the_initial_cruise_speed():
+def test_engagement_without_the_pedal_sets_the_current_speed():
   step = card_setup()
   step(20.0, False, enabled=False)
-  assert step(20.0, False) == V_CRUISE_INITIAL
+  assert step(20.0, False) == 20
 
 
 def test_imperial_set_speed_on_a_press_uses_the_mph_grid():

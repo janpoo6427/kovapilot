@@ -26,6 +26,15 @@ V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 
+# KOVA: a radar point at or behind our front bumper (dRel below MATCH_MIN_DREL) is not an object ahead of us. When it is the best match
+# for the model lead, the model lead is used (as for a match that is not sane). Hyundai CAN-FD group 3 reports cars
+# driving beside us, and objects with a too long OBJECT_LENGTH, with their rear behind the bumper; opendbc clamps that
+# to dRel 0.0 (radar_interface.py) and keeps the point for the side lane checks. Matched to the model lead such a point
+# made false FCWs (2026-12-01 drive 000007c0: a car 3.2 m to the side twice, a lead the stock SCC saw 3.5-5.4 m ahead
+# once, all at dRel 0.0). The group 3 distance has 0.1 m steps; a rear exactly at the bumper can also come out as
+# 1.7e-16 m from float rounding, so anything below half a step counts as at the bumper.
+MATCH_MIN_DREL = 0.05  # m
+
 
 class KalmanParams:
   def __init__(self, dt: float):
@@ -123,6 +132,8 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
     return prob_d * prob_y * prob_v
 
   track = max(tracks.values(), key=prob)
+  if track.dRel < MATCH_MIN_DREL:
+    return None
 
   # if no 'sane' match is found return -1
   # stationary radar points can be false positives

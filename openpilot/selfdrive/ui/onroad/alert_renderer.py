@@ -32,6 +32,12 @@ SELFDRIVE_STATE_TIMEOUT = 5  # Seconds
 # KOVA: selfdrived alerts shown in the UI language (the texts are in translations/app_*.po)
 TRANSLATED_ALERT_EVENTS = {
   "commaPreparing": (tr_noop("Getting Ready"),),
+  # KOVA steering.lane_change_mode: the navigation reports the outermost lane (other autoLaneChange texts have no translation)
+  "autoLaneChange": (tr_noop("Leftmost Lane: No Auto Lane Change"), tr_noop("Rightmost Lane: No Auto Lane Change")),
+  # KOVA: the driver's door or belt while driving with openpilot steering (janpoo 11/30 15:06), the entry block too
+  # ("openpilot Unavailable" / "Door Open")
+  "doorOpenDriving": (tr_noop("Door Open"), tr_noop("Close the Door")),
+  "seatbeltUnlatchedDriving": (tr_noop("Seatbelt Unlatched"), tr_noop("Fasten Your Seatbelt")),
 }
 SELFDRIVE_UNRESPONSIVE_TIMEOUT = 10  # Seconds
 

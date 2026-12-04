@@ -95,7 +95,6 @@ def test_saved_toggle_changes_published_native_long_plan(monkeypatch):
 @pytest.mark.parametrize("native_long,interrupt", [
   (False, None),
   (True, lambda sm: setattr(sm["carState"], "brakePressed", True)),
-  (True, lambda sm: setattr(sm["carControl"].cruiseControl, "cancel", True)),
   (True, lambda sm: sm.logMonoTime.update(carState=0)),
   (True, lambda sm: setattr(sm["controlsState"], "forceDecel", True)),
 ])
@@ -139,25 +138,17 @@ def test_saved_change_waits_for_park_without_restarting_plannerd(monkeypatch, in
   assert applied.call_args_list == expected + [call(not initial, supported=True)]
 
 
-def test_parked_preference_requires_fresh_disengaged_control():
+def test_preference_applies_while_driving_unless_slowing():
+  # kova_settingsapply_1203 B (janpoo 12/03 21:50): no longer only stationary in Park with control released (was
+  # test_parked_preference_requires_fresh_disengaged_control); not while the runtime slows the car (busy)
   now = 1_000_000_000
   inputs = planner_inputs()
-  _set_vehicle(inputs, parked=True, enabled=False)
-  inputs.valid = dict.fromkeys(CURVE_INPUTS, True)
-  inputs.alive = dict.fromkeys(CURVE_INPUTS, True)
-  inputs.logMonoTime = dict.fromkeys(CURVE_INPUTS, now)
+  _set_vehicle(inputs, parked=False, enabled=True)
+  inputs["carControl"].latActive = True
+  inputs["selfdriveState"].active = True
   params = {"KovaParams": {"schemaVersion": 1, "revision": 0, "values": {CURVE_SLOWDOWN_KEY: 1}}}
   preference = curve_slowdown_settings.CurveSlowdownPreference(params)
-
-  inputs.logMonoTime["carControl"] = 0
-  assert preference.poll(inputs, now) is None
-  inputs.logMonoTime["carControl"] = now
-  inputs["carControl"].latActive = True
-  assert preference.poll(inputs, now) is None
-  inputs["carControl"].latActive = False
-  inputs["selfdriveState"].active = True
-  assert preference.poll(inputs, now) is None
-  inputs["selfdriveState"].active = False
+  assert preference.poll(inputs, now, busy=True) is None
   assert preference.poll(inputs, now) is True
 
 

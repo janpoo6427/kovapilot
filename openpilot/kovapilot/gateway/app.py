@@ -11,7 +11,9 @@ from typing import Any, Protocol
 
 from aiohttp import ClientError, web
 
+from openpilot.kovapilot.config import setting_conditions
 from openpilot.kovapilot.config.kova_params import (
+  APP_WRITE_RISKS,
   AUTO_CRUISE_KEY,
   CRUISE_SYNC_KEY,
   CURVE_SLOWDOWN_KEY,
@@ -22,18 +24,21 @@ from openpilot.kovapilot.config.kova_params import (
   KovaParamsStore,
   KovaParamsValidationError,
 )
+from openpilot.kovapilot.gateway import apply_states
+from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_SETTING_KEY, AutoUpdate
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
 from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitMutationDisabled, GitPlanChanged, GitRepository
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
-from openpilot.kovapilot.gateway.setting_dependencies import evaluate_dependencies
+from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
+from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, evaluate_dependencies
 
 
 API_SCHEMA_VERSION = 1
 MAX_REQUEST_BYTES = 64 * 1024
-LOCAL_NETWORK_WRITE_RISKS = frozenset(("display", "comfort", "behavior", "control"))
+LOCAL_NETWORK_WRITE_RISKS = APP_WRITE_RISKS  # one definition (kova_params.py), the settings import takes the same
 KOVA_PARAMS_STORE_KEY = web.AppKey("kova_params_store", KovaParamsStore)
 OFFROAD_PROVIDER_KEY = web.AppKey("offroad_provider", Callable[[], bool])
 PARKED_PROVIDER_KEY = web.AppKey("parked_provider", Callable[[], bool])
@@ -42,8 +47,9 @@ APPLIED_CURVE_PROVIDER_KEY = web.AppKey("applied_curve_provider", Callable[[], i
 APPLIED_NAV_TURN_PROVIDER_KEY = web.AppKey("applied_nav_turn_provider", Callable[[], int | str | None])
 # The two switches of the curve slowdown item, applied the same way by plannerd.
 CURVE_PROVIDER_KEYS = {CURVE_SLOWDOWN_KEY: APPLIED_CURVE_PROVIDER_KEY, NAV_TURN_SLOWDOWN_KEY: APPLIED_NAV_TURN_PROVIDER_KEY}
-APPLIED_AUTO_ENGAGE_PROVIDER_KEY = web.AppKey("applied_auto_engage_provider", Callable[[], dict | None])
 DEPENDENCY_CONDITIONS_KEY = web.AppKey("dependency_conditions", Callable[[], dict[str, str]])
+# when a saved value takes effect (apply_states.py, kova_settingsapply_1203): this session's CarParams, read once per start
+SESSION_CAR_PARAMS_KEY = web.AppKey("session_car_params", apply_states.SessionCarParams)
 TELEMETRY_KEY = web.AppKey("telemetry", Callable)
 SOCKETS_KEY = web.AppKey("telemetry_sockets", set)
 CAMERA_KEY = web.AppKey("camera", Callable)
@@ -52,6 +58,8 @@ GIT_LOCK_KEY = web.AppKey("git_lock", asyncio.Lock)
 NATIVE_LONGITUDINAL = web.AppKey("native_longitudinal", NativeLongitudinal)
 RESTART_KEY = web.AppKey("restart", DeviceRestart)
 OWNER_PAIRING_KEY = web.AppKey("owner_pairing", OwnerPairing)
+VEHICLE_INFO_KEY = web.AppKey("vehicle_info", Callable[[], dict])
+AUTO_UPDATE_KEY = web.AppKey("auto_update", AutoUpdate)
 
 
 class OffroadProvider(Protocol):
@@ -84,6 +92,13 @@ def _dependency_conditions(request: web.Request) -> dict[str, str]:
   return provider() if provider is not None else {}
 
 
+def _session(request: web.Request, offroad: bool) -> apply_states.SessionFlags | None:
+  # this start's CarParams (read once per start); read first, the dependency conditions take them from there too
+  # (apply_states.SessionParams, kova_settingsapply2_1203 (바))
+  session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
+  return session_cache.get(offroad) if session_cache is not None else None
+
+
 def _curve_application(request: web.Request, conditions: dict[str, str],
                        provider_key=APPLIED_CURVE_PROVIDER_KEY) -> int | str | None:
   longitudinal = conditions.get("openpilotLongitudinalApplied")
@@ -102,7 +117,16 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   document["device"] = _device_state(request) if device_state is None else device_state
   allowed = _allowed_write_risks(request)
   applied_cruise = request.app.get(APPLIED_CRUISE_PROVIDER_KEY)
+  offroad = bool(document["device"]["offroad"])
+  session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
+  session = _session(request, offroad)
   conditions = _dependency_conditions(request)
+  # kova_settingsfix_1204: the one judgement of every setting (config/setting_conditions.py) also says which settings this
+  # car cannot take (apply_states below), the same answer as the settings' visibility and /v1/vehicle-info
+  judged = setting_conditions.evaluate(document["settings"], {s["key"]: s["value"] for s in document["settings"]},
+                                       conditions, document.get("conditions"))
+  # without a condition source (a test app) the CarParams flags decide alone, as before
+  judging = request.app.get(DEPENDENCY_CONDITIONS_KEY) is not None
   for setting in document["settings"]:
     if allowed is not None and setting.get("risk") not in allowed:
       setting["access"] = "readOnly"
@@ -126,21 +150,15 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
           setting["applyState"] = "awaitingStart"
         else:
           setting["appliedValue"] = applied
-          setting["applyState"] = "applied" if applied == setting["value"] else "pendingParked"
+          setting["applyState"] = ("applied" if applied == setting["value"] else
+                                   "applying" if setting["applyPolicy"] == "immediate" else "pendingParked")
     elif setting["key"] == AUTO_CRUISE_KEY:
-      auto_engage_provider = request.app.get(APPLIED_AUTO_ENGAGE_PROVIDER_KEY)
-      auto_engage = auto_engage_provider() if auto_engage_provider is not None else None
-      if auto_engage is None:
-        setting["applyState"] = "awaitingStart"
-      else:
-        setting["appliedValue"] = auto_engage["value"]
-        if auto_engage["lateral"] != "unsupported" or auto_engage["longitudinal"] != "unsupported":
-          # selfdrived re-reads the preference about once a second.
-          setting["applyState"] = "applied" if auto_engage["value"] == setting["value"] else "applying"
-        setting["runtimeStates"] = [
-          {"title": {"ko": "조향", "en": "Steering"}, "state": auto_engage["lateral"]},
-          {"title": {"ko": "크루즈", "en": "Cruise"}, "state": auto_engage["longitudinal"]},
-        ]
+      # one row like every setting (janpoo 12/03 22:36): this start's CarParams decide it, no automatic cruise status read;
+      # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
+      apply_states.apply_auto_cruise(setting, session, offroad, judged[setting["key"]]["visibility"] if judging else None)
+    elif setting["key"] in apply_states.SESSION_KEYS and session_cache is not None:
+      apply_states.apply_session_setting(setting, session, offroad, conditions,
+                                         judged[setting["key"]]["visibility"] if judging else None)
     if provider is not None:
       applied = provider()
       if applied is None:
@@ -149,12 +167,28 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
         setting["appliedValue"] = applied
         if applied == setting["value"]:
           setting["applyState"] = "applied"
+        elif setting["applyPolicy"] == "immediate":
+          # card takes it within 0.1 s, after an accelerator press it may follow (kova_settingsapply_1203 B)
+          setting["applyState"] = "applying"
         else:
           setting["applyState"] = "pendingParked" if setting["applyPolicy"] == "parked" else "pendingRestart"
+    if "applyState" not in setting and setting["applyPolicy"] == "immediate" and setting.get("applyStatus", "available") == "available":
+      # read again while running: the saved value is the applied one (no reads for the display, janpoo 2026-12-03 22:27)
+      apply_states.apply_immediate_setting(setting)
   native = request.app.get(NATIVE_LONGITUDINAL)
   if native is not None:
     document["settings"].append(native.setting())
+  auto_update = request.app.get(AUTO_UPDATE_KEY)
+  if auto_update is not None:
+    # Automatic updates (stock DisableUpdates, janpoo6427 2026-12-01): changed
+    # by the same clients as a branch or commit.
+    document["settings"].append(auto_update.setting(_git_authorized(request)))
   evaluate_dependencies(document["settings"], conditions)
+  # kova_settingsfix_1204: shown, hidden with a guide, or not supported on this car - judged here, KovaLink only draws it
+  # (new fields only: every field above stays as it was for KovaLink 1.0.37)
+  add_judgement(document["settings"], conditions, document.get("conditions"))
+  # one row a setting for KovaLink's '작동 중 · 꺼짐 · 대기 · 미지원' from what is above (runtime_states.py, nothing read for it)
+  add_runtime_states(document["settings"])
   return document
 
 
@@ -184,13 +218,27 @@ async def get_kova_params(request: web.Request) -> web.Response:
   return web.json_response(_with_device_state(request, document))
 
 
+async def get_vehicle_info(request: web.Request) -> web.Response:
+  # read only: recognized vehicle, supported features, running model (vehicle_info.py)
+  provider = request.app.get(VEHICLE_INFO_KEY)
+  if provider is None:
+    return _error(503, "vehicle_info_unavailable", "vehicle info source is unavailable")
+  try:
+    body = provider()
+  except Exception:
+    return _error(503, "vehicle_info_unavailable", "vehicle info could not be read")
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
+
+
 def _parse_update_payload(payload: Any) -> tuple[str, Any, int]:
   if not isinstance(payload, dict):
     raise KovaParamsValidationError("request body must be a JSON object")
   expected_fields = {"key", "value", "expectedRevision"}
   if payload.get("key") == NATIVE_LONGITUDINAL_KEY:
     expected_fields.add("expectedValue")
-  if set(payload) != expected_fields:
+  # The automatic update switch takes expectedValue too, and is also written without it.
+  optional_fields = {"expectedValue"} if payload.get("key") == AUTO_UPDATE_SETTING_KEY else set()
+  if not expected_fields <= set(payload) <= expected_fields | optional_fields:
     raise KovaParamsValidationError("request fields must be key, value, and expectedRevision")
   key = payload["key"]
   if not isinstance(key, str) or not key:
@@ -211,10 +259,11 @@ async def update_kova_params(request: web.Request) -> web.Response:
     return _error(400, "invalid_json", "request body must be valid JSON")
 
   store = request.app[KOVA_PARAMS_STORE_KEY]
+  device_state = _device_state(request)
+  _session(request, device_state["offroad"])  # for the conditions and the openpilot longitudinal capability below
   if key in CURVE_PROVIDER_KEYS and _curve_application(request, _dependency_conditions(request),
                                                        CURVE_PROVIDER_KEYS[key]) == "unsupported":
     return _error(403, "update_forbidden", "curve slowdown is unsupported by the vehicle or planner")
-  device_state = _device_state(request)
   try:
     if key == NATIVE_LONGITUDINAL_KEY and (native := request.app.get(NATIVE_LONGITUDINAL)) is not None:
       expected_value = payload["expectedValue"]
@@ -224,6 +273,11 @@ async def update_kova_params(request: web.Request) -> web.Response:
       if document["revision"] != expected_revision:
         raise KovaParamsRevisionConflict("settings changed")
       native.save(value, expected_value)
+    elif key == AUTO_UPDATE_SETTING_KEY and (auto_update := request.app.get(AUTO_UPDATE_KEY)) is not None:
+      document = await asyncio.to_thread(store.document)
+      if document["revision"] != expected_revision:
+        raise KovaParamsRevisionConflict("settings changed")
+      await asyncio.to_thread(auto_update.save, value, payload.get("expectedValue"), authorized=_git_authorized(request))
     else:
       document = await asyncio.to_thread(
         store.update,
@@ -416,7 +470,9 @@ async def git_api(request):
       limit, cursor = int(request.query.get("limit", 20)), int(request.query.get("cursor", 0))
       if not 1 <= limit <= 100 or not 0 <= cursor <= 10_000:
         raise ValueError
-      callback, args = repo.log, (limit, cursor)
+      # ?branch=<origin branch>: that branch's history, to pick an older
+      # commit of another branch in one change (janpoo6427 2026-11-30).
+      callback, args = repo.log, (limit, cursor, request.query.get("branch"))
     elif action == "status":
       callback, args = repo.status, (_git_authorized(request),)
     elif action == "branches":
@@ -447,10 +503,10 @@ async def git_api(request):
 
 async def git_apply(request):
   repo = request.app.get(GIT_KEY)
-  # A pull (newest commit of the installed branch) is taken at any vehicle
-  # state; repo.apply checks Park or offroad for a branch switch or a reset.
-  if repo is None or not repo.can_apply(_git_authorized(request), pull=True):
-    return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
+  # Any vehicle state (janpoo6427 2026-11-30): registered phone, updates on,
+  # updater idle, no other change running.
+  if repo is None or not repo.can_apply(_git_authorized(request)):
+    return _error(403, "git_mutation_disabled", "maintenance requires authorized access and an idle updater")
   lock = request.app[GIT_LOCK_KEY]
   if lock.locked():
     return _error(503, "git_busy", "repository inspection is in progress")
@@ -464,9 +520,9 @@ async def git_apply(request):
   except GitPlanChanged:
     return _error(409, "git_plan_changed", "refresh the preview before applying")
   except GitMutationDisabled:
-    return _error(403, "git_mutation_disabled", "maintenance requires authorized access, Park or offroad, and an idle updater")
+    return _error(403, "git_mutation_disabled", "maintenance requires authorized access and an idle updater")
   except GitApplyBlocked:
-    return _error(403, "git_apply_blocked", "the updater is busy or the working tree is not known and clean")
+    return _error(403, "git_apply_blocked", "the updater is busy or another change is running")
   except (ValueError, TypeError):
     return _error(400, "invalid_git_request", "invalid Git parameters or target")
   except (OSError, SubprocessError):
@@ -491,10 +547,11 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                applied_cruise_provider: Callable[[], int | None] | None = None,
                applied_curve_provider: Callable[[], int | str | None] | None = None,
                applied_nav_turn_provider: Callable[[], int | str | None] | None = None,
-               applied_auto_engage_provider: Callable[[], dict | None] | None = None,
                dependency_conditions: Callable[[], dict[str, str]] | None = None,
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
-               restart=None, owner_pairing=None) -> web.Application:
+               restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None,
+               car_params: Callable[[], bytes | None] | None = None,
+               session_car_params: apply_states.SessionCarParams | None = None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -506,10 +563,13 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[APPLIED_CURVE_PROVIDER_KEY] = applied_curve_provider
   if applied_nav_turn_provider is not None:
     app[APPLIED_NAV_TURN_PROVIDER_KEY] = applied_nav_turn_provider
-  if applied_auto_engage_provider is not None:
-    app[APPLIED_AUTO_ENGAGE_PROVIDER_KEY] = applied_auto_engage_provider
   if dependency_conditions is not None:
     app[DEPENDENCY_CONDITIONS_KEY] = dependency_conditions
+  if session_car_params is not None:
+    # the gateway's own, shared with the dependency conditions (apply_states.SessionParams, kova_settingsapply2_1203 (바))
+    app[SESSION_CAR_PARAMS_KEY] = session_car_params
+  elif car_params is not None:
+    app[SESSION_CAR_PARAMS_KEY] = apply_states.SessionCarParams(car_params)
   app[SOCKETS_KEY] = set()
   app[LAN_SOCKETS_KEY] = set()
   if lan_access is not None:
@@ -527,9 +587,14 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[RESTART_KEY] = restart
   if owner_pairing is not None:
     app[OWNER_PAIRING_KEY] = owner_pairing
+  if vehicle_info is not None:
+    app[VEHICLE_INFO_KEY] = vehicle_info
+  if auto_update is not None:
+    app[AUTO_UPDATE_KEY] = auto_update
   app.on_shutdown.append(close_sockets)
   app.router.add_get("/v1/health", health)
   app.router.add_get("/v1/kova-params", get_kova_params)
+  app.router.add_get("/v1/vehicle-info", get_vehicle_info)
   app.router.add_post("/v1/kova-params/update", update_kova_params)
   app.router.add_get("/v1/telemetry", telemetry_stream)
   app.router.add_post("/v1/stream", stream_offer)
@@ -539,4 +604,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
   app.router.add_post("/v1/device/restart", device_restart)
   app.router.add_post("/v1/owner/pair", owner_pair)
   app.router.add_post("/v1/owner/confirm", owner_confirm)
+  if models is not None:
+    # eGPU model choice for the next ignition (kova_modelsel_impl_1202, gateway/models_api.py)
+    from openpilot.kovapilot.gateway.models_api import attach as attach_models
+    attach_models(app, models)
   return app

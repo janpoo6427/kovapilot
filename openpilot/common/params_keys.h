@@ -70,9 +70,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsReleaseBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"IsTestedBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"JoystickDebugMode", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
+    // the dashcam mode chosen with cancel held 5 s in Park, kept until the same hold (kovapilot/engagement/park_cancel_hold.py)
+    {"KovaDashcamMode", {PERSISTENT, BOOL}},
     {"KovaGapFourLevelCar", {PERSISTENT, STRING}},
     {"KovaGitUpdateRequest", {PERSISTENT, JSON}},
     {"KovaLinkGatewayEnabled", {PERSISTENT, BOOL, "0"}},
+    // what modeld loaded and runs, for the KovaLink vehicle info (kovapilot/vehicle/model_provenance.py)
+    {"KovaModelProvenance", {CLEAR_ON_MANAGER_START, JSON}},
     {"KovaParams", {PERSISTENT, JSON}},
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},

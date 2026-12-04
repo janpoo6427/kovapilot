@@ -60,7 +60,7 @@ def _model_fields(model):
   return fields
 
 
-def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_objects=None):
+def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_objects=None, driving_model=None):
   if not fresh_message(sm, now_ns, "carState"):
     return None
   car = sm["carState"]
@@ -93,6 +93,12 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
   objects = radar_objects(sm, now_ns) if radar_objects is not None else None
   if objects is not None:
     scene["objects"] = objects
+  # KOVA kova_modelname_1202: the running driving model's name, same evidence as /v1/vehicle-info (vehicle_info.py)
+  if driving_model is not None:
+    try:
+      scene["drivingModel"] = driving_model()
+    except Exception:
+      pass
   return scene
 
 
@@ -104,17 +110,19 @@ def _fresh(sm, now_ns, service, window_ns) -> bool:
 
 
 class CerealTelemetry:
-  def __init__(self):
+  def __init__(self, driving_model=None):
     from openpilot.cereal.messaging import SubMaster
 
     self.sm = SubMaster(["carState", "carControl", "selfdriveState", "modelV2", "managerState", "kovaNavigation",
                          "radarTracks", "radarState"])
     self.auto_lane_change_setting = AutoLaneChangeSetting()
     self.radar_objects = RadarObjects()
+    # vehicle_info.DrivingModelName (set by the Gateway main), or None: frames without drivingModel
+    self.driving_model = driving_model
 
   def __call__(self):
     self.sm.update(0)
-    return road_scene(self.sm, time.monotonic_ns(), self.auto_lane_change_setting(), self.radar_objects)
+    return road_scene(self.sm, time.monotonic_ns(), self.auto_lane_change_setting(), self.radar_objects, self.driving_model)
 
   def is_parked(self) -> bool:
     self.sm.update(0)
@@ -123,6 +131,17 @@ class CerealTelemetry:
   def is_parked_and_disengaged(self) -> bool:
     self.sm.update(0)
     return parked_and_disengaged(self.sm, time.monotonic_ns())
+
+  def model_v2(self) -> tuple[int, bool] | None:
+    """(logMonoTime, big) of the last modelV2, for the vehicle info (vehicle_info.py)."""
+    self.sm.update(0)
+    return self.last_model_v2()
+
+  def last_model_v2(self) -> tuple[int, bool] | None:
+    """model_v2 without a new SubMaster update (the telemetry frame being built has just updated it)."""
+    if not self.sm.seen["modelV2"]:
+      return None
+    return int(self.sm.logMonoTime["modelV2"]), bool(self.sm["modelV2"].big)
 
   def applied_cruise_sync(self) -> int | None:
     return applied_cruise_sync(self._running_pid("card"))

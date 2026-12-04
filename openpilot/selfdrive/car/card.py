@@ -12,15 +12,20 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
+from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, read_road_limit_sync, road_limit_sync_supported
+from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
 from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, keep_camera_hda_road,
                                                         read_stock_hands_off_clear, read_stock_hda_road)
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
+from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
+from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
@@ -30,6 +35,8 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.radartracksd import publish_radar_tracks, radar_in_card
+from opendbc.can import native as can_native
 
 REPLAY = "REPLAY" in os.environ
 
@@ -72,13 +79,23 @@ class Car:
   CI: CarInterfaceBase
   RI: RadarInterfaceBase
   CP: car.CarParams
+  # KOVA kova_cpu50impl_1202: __init__ sets these (radartracksd decodes the radar unless this card does); a Car made without
+  # __init__ keeps the earlier behaviour: the radar here, radarTracks on self.pm
+  decode_radar: bool = True
+  radar_pm: messaging.PubMaster | None = None
+  # KOVA kova_limitsync_1203: the road speed limit sync (navigation.road_speed_limit_sync); a Car made without __init__ has none
+  road_limit_sync: RoadLimitSyncBridge | None = None
+  road_limit_sync_mode: int = 0
 
-  def __init__(self, CI=None, RI=None) -> None:
+  def __init__(self, CI=None, RI=None, decode_radar: bool | None = None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     # selfdrived sends onroadEvents every second and on every change, so gas press/release changes make its
     # average rate look too high; skip only that average-rate check (alive and valid still gate cruise sync)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'], ignore_avg_freq=['onroadEvents'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'])
+    # KOVA kova_cpu50impl_1202: radarTracks come from radartracksd (its own process); card adds this publisher itself only
+    # when it decodes the radar (see below), one publisher per service
+    # KOVA kova_speedfix_1204: kovaRoadLimitSync, the road speed limit sync state for plannerd (sent where the sync runs)
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'kovaRoadLimitSync'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -122,12 +139,21 @@ class Car:
 
     self.CP.alternativeExperience = 0
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
-    controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
+    # KOVA kova_cancel5sfix_1204: also the dashcam mode the driver chose with cancel held 5 s in Park (park_cancel_hold.py)
+    controller_available = (self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly and
+                            not self.params.get_bool(DASHCAM_MODE_PARAM))
     self.CP.passive = not controller_available or self.CP.dashcamOnly
     if self.CP.passive:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
+
+    # KOVA kova_cpu50impl_1202: the radar is decoded by radartracksd from CarParams; card keeps it (RI made above, from the
+    # CarParams before the change) only for a passive car, whose radar bus came from the safety configs just replaced
+    self.decode_radar = radar_in_card(self.CP) if decode_radar is None else decode_radar
+    if self.decode_radar:
+      self.radar_pm = messaging.PubMaster(['radarTracks'])
+    cloudlog.event("card_radar", in_card=self.decode_radar, can_backend=can_native.BACKEND)
 
     # always-on lateral (steering.always_on) is chosen once per session, before pandad sets panda safety
     apply_always_on_lateral(self.CP, read_always_on_steering(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
@@ -143,6 +169,8 @@ class Car:
     apply_stock_hda_road(self.CP, read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or
                          keep_camera_hda_road(self.CP))
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
+    apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
 
     if self.CP.secOcRequired:
       # Copy user key if available
@@ -178,8 +206,14 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.cruise_accelerator_sync = CruiseAcceleratorSyncBridge(self.v_cruise_helper)
-    self.kova_params = KovaParamsStore(ParamsKovaParamsBackend(self.params))
+    self.resume_set_speed = ResumeSetSpeed()
+    # KOVA kova_limitsync_1203: the set speed follows the road speed limit (kovaNavigation from navcamd, read without
+    # waiting); only where KOVA owns the set speed. The setting is read with the others every 0.1 s, so it applies at once.
+    self.road_limit_sync = RoadLimitSyncBridge(self.v_cruise_helper) if road_limit_sync_supported(self.CP) else None
+    # read every 0.1 s by params_thread: the catalog and the saved values again only when their files changed (kova_cpu50_1202)
+    self.kova_params = CachedKovaValues(self.params)
     self._read_cruise_sync_settings(starting=True)
+    self._read_road_limit_sync()
     if not REPLAY:
       try:
         publish_applied_cruise_sync(self.cruise_sync_settings[0])
@@ -198,11 +232,21 @@ class Car:
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_list = can_capnp_to_list(can_strs)
 
+    # KOVA kova_clusflash_1201: frames that must follow a stock frame at once (Hyundai CAN-FD camera MDPS mirror, panda passes
+    # it only while it matches the newest or the one before stock frame) go out now, before the rest of this step. Same
+    # conditions as controls_update below, from the last step.
+    # KOVA: 바로 보내야 하는 프레임(현대 CAN-FD 카메라 쪽 MDPS 사본)은 받자마자 보냄(걸음 끝에 보내면 늦어 판다가 거절).
+    fast_sends_fn = getattr(self.CI, 'fast_sends', None)
+    if fast_sends_fn is not None and not self.CP.passive and self.initialized_prev and self.sm.all_alive(['carControl']):
+      fast_sends = fast_sends_fn(can_list)
+      if fast_sends:
+        self.pm.send('sendcan', can_list_to_can_capnp(fast_sends, msgtype='sendcan', valid=self.CS_prev.canValid))
+
     # Update carState from CAN
     CS = self.CI.update(can_list)
 
-    # Update radar tracks from CAN
-    RD: structs.RadarDataT | None = self.RI.update(can_list)
+    # Update radar tracks from CAN (KOVA: in radartracksd unless card decodes the radar, kova_cpu50impl_1202)
+    RD: structs.RadarDataT | None = self.RI.update(can_list) if self.decode_radar else None
 
     self.sm.update(0)
 
@@ -220,10 +264,17 @@ class Car:
     self.v_cruise_helper.update_v_cruise(CS, CC.enabled, is_metric)
     if CC.enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
+      # KOVA: the set speed before this step (kept while disengaged) for resume_set_speed
+      kept_kph = self.v_cruise_helper.v_cruise_kph_last
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
-      self.cruise_accelerator_sync.initialize_on_accelerator(self.CS_prev, is_metric)
+      # KOVA: brake release, accelerator and RES set the speed like carrot (janpoo 11/30 19:09)
+      self.resume_set_speed.initialize(self.CS_prev, self.v_cruise_helper, kept_kph=kept_kph,
+                                       accelerator_alone=self.cruise_accelerator_sync.accelerator_alone(self.CS_prev),
+                                       is_metric=is_metric)
+    self.resume_set_speed.update(CS)
 
     self._update_cruise_accelerator_sync(CS, CC, can_rcv_valid, is_metric)
+    self._update_road_limit_sync(CS, CC, can_rcv_valid, is_metric)
 
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.planner_v_cruise_kph)
@@ -231,11 +282,15 @@ class Car:
 
     return CS, RD
 
+  def _cruise_inputs_valid(self, CS, can_rcv_valid: bool) -> bool:
+    """CAN, card and selfdrived as the set speed syncs need them: fresh, valid and no disable event."""
+    return (can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
+            self.sm.all_checks(['carControl', 'onroadEvents']) and
+            not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+
   def _update_cruise_accelerator_sync(self, CS, CC, can_rcv_valid: bool, is_metric: bool):
     enabled, stock_shadow, disengage_on_accelerator = self.cruise_sync_settings
-    inputs_valid = ((enabled or stock_shadow) and can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
-                    self.sm.all_checks(['carControl', 'onroadEvents']) and
-                    not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+    inputs_valid = (enabled or stock_shadow) and self._cruise_inputs_valid(CS, can_rcv_valid)
     stock_target_kph = self.cruise_accelerator_sync.update(
       CS, CC, inputs_valid=inputs_valid, cruise_engaged=CC.enabled and self.CC_prev.enabled,
       enabled=enabled, stock_shadow=stock_shadow, disengage_on_accelerator=disengage_on_accelerator, is_metric=is_metric,
@@ -244,6 +299,16 @@ class Car:
       cloudlog.event('cruise_accelerator_sync_stock_shadow', target_kph=stock_target_kph,
                      stock_set_kph=self.v_cruise_helper.v_cruise_kph,
                      stock_cluster_set_kph=self.v_cruise_helper.v_cruise_cluster_kph)
+
+  def _update_road_limit_sync(self, CS, CC, can_rcv_valid: bool, is_metric: bool):
+    if self.road_limit_sync is None:
+      return
+    mode = self.road_limit_sync_mode
+    now_ns = getattr(self, 'can_log_mono_time', 0) if REPLAY else time.monotonic_ns()
+    self.road_limit_sync.update(CS, CC, mode=mode, now_ns=now_ns,
+                                inputs_valid=bool(mode) and self._cruise_inputs_valid(CS, can_rcv_valid),
+                                engaging=CC.enabled and not self.CC_prev.enabled, start=self.resume_set_speed.last_start,
+                                held_buttons=self.cruise_accelerator_sync.held_buttons, is_metric=is_metric)
 
   def state_publish(self, CS: car.CarState, RD: structs.RadarDataT | None):
     """carState and carParams publish loop"""
@@ -269,12 +334,13 @@ class Car:
     cs_send.carState.cumLagMs = -self.rk.remaining * 1000.
     self.pm.send('carState', cs_send)
 
+    if self.road_limit_sync is not None:
+      # KOVA kova_speedfix_1204 (janpoo 12/04 09:04): the sync state of this step; plannerd lets the road speed limit profile
+      # slow the car only while it says sync 2 follows the limit (bridges/road_limit_sync.py RoadLimitFollow)
+      self.pm.send('kovaRoadLimitSync', self.road_limit_sync.message(self.road_limit_sync_mode))
+
     if RD is not None:
-      tracks_msg = messaging.new_message('radarTracks')
-      # only CAN errors are invalid like carState, selfdrived handles the radar's own errors
-      tracks_msg.valid = not RD.errors.canError
-      tracks_msg.radarTracks = RD
-      self.pm.send('radarTracks', tracks_msg)
+      publish_radar_tracks(self.radar_pm if self.radar_pm is not None else self.pm, RD)
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl):
     """control update loop, driven by carControl"""
@@ -311,7 +377,15 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+      sync_before = self.cruise_sync_settings[0]
       self._read_cruise_sync_settings()
+      if self.cruise_sync_settings[0] != sync_before and not REPLAY:
+        # the value card uses now, for the gateway (KovaLink applied / applying), only when it changes
+        try:
+          publish_applied_cruise_sync(self.cruise_sync_settings[0])
+        except OSError:
+          cloudlog.warning("Unable to report the applied cruise sync setting")
+      self._read_road_limit_sync()
       self._update_stock_auto_cruise()
       time.sleep(0.1)
 
@@ -324,9 +398,19 @@ class Car:
 
   def _read_cruise_sync_settings(self, *, starting: bool = False):
     enabled, stock_shadow = read_cruise_sync_settings(self.kova_params)
-    if not starting:
+    if not starting and enabled != self.cruise_sync_settings[0] and self._accelerator_pressed():
+      # KOVA kova_settingsapply_1203 (janpoo 12/03 21:50): cruise.accelerator_sync applies while driving (until then it
+      # was taken at the card start, 7f0389c55, with no panda flag or other reason found), but not in the middle of an
+      # accelerator press the sync may be following: the new value from the release on
       enabled = self.cruise_sync_settings[0]
     self.cruise_sync_settings = enabled, stock_shadow, self.params.get_bool("DisengageOnAccelerator")
+
+  def _read_road_limit_sync(self):
+    self.road_limit_sync_mode = read_road_limit_sync(self.kova_params) if self.road_limit_sync is not None else 0
+
+  def _accelerator_pressed(self) -> bool:
+    CS = getattr(self, "CS_prev", None)
+    return bool(CS is not None and CS.gasPressed)
 
   def card_thread(self):
     e = threading.Event()

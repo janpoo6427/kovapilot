@@ -49,7 +49,8 @@ def test_park_reverse_drive_sequence_keeps_it():
 
 
 @pytest.mark.parametrize("gear", GEARS)
-@pytest.mark.parametrize("fault", [EventName.controlsMismatch, EventName.canError, EventName.steerUnavailable, EventName.doorOpen])
+# the driver's door is no fault since janpoo 11/30: stopped it pauses too (test_driver_condition.py)
+@pytest.mark.parametrize("fault", [EventName.controlsMismatch, EventName.canError, EventName.steerUnavailable])
 def test_real_fault_at_the_gear_change_still_turns_it_off(gear, fault):
   d = _resuming_drive()
   d.cs.gearShifter = gear

@@ -14,6 +14,7 @@ from openpilot.kovapilot.config.kova_params import (
   KovaParamsRevisionConflict,
   KovaParamsStore,
   KovaParamsValidationError,
+  kova_params_settings,
   load_bundled_catalog,
 )
 
@@ -78,11 +79,13 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
   values = {
     "steering.always_on": 1, CRUISE_SYNC_KEY: 0, CRUISE_SYNC_SHADOW_KEY: 1, CURVE_SLOWDOWN_KEY: 1,
     AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
-    "steering.stock_hands_off_clear": 1, "navigation.auto_blinker": 0,
+    "steering.stock_hands_off_clear": 1, "steering.lane_centering": 0, "steering.auto_blinker": 0,
     BRIGHTNESS_MODE_KEY: 1, "navigation.speed_camera_profile": 2, "display.onroad_brightness_fixed": 75,
-    "power.auto_power_off_minutes": 1440,
+    "power.auto_power_off_minutes": 1440, "display.onroad_screen_mode": 0,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
     "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+    "navigation.road_speed_limit_sync": 0,  # kova_limitsync_1203, default off
+    "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -134,13 +137,16 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
     "revision": 1,
     "values": {
       "steering.always_on": 1, "display.onroad_brightness_mode": 0, "display.onroad_brightness_fixed": 100,
+      "display.onroad_screen_mode": 0,
       "navigation.speed_camera_profile": 0,
       CRUISE_SYNC_KEY: 0, CRUISE_SYNC_SHADOW_KEY: 0,
       CURVE_SLOWDOWN_KEY: 0,
       AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
-    "steering.stock_hands_off_clear": 1, "navigation.auto_blinker": 0,
+    "steering.stock_hands_off_clear": 1, "steering.lane_centering": 0, "steering.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
       "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+      "navigation.road_speed_limit_sync": 0,
+      "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
     },
   }
   assert backend.put_calls[0][2] is True
@@ -247,7 +253,8 @@ def test_saved_auto_cruise_stays_and_old_key_is_dropped():
 
 def test_stored_values_keep_only_catalog_keys():
   # every retired key is dropped on the first start, nothing else is added, and a second start writes nothing
-  catalog_keys = {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  # (kova_settingsfix_1204: the KovaParams values are the settings without a storage of their own)
+  catalog_keys = {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   retired = {"cruise.lead_restart_response": 3, "engagement.auto_engage": 1, "steering.auto_lane_change": 1}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": retired})
   KovaParamsStore(backend).initialize_storage()
@@ -262,11 +269,21 @@ def test_janpoo_comma_settings_need_no_write():
   # janpoo comma /data/params/d/KovaParams read 2026-11-30 07:09 (revision 31, the 18 catalog keys, no old key)
   values = {"steering.always_on": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
             "steering.stock_hands_off_clear": 1, "steering.lane_change_mode": 2, "navigation.speed_camera_profile": 1,
-            "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 1, "navigation.auto_blinker": 0,
+            "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 1, "steering.auto_blinker": 0,
             "display.onroad_brightness_mode": 0, "display.onroad_brightness_fixed": 95, "cruise.accelerator_sync": 1,
             "cruise.curve_slowdown": 1, "cruise.nav_turn_slowdown": 0, "cruise.accelerator_sync_stock_shadow": 1,
             "power.auto_power_off_minutes": 1440, "engagement.auto_cruise": 0, "cruise.lane_change_speed": 1}
-  assert set(values) == {setting["key"] for setting in load_bundled_catalog()["settings"]}
-  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": values})
+  # kova_lanemode2_1202 added steering.lane_centering, kova_clockimpl_1203 display.onroad_screen_mode, kova_limitsync_1203
+  # navigation.road_speed_limit_sync, kova_laneguardfix_1203 steering.lane_camera_nav_edge (all default 0): that comma's
+  # store gets these keys once, nothing else
+  new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
+              "steering.lane_camera_nav_edge"}
+  assert set(values) | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
-  assert backend.put_calls == []
+  assert len(backend.put_calls) == 1
+  assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
+                                    "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0}
+  writes = len(backend.put_calls)
+  KovaParamsStore(backend).initialize_storage()
+  assert len(backend.put_calls) == writes

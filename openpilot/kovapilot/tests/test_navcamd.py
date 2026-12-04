@@ -113,7 +113,7 @@ def test_app_has_priority_over_vehicle_warning():
   data = json.dumps({"nRoadLimitSpeed": 60, "nSdiType": 1, "nSdiSpeedLimit": 50, "nSdiDist": 250, "roadcate": 6}).encode()
   assert nav.receive(data, PHONE, SEC, WIFI) == "accepted"
   events = nav.step(SEC)
-  assert {(e["source"], e["state"]) for e in events} == {("carrot_app", "present"), ("vehicle_navi", "clear")}
+  assert {(e["source"], e["state"]) for e in events} == {("kova_navi_app", "present"), ("vehicle_navi", "clear")}
 
 
 def test_odometer_integrates_vehicle_speed():

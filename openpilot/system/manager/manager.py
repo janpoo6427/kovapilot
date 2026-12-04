@@ -15,6 +15,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.system.manager.helpers import unblock_stdout, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
+from openpilot.system.manager.lane_camera_startup import LaneCameraStartupGate, not_run_list
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
@@ -125,8 +126,9 @@ def manager_thread() -> None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
-  sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates'], poll='deviceState')
+  sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates', *LaneCameraStartupGate.EXTRA_SERVICES], poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
+  lane_camera_startup = LaneCameraStartupGate()  # KOVA kovalaned after the onroad start-up (carrot xiaoge_startup)
 
   params.put_bool("IsOffroad", True, block=True)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
@@ -155,7 +157,9 @@ def manager_thread() -> None:
     started_prev = started
     ignition_prev = ignition
 
-    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
+    lane_camera_ready = lane_camera_startup.update(started, sm, sm['carParams'], params.get_bool('ControlsReady'), time.monotonic())
+    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'],
+                   not_run=not_run_list(ignore, lane_camera_ready))
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)

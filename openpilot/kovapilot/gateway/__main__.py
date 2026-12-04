@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+import time
 from functools import cache, partial
 from pathlib import Path
 from subprocess import SubprocessError
@@ -11,6 +12,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.hardware import PC
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.params import Params
+from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.gateway import DEVICE_PACKAGES
 from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
@@ -18,6 +20,9 @@ from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
 
 LOOPBACK_HOST = "127.0.0.1"
 DEFAULT_PORT = 8082
+# KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
+# its threads and the processes it starts follow
+GATEWAY_CORE = 7
 
 
 @cache
@@ -29,6 +34,7 @@ def vpn_device_info() -> dict:
 
 
 def main() -> None:
+  set_core_affinity([GATEWAY_CORE])
   parser = argparse.ArgumentParser(description="KovaLink gateway")
   parser.add_argument("--port", type=int, default=DEFAULT_PORT)
   args = parser.parse_args()
@@ -40,9 +46,11 @@ def main() -> None:
 
   from aiohttp import web
 
-  from openpilot.kovapilot.config.git_update_request import KEY as GIT_UPDATE_KEY
   from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+  from openpilot.kovapilot.gateway import link_switch
   from openpilot.kovapilot.gateway.app import create_app
+  from openpilot.kovapilot.gateway.apply_states import SessionCarParams, SessionParams
+  from openpilot.kovapilot.gateway.auto_update import AutoUpdate, link_change_allowed, staged_update
   from openpilot.kovapilot.gateway.camera import CameraSignaling
   from openpilot.kovapilot.gateway.device_restart import REBOOT_KEY, DeviceRestart, restart_allowed
   from openpilot.kovapilot.gateway.git_maintenance import GitRepository
@@ -52,6 +60,9 @@ def main() -> None:
   from openpilot.kovapilot.gateway.tailscale import Tailscale
   from openpilot.kovapilot.gateway.tailscale_install import choose_directory, install as install_tailscale
   from openpilot.kovapilot.gateway.telemetry import CerealTelemetry
+  from openpilot.kovapilot.gateway.vehicle_info import DrivingModelName, vehicle_info as build_vehicle_info
+  from openpilot.kovapilot.gateway.models_api import ModelV2Feed
+  from openpilot.kovapilot.models.model_service import FrameCounter, ModelService
 
   settings_params = Params()
   device_state_params = Params()
@@ -75,34 +86,63 @@ def main() -> None:
     return is_offroad() or telemetry.is_parked_and_disengaged()
 
   def link_updater_idle() -> bool:
-    return (not PC and not device_state_params.get_bool("DisableUpdates")
-            and not device_state_params.get_bool("UpdateAvailable")
-            and device_state_params.get("UpdaterState") == "idle")
+    # No vehicle condition and no wait for a staged overlay update: a change
+    # from KovaLink runs in place and the overlay update is skipped after it
+    # (janpoo6427 2026-11-30). With automatic updates off it still runs
+    # (janpoo6427 2026-12-01, auto_update.link_change_allowed).
+    return link_change_allowed(device_state_params, pc=PC)
+
+  auto_update = AutoUpdate(device_state_params, staged=lambda: staged_update(
+    device_state_params, pin=partial(link_switch.read_pin, BASEDIR), running=lambda: link_switch.checkout(BASEDIR)[0]))
+
+  def vehicle_info() -> dict:
+    model_v2 = telemetry.model_v2()
+    return build_vehicle_info(device_state_params, model_v2, offroad=is_offroad(), now_ns=time.monotonic_ns())
+
+  # the running model's name in every telemetry frame (and /v1/vpn/device), kova_modelname_1202
+  telemetry.driving_model = DrivingModelName(device_state_params, telemetry.last_model_v2, is_offroad)
+
+  # eGPU model choice (kova_modelsel_impl_1202): downloads offroad, judges the next ignition, state in /data/kova_models
+  model_counter = FrameCounter()
+  model_feed = ModelV2Feed(model_counter)
+  models = None
+  try:
+    models = ModelService(device_state_params, offroad=is_offroad, parked=parked_or_offroad, device_state=model_feed.device_state,
+                          counter=model_counter, commit=lambda: vpn_device_info().get("commit"))
+  except Exception:
+    cloudlog.exception("KovaLink Gateway models unavailable")
+  else:
+    model_feed.start()
+    models.start()
 
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:
     owner_pairing = OwnerPairing(lan[0], is_offroad, partial(show_pairing_code, device_state_params))
+  # this start's CarParams, read once per start (gateway/apply_states.py): when a saved value takes effect, the dependency
+  # conditions and the openpilot longitudinal capability all take them from there (kova_settingsapply2_1203 (바))
+  session_car_params = SessionCarParams(lambda: device_state_params.get("CarParams"))
+  vehicle_params = SessionParams(device_state_params, session_car_params, is_offroad)
   app = create_app(
     store, is_offroad,
     parked_provider=telemetry.is_parked_and_disengaged, applied_cruise_provider=telemetry.applied_cruise_sync,
     applied_curve_provider=telemetry.applied_curve_slowdown,
     applied_nav_turn_provider=telemetry.applied_nav_turn_slowdown,
-    applied_auto_engage_provider=telemetry.applied_auto_engage,
-    dependency_conditions=partial(vehicle_dependency_conditions, device_state_params),
+    dependency_conditions=partial(vehicle_dependency_conditions, vehicle_params),
     telemetry=telemetry, camera=CameraSignaling(device_state_params),
-    native_longitudinal=NativeLongitudinal(device_state_params, partial(vehicle_capability, device_state_params),
+    native_longitudinal=NativeLongitudinal(device_state_params, partial(vehicle_capability, vehicle_params),
                                            telemetry.is_parked_and_disengaged),
     git=GitRepository(BASEDIR, lambda: device_state_params.get("UpdaterState"),
-                      maintenance_state=lambda: device_state_params.get(GIT_UPDATE_KEY),
-                      apply_allowed=lambda: link_updater_idle() and parked_or_offroad(),
-                      # A pull (newest commit of the installed branch) at any
-                      # vehicle state (janpoo6427 2026-11-28).
-                      pull_allowed=link_updater_idle,
-                      enqueue=lambda job: device_state_params.put(GIT_UPDATE_KEY, job, block=True)),
+                      maintenance_state=partial(link_switch.current_state, BASEDIR),
+                      # Any vehicle state (janpoo6427 2026-11-30); the app asks
+                      # to restart only in Park or offroad.
+                      apply_allowed=link_updater_idle, parked=parked_or_offroad,
+                      enqueue=partial(link_switch.spawn, BASEDIR), pin=partial(link_switch.read_pin, BASEDIR),
+                      auto_update=auto_update.enabled, staged_update=auto_update.staged),
     lan_access=lan[0] if lan else None,
     restart=DeviceRestart(partial(restart_allowed, PC),
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
-    owner_pairing=owner_pairing,
+    owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update, models=models,
+    session_car_params=session_car_params,
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")

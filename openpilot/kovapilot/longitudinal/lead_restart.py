@@ -17,27 +17,28 @@ class LeadObservation:
   sample_ns: int
 
 
-class LeadRestartResponse:
-  """Every reaction shares the same departure evidence. Only the reaction (hold ns, ramp m/s^3) changes; it comes
-  from the driving personality (kovapilot/config/personality_weights.py LEAD_RESTART_REACTION)."""
-  def __init__(self, reaction: tuple[int, float]):
-    self.set_reaction(reaction)
+class LeadDeparture:
+  """Evidence that the stopped lead ahead drove away: the same continuously tracked, radar-matched lead stood still
+  for STABLE_STOP_NS while we stood (armed), then moved MIN_DEPARTURE_M away at MIN_DEPARTURE_MPS or more for
+  DEPARTURE_CONFIRM_NS (confirmed). A lost or replaced lead never confirms. The launch from a standstill waits on it
+  (kovapilot/longitudinal/launch_profile.py); it was the evidence of the former lead restart response."""
+  def __init__(self):
     self.reset()
-
-  def set_reaction(self, reaction: tuple[int, float]) -> None:
-    self.delay_ns, self.jerk = reaction
 
   def reset(self) -> None:
     self.track: LeadObservation | None = None
     self.stopped_since: int | None = None
     self.moving_since: int | None = None
     self.baseline_distance: float | None = None
-    self.resume_since: int | None = None
     self.armed = False
 
-  def _observe(self, lead: LeadObservation, standing: bool) -> None:
+  def observe(self, lead: LeadObservation | None, standing: bool) -> None:
+    if lead is None:
+      self.track = None
+      self.stopped_since = self.moving_since = self.baseline_distance = None
+      return
     if self.track is None or lead.track_id != self.track.track_id:
-      self.stopped_since = self.moving_since = self.resume_since = None
+      self.stopped_since = self.moving_since = None
       self.baseline_distance = None
     elif lead.sample_ns <= self.track.sample_ns:
       return
@@ -57,34 +58,10 @@ class LeadRestartResponse:
       else:
         self.moving_since = None
 
-  def constrain(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, should_stop: bool,
-                target_accel: float, previous_accel: float, now_ns: int, dt: float) -> tuple[float, bool]:
-    if not allowed or (not standing and self.resume_since is None):
-      self.reset()
-      return target_accel, should_stop
-    if lead is None:
-      self.track = None
-      self.stopped_since = self.moving_since = self.baseline_distance = self.resume_since = None
-    else:
-      self._observe(lead, standing)
-    if not self.armed:
-      return target_accel, should_stop
-    if should_stop or target_accel <= 0.0:
-      self.resume_since = None
-      return target_accel, should_stop or standing
-    if standing and self.moving_since is None:
-      self.resume_since = None
+  @property
+  def moving(self) -> bool:
+    return self.track is not None and self.moving_since is not None
 
-    if self.resume_since is None:
-      confirmed = self.track is not None and self.moving_since is not None and self.track.sample_ns - self.moving_since >= DEPARTURE_CONFIRM_NS
-      if not confirmed:
-        return min(target_accel, 0.0), should_stop or standing
-      self.resume_since = now_ns
-
-    if standing and now_ns - self.resume_since < self.delay_ns:
-      return min(target_accel, 0.0), True
-
-    limit = max(previous_accel, 0.0) + self.jerk * dt
-    if not standing and 0.0 < target_accel <= limit:
-      self.reset()
-    return min(target_accel, limit), False
+  @property
+  def confirmed(self) -> bool:
+    return self.moving and self.track.sample_ns - self.moving_since >= DEPARTURE_CONFIRM_NS

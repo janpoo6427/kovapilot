@@ -12,14 +12,16 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requested
 from openpilot.kovapilot.hud.navigation import navigation_active
-from openpilot.kovapilot.hud.lane_display import LaneLineDisplay
+from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
+from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
+from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
-from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
+from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, angle_steer_limited, get_angle_command_filter
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
@@ -44,10 +46,11 @@ class Controls:
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation'],
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'kovaNavigation', 'radarState'],
                                   poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
     self.lane_lines = LaneLineDisplay()
+    self.lane_centering_icon = CenteringIcon()
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
@@ -58,7 +61,11 @@ class Controls:
 
     self.LoC = LongControl(self.CP)
     self.VM = VehicleModel(self.CP)
+    # KOVA kova_hillhold_fix_1201: comma holds the standing car on a slope (kovapilot/longitudinal/standstill_hold.py)
+    self.standstill_hold = StandstillHold() if hold_available(self.CP) else None
     self.LaC: LatControl
+    # KOVA: the angle request after the carcontroller's own low speed smoothing (None: the car does not smooth it)
+    self.angle_command_filter = get_angle_command_filter(self.CP, DT_CTRL)
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.LaC = LatControlAngle(self.CP, self.CI, DT_CTRL)
     elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
@@ -118,6 +125,10 @@ class Controls:
     if model_v2.meta.laneChangeState != LaneChangeState.off:
       CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
+    # KOVA steering.auto_blinker: the turn signal openpilot lights (kovapilot/navigation/nav_blinker.py), only from a live modeld
+    if self.sm.alive['modelV2']:
+      CC.kovaLeftTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.left
+      CC.kovaRightTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.right
 
     if not CC.latActive:
       self.LaC.reset()
@@ -167,6 +178,14 @@ class Controls:
     if self.calibrated_pose is not None:
       CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
+    if self.standstill_hold is not None:
+      CC.kovaStandstillHold = self.standstill_hold.update(hold_inputs(
+        self.sm.logMonoTime['carState'], CS, CC,
+        stopping=self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.stopping,
+        has_lead=self.sm['longitudinalPlan'].hasLead,
+        # KOVA kova_lead2_1202: the cut-in car (radarState leadTwo) for the standstill hold's start (decision 2 B)
+        cut_in_v=cut_in_speed(self.sm, self.sm.logMonoTime['carState']),
+      ))
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
     CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)
@@ -191,16 +210,26 @@ class Controls:
     model = self.sm['modelV2']
     hudControl.leftLaneLineSeen, hudControl.rightLaneLineSeen = self.lane_lines.update(model.laneLineProbs)
     hudControl.leftLaneChangeAvailable = model.meta.kovaLaneChangeAvailableLeft
+    # KOVA kova_lkaicona_1203 (janpoo 12/03 10:35, plan A): the cluster LKA icon green while openpilot steers with both
+    # lane lines seen (more than 1 s), gray otherwise, with steering.lane_centering on or off (kovapilot/hud/lane_display.py)
+    hudControl.laneCentering = self.lane_centering_icon.update(
+      CC.latActive, self.sm.alive['modelV2'] and lka_icon_lines_seen(model.laneLineProbs))
     hudControl.rightLaneChangeAvailable = model.meta.kovaLaneChangeAvailableRight
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
 
+    # KOVA kova_takectlfix_1201: the Hyundai angle carcontroller smooths the request at low speed before its limits, so
+    # the sent angle is compared with the smoothed request; the smoothing delay alone is not limited by safety (7bf
+    # segment 4, 'take control' turning at 36 km/h). Lateral accel, rate and 175 degree limits still count.
+    angle_command = CC.actuators.steeringAngleDeg
+    if self.angle_command_filter is not None:
+      angle_command = self.angle_command_filter.update(CC.latActive, CS.vEgo, CS.steeringAngleDeg, angle_command)
+
     if self.sm['selfdriveState'].active or self.sm['selfdriveState'].alwaysOnLateralActive:
       CO = self.sm['carOutput']
       if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
-        self.steer_limited_by_safety = abs(CC.actuators.steeringAngleDeg - CO.actuatorsOutput.steeringAngleDeg) > \
-                                              STEER_ANGLE_SATURATION_THRESHOLD
+        self.steer_limited_by_safety = angle_steer_limited(angle_command, CO.actuatorsOutput.steeringAngleDeg)
       else:
         self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
 
@@ -254,7 +283,7 @@ class Controls:
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  config_realtime_process(5, Priority.CTRL_HIGH)  # KOVA kova_cpufix_1203 (배치 C): core 5 with selfdrived; core 6 has the UI, plannerd, radard, camerad
   controls = Controls()
   controls.run()
 

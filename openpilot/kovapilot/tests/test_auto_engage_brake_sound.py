@@ -4,6 +4,9 @@ With the automatic engagement on (pedal resume engages again at the brake releas
 disengages openpilot played the disengage sound and 0.2 s later the always-on steering engage sound
 (79f logs). Both sounds are left out at that moment; the alerts are still shown. Other disengagements,
 the safety alerts and the automatic engagement off keep their sounds.
+
+The re-engagement at the brake release is comma's own and plays no engage sound either (janpoo 12/02 15:36, A;
+before, test_brake_release_resume_keeps_its_engage_sound asked for the engage sound there).
 """
 from types import SimpleNamespace
 
@@ -25,11 +28,11 @@ STEP_FRAMES = 10  # SelfdriveStep advances 100 ms
 
 
 class Drive:
-  def __init__(self, monkeypatch, tmp_path, *, auto_engage=True, always_on=True):
+  def __init__(self, monkeypatch, tmp_path, *, auto_engage=True, always_on=True, flags=None, engage=True, gear="drive"):
     monkeypatch.setattr(auto_engage_settings, "status_path", lambda: tmp_path / "auto-engage.json")
     # card sets the pedal resume flag only when the automatic engagement is on
     alt = (ALTERNATIVE_EXPERIENCE.PEDAL_RESUME if auto_engage else 0) | (ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL if always_on else 0)
-    cp = _cp(alternativeExperience=alt)
+    cp = _cp(alternativeExperience=alt) if flags is None else _cp(alternativeExperience=alt, flags=flags)
     params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
       "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: int(auto_engage)},
     })
@@ -59,11 +62,15 @@ class Drive:
     sd.disengage_on_accelerator = False
     sd.always_lateral = AlwaysLateralRuntime(cp) if always_on else None
     self.cs = self.rt.cs
-    self.cs.gearShifter = "drive"
-    self.cs.standstill = False
-    self.cs.vEgo = self.cs.vEgoCluster = 13.0
+    if gear == "drive":
+      self.cs.gearShifter = "drive"
+      self.cs.standstill = False
+      self.cs.vEgo = self.cs.vEgoCluster = 13.0
     for _ in range(int(SETTLE_NS / 100_000_000) + 1):
       self.step()
+    if not engage:
+      assert not self.sd.enabled
+      return
     # engaged by the driver, then the engage alert runs out
     self.cs.buttonEvents = [car.CarState.ButtonEvent(type=ButtonType.mainCruise, pressed=True)]
     self.step()
@@ -112,12 +119,16 @@ def test_brake_with_auto_engage_plays_no_sound_but_shows_the_alerts(monkeypatch,
   assert d.sd.always_lateral.engaged
 
 
-def test_brake_release_resume_keeps_its_engage_sound(monkeypatch, tmp_path):
+def test_brake_release_resume_plays_no_engage_sound(monkeypatch, tmp_path):
+  # comma engages again by itself at the release (janpoo 12/02 15:36, A): no engage sound, engaged as before
   d = Drive(monkeypatch, tmp_path)
   d.brake()
   d.cs.brakePressed = False
   assert d.step()
-  assert d.sound() == AudibleAlert.engage
+  assert d.sound() == AudibleAlert.none
+  for _ in range(5):
+    assert d.step()
+    assert d.sound() == AudibleAlert.none
 
 
 def test_brake_without_always_on_steering_plays_no_sound(monkeypatch, tmp_path):

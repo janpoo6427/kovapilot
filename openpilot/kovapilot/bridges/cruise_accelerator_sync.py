@@ -2,12 +2,19 @@ from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed
 from openpilot.kovapilot.longitudinal.cruise_accelerator_sync import CruiseAcceleratorSync
-from openpilot.selfdrive.car.cruise import IMPERIAL_INCREMENT, VCruiseHelper, V_CRUISE_MAX, V_CRUISE_MIN
+from openpilot.selfdrive.car.cruise import IMPERIAL_INCREMENT, VCruiseHelper, V_CRUISE_MAX
 
 
 ButtonType = car.CarState.ButtonEvent.Type
 CRUISE_BUTTONS = (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.cancel, ButtonType.mainCruise,
                   ButtonType.setCruise, ButtonType.resumeCruise, ButtonType.gapAdjustCruise)
+
+
+def stopped_or_braking(CS) -> bool:
+  """The car stands or is braked (brake pedal, regen, brake hold, parking brake): the set speed syncs do nothing then
+  (also the road speed limit sync, kova_limitsync_1203)."""
+  return bool(CS.standstill or CS.cruiseState.standstill or CS.brakePressed or CS.regenBraking or CS.brakeHoldActive or
+              CS.parkingBrake)
 
 
 class CruiseAcceleratorSyncBridge:
@@ -22,21 +29,13 @@ class CruiseAcceleratorSyncBridge:
     # cruise engaged while the accelerator press is still held (first start, pedal resume, or SET/RES)
     self.engaged_on_press = False
 
-  def initialize_on_accelerator(self, CS, is_metric: bool) -> None:
-    """Call right after VCruiseHelper.initialize_v_cruise on the step openpilot engages (CS from that step).
+  def accelerator_alone(self, CS) -> bool:
+    """On the step openpilot engages (CS from that step): the accelerator is held and no cruise button joined the press.
 
-    Engaged by an accelerator press without cruise buttons (first start or pedal resume): the set speed starts at
-    the current speed, also from a stop, instead of the initial cruise speed (at least 40 km/h), floored at
-    V_CRUISE_MIN like the cruise buttons, and then follows the held pedal (janpoo 11/27 23:12)."""
-    if self.cruise.CP.pcmCruise or not (CS.gasPressed and self.press_without_buttons and not self.held_buttons):
-      return
-    # the current speed on the cluster, like the set speed (janpoo 11/28 10:39)
-    speed_kph = cluster_speed(CS) * CV.MS_TO_KPH
-    if is_metric:
-      target_kph = float(round(speed_kph))
-    else:
-      target_kph = round(speed_kph * CV.KPH_TO_MPH) * IMPERIAL_INCREMENT
-    self.cruise.v_cruise_kph = self.cruise.v_cruise_cluster_kph = float(min(max(target_kph, V_CRUISE_MIN), V_CRUISE_MAX))
+    Such an engagement (first start or pedal resume) takes its set speed from longitudinal/resume_set_speed.py (the
+    current speed, or the kept set speed when lower; janpoo 11/30 19:09), and then the held pedal raises it
+    (janpoo 11/27 23:12)."""
+    return bool(CS.gasPressed and self.press_without_buttons and not self.held_buttons)
 
   def update(self, CS, CC, *, inputs_valid: bool, cruise_engaged: bool, enabled: bool, stock_shadow: bool,
              disengage_on_accelerator: bool, is_metric: bool) -> float | None:
@@ -70,10 +69,8 @@ class CruiseAcceleratorSyncBridge:
     else:
       mode_allowed = enabled and self.cruise.CP.openpilotLongitudinalControl
 
-    stopped_or_braking = (CS.standstill or CS.cruiseState.standstill or CS.brakePressed or CS.regenBraking or
-                          CS.brakeHoldActive or CS.parkingBrake)
     eligible = (mode_allowed and inputs_valid and cruise_engaged and not disengage_on_accelerator and
-                CS.cruiseState.available and not stopped_or_braking and not CS.accFaulted and
+                CS.cruiseState.available and not stopped_or_braking(CS) and not CS.accFaulted and
                 not (manual_input or CS.buttonEnable or CC.cruiseControl.resume))
     step_kph = 1.0 if is_metric else CV.MPH_TO_KPH
     target_kph = self.policy.update(

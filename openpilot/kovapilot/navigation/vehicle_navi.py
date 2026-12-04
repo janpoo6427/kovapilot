@@ -14,7 +14,7 @@ approaches harder than app cameras (camera_profile.STOCK_NAVI_DECEL_MPS2).
 """
 from dataclasses import dataclass, field
 
-from openpilot.kovapilot.navigation.carrot_link import MAX_LIMIT_KPH, MIN_LIMIT_KPH
+from openpilot.kovapilot.navigation.kova_navi_udp import MAX_LIMIT_KPH, MIN_LIMIT_KPH
 
 
 NAVI_HU_ADDR = 0x544  # CAN: Navi_HU (hyundai_can.dbc BO_ 1348)

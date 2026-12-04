@@ -8,14 +8,18 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND,
-                                                      ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, camera_cruise_speed,
+                                                      ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, LiveProfiles,
+                                                      camera_cruise_speed, profile_switches, publish_plannerd_profiles,
                                                       read_profiles)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
-from openpilot.kovapilot.bridges.lead_restart_runtime import LeadRestartRuntime
+from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
+from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_limit_sync_supported
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
+from openpilot.kovapilot.config.kova_params_cache import param_stamp
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
+from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
@@ -33,12 +37,24 @@ def _report_curve_setting(enabled: bool, supported: bool, key: str = CURVE_SLOWD
     cloudlog.exception("failed to publish applied curve slowdown setting")
 
 
+def _report_profiles(profiles: dict[str, int], start: tuple[int, int, int] | None) -> None:
+  # KOVA kova_settingsapply2_1203 (마): the profiles the speed runtimes run, for navcamd (it stops the inputs of one turned off
+  # once this says 0); without this start's CarParams stamp navcamd could not tell it from the last start's, so none
+  if start is None:
+    return
+  try:
+    publish_plannerd_profiles(profiles, start)
+  except OSError:
+    cloudlog.exception("failed to publish the plannerd profiles")
+
+
 def main():
   config_realtime_process(6, Priority.CTRL_LOW)
 
   cloudlog.info("plannerd is waiting for CarParams")
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
+  start = param_stamp(params, "CarParams")
   cloudlog.info("plannerd got CarParams: %s", CP.brand)
 
   ldw = LaneDepartureWarning()
@@ -60,8 +76,20 @@ def main():
   camera = speed_runtime(CAMERA_KIND, {VEHICLE_SOURCE: STOCK_NAVI_DECEL_MPS2})
   road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})
   bump = speed_runtime(BUMP_KIND, None)
+  # KOVA kova_speedfix_1204 (janpoo 12/04 09:04 "도로 제한 속도 동기화 옵션을 켰을 때만 들어오는 제한 속도에 맞춰 옵션의 기능을 반영"):
+  # the road speed limit profile slows the car only while card's road speed limit sync 2 follows the limit (kovaRoadLimitSync);
+  # with the sync off or raise only, after the driver changed the set speed under that limit, or on a car without the sync,
+  # its runtime gets no cruise speed. It stays eligible, so a cap it was giving is released at the cruise jerk limit.
+  # KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다(0·1·운전자가 바꾼 제한·동기화 없는 차는 안 씀).
+  road_limit_follow = RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) else None
   speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
-  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if speed_runtimes else None
+  # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
+  # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)
+  live_profiles = LiveProfiles(params, profiles) if longitudinal_supported else None
+  if live_profiles is not None:
+    _report_profiles(profiles, start)
+  pending_profiles: dict[str, int] = {}
+  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if longitudinal_supported else None
   curve_supported = longitudinal_supported and isfinite(delay) and delay >= 0.0
   curve_preference = CurveSlowdownPreference(params) if curve_supported else None
   curve = None
@@ -69,26 +97,30 @@ def main():
   nav_turn_preference = CurveSlowdownPreference(params, NAV_TURN_SLOWDOWN_KEY) if curve_supported else None
   nav_turn = None
   navigation_sock = messaging.sub_sock(NAVIGATION_SERVICE, conflate=True) if curve_supported else None
+  # The next navigation turn within 12 s keeps the free road raise off (longitudinal_planner, free_accel.py).
+  turn_ahead = TurnAhead() if curve_supported else None
   _report_curve_setting(False, curve_supported, NAV_TURN_SLOWDOWN_KEY)
   curve_limits = CurveLimits(decel_mps2=-A_CRUISE_MIN, jerk_mps3=min(J_CRUISE_VALS), response_s=CRUISE_ACCEL_RESPONSE_TIME + delay,
                              min_turn_speed_mps=MIN_MOVING_SPEED_MPS)
-  restart_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
-  # Following a stopped lead away follows the driving personality (kovapilot/config/personality_weights.py).
-  lead_restart_runtime = LeadRestartRuntime() if restart_supported else None
+  launch_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
+  # The launch from a standstill (with or without a lead) follows the driving personality (kovapilot/config/personality_weights.py).
+  launch_runtime = LaunchRuntime() if launch_supported else None
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
 
+  # the curve and turn speed caps of the last model frame: a change of those settings waits while one limits the speed
+  curve_cap = nav_turn_cap = None
   while True:
     sm.update()
     if sm.updated['modelV2']:
       now_ns = time.monotonic_ns()
-      lead_restart = (lead_restart_runtime if lead_restart_runtime is not None and
-                      lead_restart_runtime.select(sm["selfdriveState"].personality) else None)
-      if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns)) is not None:
+      if launch_runtime is not None:
+        launch_runtime.select(sm["selfdriveState"].personality)
+      if curve_preference is not None and (enabled := curve_preference.poll(sm, now_ns, busy=curve_cap is not None)) is not None:
         curve = CurveRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True)
-      if nav_turn_preference is not None and (enabled := nav_turn_preference.poll(sm, now_ns)) is not None:
+      if nav_turn_preference is not None and (enabled := nav_turn_preference.poll(sm, now_ns, busy=nav_turn_cap is not None)) is not None:
         nav_turn = NavTurnRuntime(curve_limits) if enabled else None
         _report_curve_setting(enabled, True, NAV_TURN_SLOWDOWN_KEY)
       if navigation_sock is not None:
@@ -96,9 +128,13 @@ def main():
           navigation = messaging.recv_one_or_none(navigation_sock)
           if navigation is not None and nav_turn is not None:
             nav_turn.receive(navigation.kovaNavigation, navigation.logMonoTime)
+          if navigation is not None and turn_ahead is not None:
+            turn_ahead.receive(navigation.kovaNavigation, navigation.logMonoTime)
         except KjException:
           if nav_turn is not None:
             nav_turn.invalidate()
+          if turn_ahead is not None:
+            turn_ahead.invalidate()
       if radar_tracks_sock is not None:
         try:
           tracks = messaging.recv_one_or_none(radar_tracks_sock)
@@ -122,7 +158,10 @@ def main():
       cruise_speed = (camera_cruise_speed(sm, V_CRUISE_MAX, V_CRUISE_UNSET, CV.KPH_TO_MS)
                       if speed_runtimes or curve is not None or nav_turn is not None else None)
       camera_cap = camera.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed) if camera is not None else None
-      road_limit_cap = (road_limit.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed)
+      if road_limit_follow is not None:
+        road_limit_follow.poll()
+      road_limit_cruise = road_limit_follow.cruise(cruise_speed, now_ns) if road_limit_follow is not None else None
+      road_limit_cap = (road_limit.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, road_limit_cruise)
                         if road_limit is not None else None)
       bump_cap = bump.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed) if bump is not None else None
       nav_turn_cap = None
@@ -141,16 +180,40 @@ def main():
           curve_cap = curve.speed_cap(sm, cruise_speed)
         else:
           curve.invalidate()
+      turn_ahead_m = turn_ahead.distance(now_ns, sm['carState'].vEgo) if turn_ahead is not None else None
+      # navigation guidance within 1 s (free_accel.guidance_known); without it the raise waits longer and climbs gently
+      nav_known = turn_ahead.known(now_ns) if turn_ahead is not None else False
       longitudinal_planner.update(sm, camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,
-                                  curve_speed_cap=curve_cap, curve_eligible=curve_eligible, lead_restart=lead_restart, now_ns=now_ns,
+                                  curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,
                                   camera_decel_mps2=camera.cap_decel_mps2 if camera is not None else None,
                                   road_limit_speed_cap=road_limit_cap,
                                   road_limit_eligible=road_limit is not None and cruise_speed is not None,
                                   road_limit_decel_mps2=road_limit.cap_decel_mps2 if road_limit is not None else None,
                                   bump_speed_cap=bump_cap, bump_eligible=bump is not None and cruise_speed is not None,
                                   nav_turn_speed_cap=nav_turn_cap, nav_turn_eligible=nav_turn_eligible,
-                                  lane_change_speed=lane_change_speed)
+                                  lane_change_speed=lane_change_speed, turn_ahead_m=turn_ahead_m, nav_known=nav_known,
+                                  # KOVA kova_limitsync2_1203: a recovery ramp back to the set speed (free road raise not held)
+                                  camera_recovery=camera is not None and camera.cap_recovery,
+                                  road_limit_recovery=road_limit is not None and road_limit.cap_recovery,
+                                  bump_recovery=bump is not None and bump.cap_recovery)
       longitudinal_planner.publish(sm, pm)
+      if live_profiles is not None:
+        if (changed := live_profiles.poll(now_ns)) is not None:
+          pending_profiles = {kind: value for kind, value in changed.items() if value != profiles.get(kind, 0)}
+        ready = profile_switches(pending_profiles, {CAMERA_KIND: camera_cap, ROAD_LIMIT_KIND: road_limit_cap, BUMP_KIND: bump_cap})
+        if ready:
+          for kind, value in ready.items():
+            profiles[kind] = value
+            del pending_profiles[kind]
+          if CAMERA_KIND in ready:
+            camera = speed_runtime(CAMERA_KIND, {VEHICLE_SOURCE: STOCK_NAVI_DECEL_MPS2})
+          if ROAD_LIMIT_KIND in ready:
+            road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})
+          if BUMP_KIND in ready:
+            bump = speed_runtime(BUMP_KIND, None)
+          speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
+          cloudlog.event("plannerd_profiles", profiles=dict(profiles))
+          _report_profiles(profiles, start)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])
       msg = messaging.new_message('driverAssistance')

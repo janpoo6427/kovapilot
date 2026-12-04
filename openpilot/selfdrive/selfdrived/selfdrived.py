@@ -16,10 +16,13 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
-from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds
+from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds, without_engage_sound
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.config.longitudinal_personality import CruiseGapLevels, clamp_personality, get_longitudinal_personality
+from openpilot.kovapilot.config.parked_setting import stopped_in_park
+from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
+                                                             dashcam_mode_after_hold)
 
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -51,8 +54,45 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
+# KOVA kova_lcfix_1203 (cruise fault B, janpoo 12/03 09:27): with openpilot longitudinal engaged, a fresh pandaStates (sent
+# after the carState of the engagement) without controlsAllowed for this many steps ends cruise at once (cruiseDisabled,
+# cruise only: always-on steering keeps steering), instead of controlsMismatch after 200 steps (2 s). Drive 000007cf
+# segment 78: panda blocked our SCC_CONTROL from 4729.639 s (pandaStates 0 at 4729.657 s) and the car set TCS ACCEnable 3
+# (accFaulted, 'Cruise Fault: Restart the Car') at 4730.137 s, 0.48 s later, while we still thought we were engaged.
+# The steps leave the normal end first: at the brake press of 4722.06 s the pandaStates 0 came 0.002 s before the
+# carState with brakePressed (pedalPressed ends it quietly in that step).
+# KOVA: 켜져 있는데 판다가 허락 0이면(켠 뒤에 온 판다 상태로 5번 잇따라) 2초 기다리지 않고 바로 가감속을 끔. 조향은 그대로.
+PANDA_DISALLOWED_STEPS = 5
+
+
+def car_cruise_without_openpilot(CS, enabled: bool) -> bool:
+  """KOVA kova_cpufix_1203 (B, janpoo 12/03 08:13, like carrot): the car's cruise is on while openpilot is off.
+  The stock check also counted every step of openpilot longitudinal (pcmCruise False) while engaged, where the car's
+  cruise state is our own request coming back (Hyundai TCS ACC_REQ), so cruiseMismatch was logged on every drive after
+  6 s. The 6 s, the event and its (absent) alert stay as they are.
+  KOVA: 차 크루즈는 켜져 있는데 우리는 꺼져 있을 때만 셈(6초·이벤트 이름 그대로)."""
+  return bool(CS.cruiseState.enabled and not enabled)
+
 
 class SelfdriveD:
+  # KOVA kova_cpufix_1203 (A1, janpoo 12/03 08:13): what update_events reads from managerState (2 a second), radarState
+  # (20 a second) and pandaStates (10 a second) is looked at again only when SubMaster has a new message (a new reader
+  # object); in between it is the same message, so the same values. The parameters (Params) are still read every time.
+  # KOVA: 프로세스 목록·레이더 오류·판다 비교는 새 메시지가 왔을 때만 다시 봄(값은 전과 같음).
+  _manager_state_msg = None
+  _not_running_names: set[str] | frozenset[str] = frozenset()
+  _radar_state_msg = None
+  _radar_fault = False
+  _panda_states_msg = None
+  _panda_checks: tuple = ()
+  # KOVA kova_lcfix_1203 (PANDA_DISALLOWED_STEPS); also set in __init__
+  panda_disallowed_steps = 0
+  car_state_mono = 0
+  engaged_mono = 0
+  # KOVA kova_cancel5sfix_1204 (update_dashcam_hold); also set in __init__
+  dashcam_hold: ParkCancelHold | None = None
+  dashcam_mode = False
+  dashcam_mode_saved = False
   def __init__(self, CP=None):
     self.params = Params()
 
@@ -107,6 +147,8 @@ class SelfdriveD:
     self.is_metric = self.params.get_bool("IsMetric")
     self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
     self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
+    self.chestnut_loading = self.params.get_bool("ChestnutLoading")
+    self.chestnut_active = self.params.get("ChestnutActive")
     openpilot_enabled = self.params.get_bool("OpenpilotEnabledToggle")
 
     car_recognized = self.CP.brand != 'mock'
@@ -123,6 +165,9 @@ class SelfdriveD:
     self.enabled = False
     self.active = False
     self.mismatch_counter = 0
+    self.panda_disallowed_steps = 0  # PANDA_DISALLOWED_STEPS
+    self.car_state_mono = 0  # logMonoTime of the carState of this step
+    self.engaged_mono = 0  # logMonoTime of the carState of the step that engaged
     self.cruise_mismatch_counter = 0
     self.last_steering_pressed_frame = 0
     self.angle_hold_limit = get_angle_hold_limit(self.CP)
@@ -141,6 +186,10 @@ class SelfdriveD:
     self.state_machine = StateMachine()
     self.auto_engage = None if REPLAY or SIMULATION else AutoEngageRuntime(self.CP, self.params)
     self.always_lateral = None if self.CP.passive else AlwaysLateralRuntime(self.CP)
+    # KOVA kova_cancel5sfix_1204: the dashcam mode this session started with (card read the same value) and its hold
+    self.dashcam_mode = self.params.get_bool(DASHCAM_MODE_PARAM)
+    self.dashcam_mode_saved = False
+    self.dashcam_hold = None if REPLAY or SIMULATION else ParkCancelHold()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     # Determine startup event
@@ -169,14 +218,14 @@ class SelfdriveD:
       self.events.add(EventName.joystickDebug)
       self.startup_event = None
 
-    loading = self.params.get_bool("ChestnutLoading")
+    loading = self.chestnut_loading
     if self.big_model_loading and not loading:
       self.big_model_ready_t = time.monotonic()
     self.big_model_loading = loading
     if self.big_model_loading:
       self.events.add(EventName.bigModelLoading)
 
-    big_active = self.params.get("ChestnutActive")
+    big_active = self.chestnut_active
     chestnut_present = self.sm['deviceState'].chestnutPresent
     model_unavailable = big_active is True and self.sm.seen['modelV2'] and not self.sm.alive['modelV2']
     big_failed = big_active is False or model_unavailable or (self.big_model_active and not chestnut_present)
@@ -213,6 +262,9 @@ class SelfdriveD:
       prime_type = self.params.get("PrimeType")
       paired = prime_type is not None and int(prime_type) >= 0
       self.events.add(EventName.userBookmark if paired else EventName.userBookmarkNotPaired)
+
+    # KOVA kova_cancel5sfix_1204: before the dashcam mode return below, so the same hold also turns it off
+    self.update_dashcam_hold(CS)
 
     # Don't add any more events while in dashcam mode
     if self.CP.passive:
@@ -255,7 +307,9 @@ class SelfdriveD:
 
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
-      car_events = self.car_events.update(CS, self.CS_prev, self.sm['carControl']).to_msg()
+      # KOVA: the belt and door events depend on openpilot steering, cruise engaged or always-on lateral on (janpoo 11/30)
+      steering_engaged = self.enabled or (self.always_lateral is not None and self.always_lateral.engaged)
+      car_events = self.car_events.update(CS, self.CS_prev, self.sm['carControl'], steering_engaged, self.enabled).to_msg()
       self.events.add_from_msg(car_events)
 
       if self.CP.notCar:
@@ -350,21 +404,17 @@ class SelfdriveD:
                                                     LaneChangeState.laneChangeFinishing):
       self.events.add(EventName.laneChange)
 
-    for i, pandaState in enumerate(self.sm['pandaStates']):
-      # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
-      if i < len(self.CP.safetyConfigs):
-        safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
-                          pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
-                          pandaState.alternativeExperience != self.CP.alternativeExperience
-      else:
-        safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
-
+    for safety_mismatch, rx_checks_invalid, relay_malfunction in self.panda_checks():
       # safety mismatch allows some time for pandad to set the safety mode and publish it back from panda
-      if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200:
+      if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or rx_checks_invalid or self.mismatch_counter >= 200:
         self.events.add(EventName.controlsMismatch)
 
-      if log.PandaState.FaultType.relayMalfunction in pandaState.faults:
+      if relay_malfunction:
         self.events.add(EventName.relayMalfunction)
+
+    # KOVA kova_lcfix_1203: panda took longitudinal control away while we are engaged (PANDA_DISALLOWED_STEPS)
+    if self.panda_disallowed_steps >= PANDA_DISALLOWED_STEPS:
+      self.events.add(EventName.cruiseDisabled)
 
     # Handle HW and system malfunctions
     # Order is very intentional here. Be careful when modifying this.
@@ -374,7 +424,7 @@ class SelfdriveD:
     if self.big_model_active and big_failed:
       self.events.add(EventName.bigModelFailed)
 
-    not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
+    not_running = self.not_running()
     if self.sm.recv_frame['managerState'] and len(not_running):
       if not_running != self.not_running_prev:
         cloudlog.event("process_not_running", not_running=not_running, error=True)
@@ -394,7 +444,7 @@ class SelfdriveD:
         self.events.add(EventName.canError)
       elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:
         self.events.add(EventName.radarTempUnavailable)
-      elif any(self.sm['radarState'].radarErrors.to_dict().values()):
+      elif self.radar_fault():
         self.events.add(EventName.radarFault)
     if CS.canTimeout:
       self.events.add(EventName.canBusMissing)
@@ -441,7 +491,7 @@ class SelfdriveD:
 
     if not REPLAY:
       # Check for mismatch between openpilot and car's PCM
-      cruise_mismatch = CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise)
+      cruise_mismatch = car_cruise_without_openpilot(CS, self.enabled)
       self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
       if self.cruise_mismatch_counter > int(6. / DT_CTRL):
         self.events.add(EventName.cruiseMismatch)
@@ -487,6 +537,66 @@ class SelfdriveD:
 
     self.update_personality(CS)
 
+  def update_dashcam_hold(self, CS) -> None:
+    """KOVA kova_cancel5sfix_1204 (janpoo 2026-12-04 15:41): cancel held 5 s in Park saves the other dashcam mode
+    (DASHCAM_MODE_PARAM, kept until the same hold turns it off) and requests the onroad cycle, card applies it at the new
+    start (engagement/park_cancel_hold.py). Both writes are non-blocking like DriverTooDistracted above (the 100 Hz loop
+    goes on), and the one Params write thread puts them on disk in this order, so the new start reads the new value.
+    KOVA: P에서 취소 5초 → 대시캠 저장값을 바꾸고 다시 띄움(약 1초). 이번 시동에 한 번만."""
+    if self.dashcam_hold is None:
+      return
+    if self.sm.updated['carControl'] and self.sm['carControl'].cruiseControl.cancel:
+      self.dashcam_hold.record_cancel_request(self.sm.logMonoTime['carControl'] / 1e9)
+    held = self.dashcam_hold.update(ParkCancelHoldInputs(
+      now=time.monotonic(), event_time=self.car_state_mono / 1e9, can_valid=CS.canValid,
+      parked=stopped_in_park(CS) and not self.enabled, cruise_engaged=CS.cruiseState.enabled, brand=self.CP.brand,
+      buttons=tuple((str(be.type), be.pressed) for be in CS.buttonEvents),
+    ))
+    if not held or self.dashcam_mode_saved:
+      return
+    value = dashcam_mode_after_hold(self.dashcam_mode, self.CP.passive)
+    cloudlog.event("kova_dashcam_hold", dashcam_mode=self.dashcam_mode, passive=self.CP.passive, saved=value)
+    if value is None:
+      return
+    self.params.put_bool(DASHCAM_MODE_PARAM, value)
+    self.params.put_bool("OnroadCycleRequested", True)
+    self.dashcam_mode_saved = True
+
+  def not_running(self) -> set[str] | frozenset[str]:
+    """The processes that should run and do not, from the current managerState (looked at once per message)."""
+    msg = self.sm['managerState']
+    if msg is not self._manager_state_msg:
+      self._not_running_names = {p.name for p in msg.processes if not p.running and p.shouldBeRunning}
+      self._manager_state_msg = msg
+    return self._not_running_names
+
+  def radar_fault(self) -> bool:
+    """Any radar error of the current radarState (looked at once per message)."""
+    msg = self.sm['radarState']
+    if msg is not self._radar_state_msg:
+      self._radar_fault = any(msg.radarErrors.to_dict().values())
+      self._radar_state_msg = msg
+    return self._radar_fault
+
+  def panda_checks(self) -> tuple:
+    """(safety mismatch, rx checks invalid, relay malfunction) of each panda of the current pandaStates (once per message)."""
+    pandas = self.sm['pandaStates']
+    if pandas is not self._panda_states_msg:
+      checks = []
+      for i, pandaState in enumerate(pandas):
+        # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
+        if i < len(self.CP.safetyConfigs):
+          safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
+                            pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
+                            pandaState.alternativeExperience != self.CP.alternativeExperience
+        else:
+          safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
+        checks.append((safety_mismatch, pandaState.safetyRxChecksInvalid,
+                       log.PandaState.FaultType.relayMalfunction in pandaState.faults))
+      self._panda_checks = tuple(checks)
+      self._panda_states_msg = pandas
+    return self._panda_checks
+
   def update_personality(self, CS):
     # Decrement personality on distance button press. A car that reported its own gap level 4 has four levels and
     # follows the car's own level one to one; every other car keeps the three stock levels.
@@ -505,6 +615,8 @@ class SelfdriveD:
   def data_sample(self):
     _car_state = messaging.recv_one(self.car_state_sock)
     CS = _car_state.carState if _car_state else self.CS_prev
+    if _car_state:
+      self.car_state_mono = _car_state.logMonoTime
 
     self.sm.update(0)
 
@@ -543,13 +655,22 @@ class SelfdriveD:
       self.mismatch_counter = 0
 
     # All pandas not in silent mode must have controlsAllowed when openpilot is enabled
-    if self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
-           if ps.safetyModel not in IGNORED_SAFETY_MODES):
+    disallowed = self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
+                                      if ps.safetyModel not in IGNORED_SAFETY_MODES)
+    if disallowed:
       self.mismatch_counter += 1
+
+    # KOVA kova_lcfix_1203 (PANDA_DISALLOWED_STEPS): only with our longitudinal active (not preEnabled) and a pandaStates
+    # sent after the carState of the engagement (one sampled before it may still show the panda before the engagement)
+    fresh = self.sm.logMonoTime['pandaStates'] > self.engaged_mono
+    if disallowed and self.active and fresh and self.CP.openpilotLongitudinalControl:
+      self.panda_disallowed_steps += 1
+    else:
+      self.panda_disallowed_steps = 0
 
     return CS
 
-  def update_alerts(self, CS, quiet_brake: bool = False):
+  def update_alerts(self, CS, quiet_brake: bool = False, quiet_engage: bool = False):
     clear_event_types = set()
     if ET.WARNING not in self.state_machine.current_alert_types:
       clear_event_types.add(ET.WARNING)
@@ -561,6 +682,8 @@ class SelfdriveD:
                                                                                 self.state_machine.soft_disable_timer, pers])
     if quiet_brake:
       alerts = without_brake_sounds(alerts)
+    if quiet_engage:
+      alerts = without_engage_sound(alerts)
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
 
@@ -605,6 +728,8 @@ class SelfdriveD:
     if self.auto_engage is not None:
       # set by params_thread; pedal resume does not start on an accelerator press when it disengages
       self.auto_engage.disengage_on_accelerator = getattr(self, "disengage_on_accelerator", False)
+    # the car events' own enable (the driver SET/RES release, pcmEnable), before the automatic request is added
+    driver_enable = self.events.contains(ET.ENABLE)
     if self.auto_engage is not None and self.auto_engage.update(
       CS, self.sm, self.events, initialized=self.initialized, enabled=self.enabled, now_ns=time.monotonic_ns(),
       lateral_engaged=self.always_lateral is not None and self.always_lateral.engaged,
@@ -616,19 +741,27 @@ class SelfdriveD:
     was_enabled = self.enabled
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)
+    if self.enabled and not was_enabled:
+      self.engaged_mono = self.car_state_mono  # PANDA_DISALLOWED_STEPS: pandaStates after this one count
     if self.always_lateral is not None:
       self.always_lateral.update(CS, self.sm, self.events, self.enabled)
     # KOVA: with the automatic engagement on, the brake ending cruise plays no sound
     quiet_brake = self.auto_engage is not None and self.auto_engage.quiet_brake_disengage(
       CS, self.events, was_enabled=was_enabled, enabled=self.enabled)
-    self.update_alerts(CS, quiet_brake)
+    # KOVA: comma engaging by itself (brake release, accelerator, first start) plays no engage sound (janpoo 12/02 15:36)
+    quiet_engage = self.auto_engage is not None and self.auto_engage.quiet_automatic_engage(
+      driver_enable=driver_enable, was_enabled=was_enabled, enabled=self.enabled)
+    self.update_alerts(CS, quiet_brake, quiet_engage)
 
     self.publish_selfdriveState(CS)
 
     self.CS_prev = CS
 
+  # file reads can block for 100+ ms when the disk is busy, so keep them off the 100 Hz loop
   def params_thread(self, evt):
     while not evt.is_set():
+      self.chestnut_loading = self.params.get_bool("ChestnutLoading")
+      self.chestnut_active = self.params.get("ChestnutActive")
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
@@ -649,7 +782,7 @@ class SelfdriveD:
 
 
 def main():
-  config_realtime_process(4, Priority.CTRL_HIGH)
+  config_realtime_process(5, Priority.CTRL_HIGH)  # KOVA kova_cpufix_1203 (배치 C): core 5 with controlsd; the UI moved to core 6
   s = SelfdriveD()
   s.run()
 

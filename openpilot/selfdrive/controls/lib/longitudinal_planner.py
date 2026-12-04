@@ -9,7 +9,9 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
+from openpilot.kovapilot.config.personality_weights import cruise_accel_limits, received_personality
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
+from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -31,6 +33,12 @@ SPEED_CAP_SETTLE_TIME = 3.0
 CRUISE_ACCEL_RESPONSE_TIME = 1.0
 AGGRESSIVE_ACCEL_BOOST = 0.1  # m/s^2
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+# KOVA: these speed caps are released at the cruise jerk limit when their input stops counting (under 3 m/s, stale)
+SLOW_RELEASE_SOURCES = ("curve", "nav_turn")
+# KOVA kova_limitsync2_1203: the speed caps of kovaCameraEvents (speed camera, road limit, speed bump; camera_runtime). One being
+# followed stays while the car is still faster than it once the set speed is at or under it (see update). The curve and
+# navigation turn caps end at the set speed in their limiter (curve_slowdown.CurveLimiter); the lane change cap is as before.
+CAMERA_EVENT_SOURCES = ("camera", "road_limit", "bump")
 
 # KOVA: closing in on a slower lead from well beyond the following gap starts an early, gentle,
 # constant deceleration that removes the speed difference by the time the normal gap is reached.
@@ -79,10 +87,15 @@ class LongitudinalPlanner:
     self.a_cruise = init_a
     self.a_speed_cap = None
     self.speed_cap_source = None
+    self.speed_cap_releasing = False  # KOVA: a curve or navigation turn cap released after its input stopped counting
+    self.speed_cap_followed = False  # KOVA kova_limitsync2_1203: a cap was selected (followed) on the last frame
+    # KOVA kova_limitsync2_1203: the cap followed (or being released) is a recovery ramp back to the set speed
+    self.speed_cap_recovery = False
     self.a_approach = None
     self.approach_active = False
     self.a_lane_change_raise = None
     self.lane_change_plan = None
+    self.free_raise = FreeRoadRaise(dt)
     self.output_a_target = init_a
     self.output_should_stop = False
 
@@ -91,9 +104,10 @@ class LongitudinalPlanner:
     self.j_desired_trajectory = np.zeros(CONTROL_N)
 
   def update(self, sm, *, camera_speed_cap=None, camera_eligible=False, curve_speed_cap=None, curve_eligible=False,
-             lead_restart=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
+             launch=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
              road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False,
-             lane_change_speed=None):
+             lane_change_speed=None, turn_ahead_m=None, nav_known=False, camera_recovery=False, road_limit_recovery=False,
+             bump_recovery=False):
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
@@ -163,26 +177,62 @@ class LongitudinalPlanner:
     output_a_target_e2e = self.update_lane_change_raise(v_ego, output_a_target_e2e)
 
     a_cruise_prev = self.a_cruise
-    self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt)
+    # KOVA kova_personaccel_1204 (janpoo 12/04 00:48): the cruise candidate towards the set speed is clipped to the limits of the
+    # driving personality (personality_weights.CRUISE_ACCEL_LIMITS: slowing down at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2, accelerating
+    # at most 2.0 / 2.0 / 1.2 to 0.8 / 0.9 to 0.6 m/s^2); standard is A_CRUISE_MIN and ACCEL_MAX as before, and so is the time
+    # before selfdriveState is received. A forced deceleration (forceDecel: v_cruise 0) keeps A_CRUISE_MIN and ACCEL_MAX.
+    # The cruise jerk limits below in get_cruise_accel are unchanged, so a level changed while driving is followed within them.
+    # KOVA: 설정 속도에 맞추는 크루즈 후보의 감속·가속 한도가 주행 성향을 따른다(2칸·못 받음·강제 감속은 지금과 같음).
+    if sm['controlsState'].forceDecel:
+      a_cruise_min, a_cruise_max = A_CRUISE_MIN, ACCEL_MAX
+    else:
+      a_cruise_min, a_cruise_max = cruise_accel_limits(received_personality(sm), v_ego)
+    self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt, a_cruise_min, a_cruise_max)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
-    if ((camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or lane_change_eligible) and
-        self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and not sm['controlsState'].forceDecel):
+    caps_enabled = (self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and
+                    not sm['controlsState'].forceDecel)
+    # KOVA: a curve or navigation turn cap still being applied stays here after its input stops counting, to be released below
+    releasing = self.a_speed_cap is not None and (self.speed_cap_releasing or self.speed_cap_source in SLOW_RELEASE_SOURCES)
+    if caps_enabled and (camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or
+                         lane_change_eligible or releasing):
       lane_change_cap = self.lane_change_plan.cap if self.lane_change_plan is not None else None
       caps = {"camera": (camera_speed_cap, camera_eligible), "curve": (curve_speed_cap, curve_eligible),
               "road_limit": (road_limit_speed_cap, road_limit_eligible), "bump": (bump_speed_cap, bump_eligible),
               "nav_turn": (nav_turn_speed_cap, nav_turn_eligible), "lane_change": (lane_change_cap, lane_change_eligible)}
-      if self.speed_cap_source is not None and not caps[self.speed_cap_source][1]:
-        self.a_speed_cap = None
+      # KOVA: a curve or navigation turn cap whose input stops counting (under 3 m/s, a stale input) is released at the
+      # cruise jerk limit like an expired cap below, not dropped at once (janpoo 2026-11-30); the other sources as before
+      dropped = self.speed_cap_source is not None and not caps[self.speed_cap_source][1]
+      if dropped:
+        if self.speed_cap_source in SLOW_RELEASE_SOURCES:
+          self.speed_cap_releasing = True
+        else:
+          self.a_speed_cap = None
         self.speed_cap_source = None
+        self.speed_cap_recovery = False
+      # KOVA kova_limitsync2_1203 (janpoo 12/03 21:52, 23:33): a camera event cap followed on the last frame stays while the car
+      # is still faster than it, even once the set speed is at or under it (road limit sync 2 lowers the set speed to the limit
+      # after 3 s, or the driver lowers it), so its planned deceleration (up to A_SPEED_CAP_MIN) carries on down to the cap.
+      # Reached, it is let go as before and the cruise candidate takes the car on to the set speed. Only a cap under the set
+      # speed starts to be followed, so a cap let go is not taken up again while it is at or over the set speed (no flicker).
+      # KOVA: 설정 속도가 상한 밑으로 내려가도 차가 그 상한보다 빠른 동안은 따라가던 카메라·도로 제한·방지턱 상한을 이어 쓴다.
+      following = self.speed_cap_source if self.speed_cap_followed and self.speed_cap_source in CAMERA_EVENT_SOURCES else None
       selected = min(((cap, source) for source, (cap, eligible) in caps.items()
-                      if eligible and cap is not None and isfinite(cap) and 0 < cap < v_cruise), default=None)
+                      if eligible and cap is not None and isfinite(cap) and 0 < cap and
+                      (cap < v_cruise or (source == following and v_ego > cap))), default=None)
+      self.speed_cap_followed = selected is not None
       if selected is not None:
+        if dropped or self.speed_cap_releasing:  # another cap takes over: it starts from the cruise as before
+          self.a_speed_cap = None
+        self.speed_cap_releasing = False
         cap, self.speed_cap_source = selected
+        # KOVA kova_limitsync2_1203: a recovery ramp back to the set speed after a road limit, speed camera or speed bump
+        self.speed_cap_recovery = bool({"camera": camera_recovery, "road_limit": road_limit_recovery,
+                                        "bump": bump_recovery}.get(self.speed_cap_source, False))
         cap_prev = self.a_speed_cap if self.a_speed_cap is not None else a_cruise_prev
         a_min, a_max = A_CRUISE_MIN, ACCEL_MAX
         # Stock navigation cameras and road limits plan stronger decelerations than the cruise limit.
@@ -201,11 +251,35 @@ class LongitudinalPlanner:
         if self.a_speed_cap >= self.a_cruise:
           self.a_speed_cap = None
           self.speed_cap_source = None
+          self.speed_cap_releasing = False
+          self.speed_cap_recovery = False
       if self.a_speed_cap is not None:
         candidates.append((self.a_speed_cap, LongitudinalPlanSource.cruise, False))
     else:
       self.a_speed_cap = None
+      self.speed_cap_followed = False
       self.speed_cap_source = None
+      self.speed_cap_releasing = False
+      self.speed_cap_recovery = False
+
+    # KOVA: free road raise (kovapilot/longitudinal/free_accel.py, janpoo 2026-12-02): with no lead and the model only holding
+    # its speed, lift the model candidate towards the set speed after 3 s (without navigation guidance 5 s, half and gently,
+    # janpoo 2026-12-02 12:37; the guidance is held 1 s and a change moves at most 0.15 m/s^2 per second, 12:51);
+    # any hold reason keeps the model value at once.
+    # The cruise candidate stays in the minimum, so the car never goes over the set speed.
+    # KOVA kova_limitsync2_1203 (janpoo 12/03 23:45 '1. 넣자'): a recovery ramp back to the set speed (after a road limit,
+    # speed camera or speed bump, while it lasts and while it is released) does not hold the raise; the ramp cap stays in the
+    # minimum as the upper limit, so the car still climbs no faster than the ramp. Approaching and holding a cap hold it as before.
+    # KOVA: 되돌아가기 램프 동안에는 빈 길 가속 올림을 쉬지 않는다(램프 상한은 그대로 위 한계).
+    capped = ((self.a_speed_cap is not None and not self.speed_cap_recovery) or curve_offset < 0.0 or
+              self.lane_change_plan is not None or self.a_lane_change_raise is not None)
+    reasons = hold_reasons(a_e2e=output_a_target_e2e, should_stop_e2e=output_should_stop_e2e, model=sm['modelV2'],
+                           radar_state=sm['radarState'], capped=capped, turn_ahead_m=turn_ahead_m, v_ego=v_ego,
+                           standstill=sm['carState'].standstill)
+    a_e2e_raised = self.free_raise.update(enabled=caps_enabled, reasons=reasons, a_e2e=output_a_target_e2e, v_ego=v_ego,
+                                          v_cruise=v_cruise, personality=personality, nav_known=nav_known)
+    if a_e2e_raised != output_a_target_e2e:
+      candidates[2] = (a_e2e_raised, LongitudinalPlanSource.e2e, output_should_stop_e2e)
 
     approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel
     a_approach = self.update_approach(sm['radarState'], v_ego, personality, a_prev, approach_enabled,
@@ -215,8 +289,10 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
-    if lead_restart is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly and not self.CP.notCar:
-      output_a_target, self.output_should_stop = lead_restart.constrain(
+    # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
+    # only lowers the target and keeps the stop request while it holds, so stops, braking and the lead MPC win as they are.
+    if launch is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly and not self.CP.notCar:
+      output_a_target, self.output_should_stop = launch.constrain(
         sm, now_ns=now_ns, reset_state=reset_state, should_stop=self.output_should_stop,
         target_accel=output_a_target, previous_accel=a_prev, dt=self.dt,
       )

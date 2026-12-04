@@ -17,11 +17,16 @@ class CurveRuntime:
     self.big_model: bool | None = None
 
   def eligible(self, sm, now_ns: int, cruise_mps: float | None) -> bool:
+    """The carControl cruise cancel flag is not a condition (janpoo 12/01 12:52, the curve and the navigation turn like the
+    launch, launch_runtime.py): controlsd sets it as `cruiseState.enabled and (not enabled or not pcmCruise)`, so on a car
+    without PCM cruise it is true all the time openpilot longitudinal drives (log 7b5: 5,979 of 5,979 engaged frames) and the
+    curve slowdown never ran there. cruise_mps (camera_runtime.camera_cruise_speed) is None unless openpilot longitudinal is
+    active and enabled without override, gas, brake, a cancel press or forceDecel, so disengaged it still ends."""
     if cruise_mps is None or not all(is_fresh(now_ns, sm.logMonoTime[service]) for service in CURVE_INPUTS):
       return False
     state = sm["carState"]
     return (isfinite(state.vEgo) and isfinite(state.aEgo) and state.vEgo >= MIN_MOVING_SPEED_MPS and
-            not state.standstill and not sm["carControl"].cruiseControl.cancel)
+            not state.standstill)
 
   def invalidate(self) -> None:
     self.limiter = CurveLimiter(jerk_mps3=self.limits.jerk_mps3)

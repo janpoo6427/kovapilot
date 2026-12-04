@@ -39,7 +39,7 @@ def turn_points(navigation, min_speed_mps: float = 0.0) -> list[tuple[float, flo
   None: no usable guidance (no WebSocket v2 app). [] : the app reports no turn ahead (not guiding,
   off route, or guide points that are not turns)."""
   try:
-    if str(navigation.source) != "carrotV2":
+    if str(navigation.source) != "kovaNaviV2":
       return None
     if not navigation.guidanceActive or navigation.offRoute or not navigation.current.valid:
       return []
