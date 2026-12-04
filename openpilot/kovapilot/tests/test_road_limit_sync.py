@@ -145,10 +145,11 @@ def test_catalog_item_next_to_the_road_speed_limit_profile():
   assert "Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down)." in en
   for field in ("groupId", "bundleId", "access", "risk", "savePolicy", "availability"):
     assert sync[field] == profile[field], field
-  assert profile["order"] < sync["order"] < settings[SPEED_BUMP_PROFILE_KEY]["order"]
+  # kova_settingsfix_1204: the profile follows its parent, the sync (a setting dependency is drawn under its parent)
+  assert sync["order"] < profile["order"] < settings[SPEED_BUMP_PROFILE_KEY]["order"]
   assert sync["applyPolicy"] == "immediate"  # card reads it every 0.1 s
-  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner",
-                                                            "verifiedCameraInput"]
+  # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
+  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner"]
 
 
 def test_setting_defaults_off_and_saves_while_driving():

@@ -64,14 +64,14 @@
       "reason": null
     },
     {
-      "id": "navigation.road_speed_limit_profile",
-      "name": "도로 제한속도 프로필",
+      "id": "navigation.road_speed_limit_sync",
+      "name": "도로 제한 속도 동기화",
       "state": "supported",
       "reason": null
     },
     {
-      "id": "navigation.road_speed_limit_sync",
-      "name": "도로 제한 속도 동기화",
+      "id": "navigation.road_speed_limit_profile",
+      "name": "도로 제한속도 프로필",
       "state": "supported",
       "reason": null
     },

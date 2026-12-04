@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from openpilot.kovapilot.config.kova_params import KOVA_PARAMS_KEY, KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.config.kova_params import KOVA_PARAMS_KEY, KovaParamsStore, kova_params_settings, load_bundled_catalog
 from openpilot.kovapilot.gateway import runtime_states
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.gateway.native_longitudinal import NativeLongitudinal, vehicle_capability, vehicle_dependency_conditions
@@ -60,7 +60,8 @@ def texts(items) -> dict[str, str]:
 
 def test_one_titled_row_for_every_setting():
   items = document(raw=car_params(long=True, pedal_resume=True, blinker_flag=True, always_on=True))
-  catalog = {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  # kova_settingsfix_1204: the KovaParams settings and openpilot longitudinal (this app has no automatic update switch)
+  catalog = {setting["key"] for setting in kova_params_settings(load_bundled_catalog())} | {"cruise.openpilot_longitudinal"}
   assert catalog <= set(items)
   for key, item in items.items():
     rows = item["runtimeStates"]
@@ -114,10 +115,11 @@ def test_offroad_is_waiting_for_the_start():
 
 def test_no_setting_shows_not_confirmed():
   # every case the gateway can be in: onroad, offroad, nothing known yet, all off, all on, for the next start
+  # (kova_settingsfix_1204: the KovaParams values only, the settings with a storage of their own are not in the store)
   every_on = {setting["key"]: (setting["options"][-1] if setting.get("options") else setting["defaultValue"])
-              for setting in load_bundled_catalog()["settings"]}
+              for setting in kova_params_settings(load_bundled_catalog())}
   every_off = {setting["key"]: (setting["options"][0] if setting.get("options") else setting["defaultValue"])
-               for setting in load_bundled_catalog()["settings"]}
+               for setting in kova_params_settings(load_bundled_catalog())}
   cars = {
     "all flags": car_params(long=True, pedal_resume=True, blinker_flag=True, always_on=True),
     "no flags": car_params(long=True),

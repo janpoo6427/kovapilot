@@ -112,7 +112,9 @@ def test_gateway_reports_saved_and_applied_dependency_states_without_rewriting_p
         return next(d["state"] for d in item["dependencies"] if d["condition"] == condition)
 
       assert state(await setting(CRUISE_SYNC_KEY), "openpilotLongitudinalApplied") == "unknown"
-      assert state(await setting("navigation.speed_camera_profile"), "verifiedCameraInput") == "unknown"
+      # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
+      assert state(await setting("navigation.speed_camera_profile"), "openpilotLongitudinalApplied") == "unknown"
+      assert "verifiedCameraInput" not in {d.get("condition") for d in (await setting("navigation.speed_camera_profile"))["dependencies"]}
       # The screen brightness is the Fixed level and the auto maximum: no mode condition in any mode.
       assert not (await setting("display.onroad_brightness_fixed")).get("dependencies")
       assert (await update("display.onroad_brightness_mode", 2, 0))["revision"] == 1
@@ -131,7 +133,7 @@ def test_gateway_reports_saved_and_applied_dependency_states_without_rewriting_p
       assert state(cruise, "openpilotLongitudinalApplied") == "met"
       assert state(cruise, "openpilotCruiseSpeedOwner") == "met"
       assert state(cruise, "acceleratorDisengagementOff") == "unmet"
-      assert state(await setting("navigation.speed_camera_profile"), "verifiedCameraInput") == "met"
+      assert state(await setting("navigation.speed_camera_profile"), "openpilotLongitudinalApplied") == "met"
 
       cp = car.CarParams.new_message(pcmCruise=True)
       vehicle.values["CarParams"] = cp.to_bytes()
@@ -253,8 +255,10 @@ def test_curve_slowdown_preference_is_saved_and_remains_pending():
         assert setting["type"] == "enum"
         assert setting["defaultValue"] == 0
         assert type(setting["value"]) is int and setting["value"] == value
-        assert setting["applyStatus"] == "pendingConsumer"
-        assert "appliedValue" not in setting
+        # kova_settingsfix_1204: plannerd reads both curve switches (the definition says available, not pendingConsumer);
+        # without a planner report this app shows the saved value of an immediate setting as applied
+        assert setting["applyStatus"] == "available"
+        assert (setting["appliedValue"], setting["applyState"]) == (value, "applied")
 
   asyncio.run(_with_client(check, is_offroad=False))
 

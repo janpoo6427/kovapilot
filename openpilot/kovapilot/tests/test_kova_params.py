@@ -14,6 +14,7 @@ from openpilot.kovapilot.config.kova_params import (
   KovaParamsRevisionConflict,
   KovaParamsStore,
   KovaParamsValidationError,
+  kova_params_settings,
   load_bundled_catalog,
 )
 
@@ -252,7 +253,8 @@ def test_saved_auto_cruise_stays_and_old_key_is_dropped():
 
 def test_stored_values_keep_only_catalog_keys():
   # every retired key is dropped on the first start, nothing else is added, and a second start writes nothing
-  catalog_keys = {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  # (kova_settingsfix_1204: the KovaParams values are the settings without a storage of their own)
+  catalog_keys = {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   retired = {"cruise.lead_restart_response": 3, "engagement.auto_engage": 1, "steering.auto_lane_change": 1}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": retired})
   KovaParamsStore(backend).initialize_storage()
@@ -276,7 +278,7 @@ def test_janpoo_comma_settings_need_no_write():
   # store gets these keys once, nothing else
   new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
               "steering.lane_camera_nav_edge"}
-  assert set(values) | new_keys == {setting["key"] for setting in load_bundled_catalog()["settings"]}
+  assert set(values) | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == 1

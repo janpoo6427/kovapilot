@@ -13,7 +13,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from openpilot.kovapilot.config.kova_params import KovaParamsApplyPolicyError, KovaParamsRevisionConflict, KovaParamsValidationError
+from openpilot.kovapilot.config.kova_params import (KovaParamsApplyPolicyError, KovaParamsRevisionConflict, KovaParamsValidationError,
+                                                   bundled_setting)
 
 KEY = "software.auto_update"
 PARAM = "DisableUpdates"
@@ -105,25 +106,15 @@ class AutoUpdate:
     return not self.params.get_bool(PARAM)
 
   def setting(self, authorized=True) -> dict:
+    # the name, values and description are the definition's (kova_params.json, kova_settingsfix_1204); kept in the stock
+    # Params DisableUpdates inverted (its storage), read and written here
     value = int(self.enabled())
-    return {
-      "key": KEY, "groupId": "software", "order": 100, "type": "enum", "control": "switch",
-      "options": [0, 1], "defaultValue": 1, "value": value, "appliedValue": value, "applyState": "applied",
-      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
-      "access": "readWrite" if authorized else "readOnly", "risk": "behavior",
-      "applyPolicy": "immediate", "savePolicy": "anytime", "availability": "available", "applyStatus": "available",
-      "title": {"ko": "자동 업데이트", "en": "Automatic updates"},
-      "description": {
-        "ko": ("켜면 콤마가 꺼져 있는 동안(시동 끔) 지금 브랜치의 새 판을 스스로 받아 두고, 다음에 켤 때 바꿉니다. " +
-               "끄면 받던 것을 바로 멈추고, 받아 둔 판도 버려 다음에 켤 때 바뀌지 않습니다. " +
-               "꺼도 KovaLink에서 브랜치·커밋을 직접 바꿀 수 있습니다."),
-        "en": ("On: while the car is off, the comma downloads the newest version of its branch and runs it from the next start. " +
-               "Off: a download stops at once and a downloaded version is dropped, so the next start keeps this version. " +
-               "Branches and commits can still be changed from KovaLink."),
-      },
-      # Downloaded and run from the next start (null: none); same as GET /v1/git/status.
-      "stagedUpdate": self.staged(),
-    }
+    item = bundled_setting(KEY)
+    item.update(value=value, appliedValue=value, applyState="applied", access="readWrite" if authorized else "readOnly",
+                applyStatus="available")
+    # Downloaded and run from the next start (null: none); same as GET /v1/git/status.
+    item["stagedUpdate"] = self.staged()
+    return item
 
   def save(self, value: int, expected_value: int | None = None, *, authorized=True) -> None:
     if not authorized:

@@ -49,6 +49,38 @@ RENAMED_KEYS = {
 # personality (kovapilot/config/personality_weights.py).
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
+# kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting
+# with "storage" is kept outside the KovaParams store (a stock Params key the gateway reads and writes: openpilot
+# longitudinal, automatic updates); every other one is a KovaParams value.
+OFF_NONE = "none"  # offValue of a choice that is never off (display settings)
+
+
+def stored_in_kova_params(setting: dict[str, Any]) -> bool:
+  """The setting's value is kept in the KovaParams store (no "storage" of its own)."""
+  return "storage" not in setting
+
+
+def kova_params_settings(catalog: dict[str, Any]) -> list[dict[str, Any]]:
+  """The settings of a catalog that the KovaParams store keeps, in catalog order."""
+  return [setting for setting in catalog["settings"] if stored_in_kova_params(setting)]
+
+
+_bundled_cache: tuple[tuple[int, int, int] | None, dict[str, Any]] | None = None
+_bundled_lock = RLock()
+
+
+def bundled_setting(key: str) -> dict[str, Any]:
+  """A copy of one setting of the bundled catalog (read again only when kova_params.json changed)."""
+  global _bundled_cache
+  with _bundled_lock:
+    try:
+      st = CATALOG_PATH.stat()
+      stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+      stamp = None
+    if _bundled_cache is None or stamp is None or _bundled_cache[0] != stamp:
+      _bundled_cache = (stamp, {setting["key"]: setting for setting in load_bundled_catalog()["settings"]})
+    return deepcopy(_bundled_cache[1][key])
 
 
 def _migrate_renamed(values: dict[str, Any]) -> dict[str, Any]:
@@ -114,7 +146,24 @@ def load_bundled_catalog() -> dict[str, Any]:
   for setting in catalog["settings"]:
     if setting["type"] not in ("integer", "number", "enum") or any(type(option) is not int for option in setting.get("options", [])):
       raise KovaParamsValidationError(f"bundled setting {setting['key']} must have numeric values")
+  _validate_bundled_definition(catalog)
   return catalog
+
+
+def _validate_bundled_definition(catalog: dict[str, Any]) -> None:
+  """kova_settingsfix_1204: what the bundled catalog must say of every setting (a test catalog may leave it out): the
+  KovaLink status row title and off value (no list in the gateway any more), the condition table, and an off value for
+  every setting with a condition (a hidden setting is off on the car too)."""
+  if not isinstance(catalog.get("conditions"), list):
+    raise KovaParamsValidationError("bundled catalog needs the conditions table")
+  for setting in catalog["settings"]:
+    key = setting["key"]
+    if "statusTitle" not in setting or "offValue" not in setting:
+      raise KovaParamsValidationError(f"bundled setting {key} needs statusTitle and offValue")
+    if (setting.get("dependencies") or setting.get("optionRequires")) and setting["offValue"] == OFF_NONE:
+      raise KovaParamsValidationError(f"bundled setting {key} has conditions and needs an off value")
+    if not isinstance(setting.get("readers"), list) or not setting["readers"]:
+      raise KovaParamsValidationError(f"bundled setting {key} needs the modules that read it (readers)")
 
 
 def _validate_localized_text(value: Any, locales: set[str], field: str) -> None:
@@ -188,26 +237,119 @@ def _validate_constraints(setting: dict[str, Any], locales: set[str]) -> None:
     raise KovaParamsValidationError(f"options are only valid for enum settings: {key}")
 
 
-def _validate_dependencies(settings: list[dict[str, Any]], locales: set[str]) -> None:
+def _validate_dependency(dependency: Any, key: str, by_key: dict[str, dict[str, Any]], locales: set[str],
+                         conditions: set[str] | None, field: str) -> None:
+  if not isinstance(dependency, dict):
+    raise KovaParamsValidationError(f"invalid {field} for {key}")
+  _validate_localized_text(dependency.get("title"), locales, f"{field} title for {key}")
+  if set(dependency) - {"condition", "setting", "equals", "in", "title"}:
+    raise KovaParamsValidationError(f"unknown {field} field for {key}")
+  if "condition" in dependency:
+    condition, linked_setting = dependency["condition"], dependency.get("setting")
+    if (not isinstance(condition, str) or not condition or "equals" in dependency or "in" in dependency or
+        ("setting" in dependency and (not isinstance(linked_setting, str) or not linked_setting or linked_setting == key))):
+      raise KovaParamsValidationError(f"invalid condition {field} for {key}")
+    if conditions is not None and condition not in conditions:
+      raise KovaParamsValidationError(f"unknown condition {condition} for {key}")
+    if conditions is not None and "setting" in dependency and linked_setting not in by_key:
+      raise KovaParamsValidationError(f"condition {condition} of {key} names an unknown setting")
+    return
+  linked_setting = dependency.get("setting")
+  if not isinstance(linked_setting, str) or linked_setting == key or linked_setting not in by_key:
+    raise KovaParamsValidationError(f"invalid setting {field} for {key}")
+  if ("equals" in dependency) == ("in" in dependency):
+    raise KovaParamsValidationError(f"setting {field} for {key} needs equals or in")
+  if "equals" in dependency:
+    _validate_value(by_key[linked_setting], dependency.get("equals"))
+  else:
+    values = dependency["in"]
+    if not isinstance(values, list) or not values or len({(type(v), v) for v in values}) != len(values):
+      raise KovaParamsValidationError(f"setting {field} for {key} needs unique values in")
+    for value in values:
+      _validate_value(by_key[linked_setting], value)
+
+
+def _validate_dependencies(settings: list[dict[str, Any]], locales: set[str], conditions: set[str] | None = None) -> None:
   by_key = {setting["key"]: setting for setting in settings}
+  parents: dict[str, set[str]] = {}
   for key, setting in by_key.items():
     dependencies = setting.get("dependencies", [])
     if not isinstance(dependencies, list):
       raise KovaParamsValidationError(f"dependencies for {key} must be an array")
     for dependency in dependencies:
-      if not isinstance(dependency, dict):
-        raise KovaParamsValidationError(f"invalid dependency for {key}")
-      _validate_localized_text(dependency.get("title"), locales, f"dependency title for {key}")
-      if "condition" in dependency:
-        condition, linked_setting = dependency["condition"], dependency.get("setting")
-        if (not isinstance(condition, str) or not condition or "equals" in dependency or
-            ("setting" in dependency and (not isinstance(linked_setting, str) or not linked_setting or linked_setting == key))):
-          raise KovaParamsValidationError(f"invalid condition dependency for {key}")
-      else:
-        linked_setting = dependency.get("setting")
-        if not isinstance(linked_setting, str) or linked_setting == key or linked_setting not in by_key:
-          raise KovaParamsValidationError(f"invalid setting dependency for {key}")
-        _validate_value(by_key[linked_setting], dependency.get("equals"))
+      _validate_dependency(dependency, key, by_key, locales, conditions, "dependency")
+    option_requires = setting.get("optionRequires", {})
+    if not isinstance(option_requires, dict):
+      raise KovaParamsValidationError(f"optionRequires for {key} must be an object")
+    options = {str(option) for option in setting.get("options", [])}
+    for option, rule in option_requires.items():
+      if option not in options or not isinstance(rule, dict) or set(rule) != {"requires", "fallback"}:
+        raise KovaParamsValidationError(f"invalid optionRequires {option} for {key}")
+      if not isinstance(rule["requires"], list) or not rule["requires"]:
+        raise KovaParamsValidationError(f"optionRequires {option} for {key} needs requires")
+      for dependency in rule["requires"]:
+        _validate_dependency(dependency, key, by_key, locales, conditions, "option requirement")
+      _validate_value(setting, rule["fallback"])
+      if str(rule["fallback"]) == option or str(rule["fallback"]) in option_requires:
+        raise KovaParamsValidationError(f"optionRequires {option} for {key} needs a fallback without conditions")
+    linked = [d.get("setting") for d in dependencies if "condition" not in d]
+    linked += [d.get("setting") for rule in option_requires.values() for d in rule["requires"] if "condition" not in d]
+    parents[key] = {setting_key for setting_key in linked if setting_key}
+  # no setting may depend on itself through others (a loop could never be shown)
+  done: set[str] = set()
+
+  def visit(key: str, path: tuple[str, ...]) -> None:
+    if key in path:
+      raise KovaParamsValidationError(f"setting dependencies form a loop: {' -> '.join((*path, key))}")
+    if key in done:
+      return
+    for parent in parents.get(key, ()):
+      visit(parent, (*path, key))
+    done.add(key)
+
+  for key in by_key:
+    visit(key, ())
+
+
+def _validate_conditions(catalog: dict[str, Any], locales: set[str]) -> set[str] | None:
+  """The optional condition table (kova_settingsfix_1204); None when the catalog has none (any condition id then)."""
+  if "conditions" not in catalog:
+    return None
+  table = catalog["conditions"]
+  if not isinstance(table, list):
+    raise KovaParamsValidationError("catalog conditions must be an array")
+  ids: set[str] = set()
+  for condition in table:
+    if not isinstance(condition, dict) or not isinstance(condition.get("id"), str) or not condition["id"] or condition["id"] in ids:
+      raise KovaParamsValidationError("condition ids must be unique strings")
+    if set(condition) - {"id", "title", "guide", "restartGuide", "unsupportedReason"}:
+      raise KovaParamsValidationError(f"unknown field in condition {condition['id']}")
+    for field in ("title", "guide", "unsupportedReason"):
+      _validate_localized_text(condition.get(field), locales, f"condition {condition['id']} {field}")
+    if "restartGuide" in condition:
+      _validate_localized_text(condition["restartGuide"], locales, f"condition {condition['id']} restartGuide")
+    ids.add(condition["id"])
+  return ids
+
+
+def _validate_definition_fields(setting: dict[str, Any], locales: set[str]) -> None:
+  """Optional fields of kova_settingsfix_1204: statusTitle, offValue, errorValue, storage, readers."""
+  key = setting["key"]
+  if "statusTitle" in setting:
+    _validate_localized_text(setting["statusTitle"], locales, f"setting {key} statusTitle")
+  if "offValue" in setting and setting["offValue"] != OFF_NONE:
+    _validate_value(setting, setting["offValue"])
+  if "errorValue" in setting:
+    _validate_value(setting, setting["errorValue"])
+  if "storage" in setting:
+    storage = setting["storage"]
+    if (not isinstance(storage, dict) or storage.get("kind") != "params" or not isinstance(storage.get("param"), str) or
+        not storage["param"] or set(storage) - {"kind", "param", "inverted"} or type(storage.get("inverted", False)) is not bool):
+      raise KovaParamsValidationError(f"invalid storage for {key}")
+  if "readers" in setting:
+    readers = setting["readers"]
+    if not isinstance(readers, list) or any(not isinstance(r, str) or not r for r in readers) or len(set(readers)) != len(readers):
+      raise KovaParamsValidationError(f"readers for {key} must be unique module names")
 
 
 def _validate_bundles(catalog: dict[str, Any], group_ids: set[str], locales: set[str]) -> None:
@@ -281,7 +423,8 @@ def validate_catalog(catalog: Any) -> None:
     _validate_localized_text(setting.get("description"), locales, f"setting {setting['key']} description")
     _validate_constraints(setting, locales)
     _validate_value(setting, setting.get("defaultValue"))
-  _validate_dependencies(settings, locales)
+    _validate_definition_fields(setting, locales)
+  _validate_dependencies(settings, locales, _validate_conditions(catalog, locales))
   _validate_bundles(catalog, group_ids, locales)
 
 
@@ -290,7 +433,8 @@ class KovaParamsStore:
     self._backend = backend
     self._catalog = deepcopy(catalog) if catalog is not None else load_bundled_catalog()
     validate_catalog(self._catalog)
-    self._settings = {setting["key"]: setting for setting in self._catalog["settings"]}
+    # the values this store keeps: every setting without a storage of its own (kova_settingsfix_1204)
+    self._settings = {setting["key"]: setting for setting in kova_params_settings(self._catalog)}
     self._lock = RLock()
 
   def _default_state(self) -> dict[str, Any]:
@@ -368,6 +512,8 @@ class KovaParamsStore:
       state = self._load_state()
       document = deepcopy(self._catalog)
       document["revision"] = state["revision"]
+      # a setting with its own storage is added by its owner (the gateway: openpilot longitudinal, automatic updates)
+      document["settings"] = kova_params_settings(document)
       for setting in document["settings"]:
         setting["value"] = state["values"][setting["key"]]
         setting["applyStatus"] = setting["availability"]

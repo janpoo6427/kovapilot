@@ -8,7 +8,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from opendbc.car.structs import car
-from openpilot.kovapilot.config.kova_params import KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.config.kova_params import kova_params_settings, KovaParamsStore, load_bundled_catalog
 from openpilot.kovapilot.gateway import apply_states, native_longitudinal
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.gateway.native_longitudinal import NativeLongitudinal, vehicle_capability, vehicle_dependency_conditions
@@ -177,7 +177,7 @@ def test_conditions_follow_the_start_like_a_read_every_time():
 
 def test_the_documents_are_the_same_as_reading_every_time():
   # settingsapply_1203 RESULT 5: 5 cars x onroad/offroad x 3 value sets x the saved openpilot longitudinal 2 ways
-  catalog = load_bundled_catalog()["settings"]
+  catalog = kova_params_settings(load_bundled_catalog())  # kova_settingsfix_1204: the KovaParams values only
   every_on = {s["key"]: (s["options"][-1] if s.get("options") else s["defaultValue"]) for s in catalog}
   every_off = {s["key"]: (s["options"][0] if s.get("options") else s["defaultValue"]) for s in catalog}
   cars = (car_params(long=True, pedal_resume=True, blinker_flag=True, always_on=True), car_params(long=True),

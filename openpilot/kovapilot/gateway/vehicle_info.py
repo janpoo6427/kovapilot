@@ -116,7 +116,7 @@ def _feature(item: dict, conditions: dict[str, str], locale: str) -> dict[str, A
 
 
 def supported_features(params, car_params: bytes | None, catalog: dict | None = None) -> list[dict[str, Any]]:
-  from openpilot.kovapilot.config.kova_params import load_bundled_catalog
+  from openpilot.kovapilot.config.kova_params import kova_params_settings, load_bundled_catalog
   from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_KEY, vehicle_capability, vehicle_dependency_conditions
 
   catalog = load_bundled_catalog() if catalog is None else catalog
@@ -126,12 +126,13 @@ def supported_features(params, car_params: bytes | None, catalog: dict | None = 
     conditions = vehicle_dependency_conditions(chosen)
   except Exception:
     conditions = {}
-  features = [_feature(item, conditions, locale) for item in catalog["settings"]]
+  # the KovaParams settings in catalog order, then openpilot longitudinal as before (automatic updates is no vehicle feature)
+  features = [_feature(item, conditions, locale) for item in kova_params_settings(catalog)]
   try:
     supported, _ = vehicle_capability(chosen)
   except Exception:
     supported = None
-  # not in kova_params.json (the Gateway adds it to /v1/kova-params): no catalog title, so no name
+  # no name as before (the Gateway adds the setting to /v1/kova-params from its definition)
   native: dict[str, Any] = {"id": NATIVE_KEY, "name": None}
   if supported is None:
     native.update(state="unknown", reason="확인 안 됨: 차량 정보 없음")

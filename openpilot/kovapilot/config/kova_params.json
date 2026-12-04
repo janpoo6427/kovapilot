@@ -69,9 +69,82 @@
       }
     }
   ],
+  "conditions": [
+    {
+      "id": "openpilotLongitudinalApplied",
+      "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"},
+      "guide": {"ko": "'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기", "en": "turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"},
+      "restartGuide": {"ko": "다시 시동하기('openpilot 종방향 제어'는 저장됨)", "en": "start the car again ('openpilot longitudinal control' is saved)"},
+      "unsupportedReason": {"ko": "openpilot 종방향 제어를 지원하지 않는 차 또는 배포판", "en": "the car or release does not support openpilot longitudinal control"}
+    },
+    {
+      "id": "openpilotCruiseSpeedOwner",
+      "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"},
+      "guide": {"ko": "'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기", "en": "turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"},
+      "restartGuide": {"ko": "다시 시동하기('openpilot 종방향 제어'는 저장됨)", "en": "start the car again ('openpilot longitudinal control' is saved)"},
+      "unsupportedReason": {"ko": "순정 크루즈가 설정 속도를 맡는 차", "en": "the stock cruise keeps the set speed on this car"}
+    },
+    {
+      "id": "stockCruiseSpeedOwner",
+      "title": {"ko": "순정 ACC 설정속도 제어", "en": "Stock ACC cruise set speed control"},
+      "guide": {"ko": "순정 ACC로 달리기(openpilot 종방향 끔)", "en": "drive with the stock ACC (openpilot longitudinal off)"},
+      "unsupportedReason": {"ko": "openpilot이 크루즈 설정 속도를 맡는 차(순정 ACC 아님)", "en": "openpilot keeps the cruise set speed on this car (not the stock ACC)"}
+    },
+    {
+      "id": "acceleratorDisengagementOff",
+      "title": {"ko": "가속페달을 밟을 때 주행 보조 해제 · 끔", "en": "Disengage on accelerator pedal · Off"},
+      "guide": {"ko": "콤마 설정 '가속 페달을 밟으면 해제'를 끄기", "en": "turn off the comma setting 'Disengage on accelerator pedal'"},
+      "unsupportedReason": {"ko": "가속 페달 해제 설정을 바꿀 수 없음", "en": "the accelerator pedal setting cannot be changed"}
+    },
+    {
+      "id": "independentLateralControl",
+      "title": {"ko": "독립 횡제어 지원 및 연동", "en": "Independent lateral control support and integration"},
+      "guide": {"ko": "독립 조향(항시 조향)을 지원하는 차", "en": "a car with independent steering (always-on steering)"},
+      "unsupportedReason": {"ko": "독립 조향(항시 조향)을 지원하지 않는 차", "en": "the car does not support independent steering (always-on steering)"}
+    },
+    {
+      "id": "blindSpotMonitor",
+      "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"},
+      "guide": {"ko": "후측방 경고(BSM)가 있는 차", "en": "a car with a blind-spot monitor"},
+      "unsupportedReason": {"ko": "후측방 경고(BSM) 없음", "en": "no blind-spot monitor"}
+    },
+    {
+      "id": "blinkerOutput",
+      "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"},
+      "guide": {"ko": "openpilot이 방향지시등을 켤 수 있는 차", "en": "a car whose turn signal openpilot can turn on"},
+      "unsupportedReason": {"ko": "openpilot이 방향지시등을 켤 수 없는 차", "en": "openpilot cannot turn on the turn signal on this car"}
+    },
+    {
+      "id": "radarTracks",
+      "title": {"ko": "레이더 자료", "en": "Radar data"},
+      "guide": {"ko": "레이더 자료가 있는 차", "en": "a car with radar data"},
+      "unsupportedReason": {"ko": "레이더 자료가 없는 차", "en": "no radar data on this car"}
+    },
+    {
+      "id": "stockHdaSyncCapable",
+      "title": {"ko": "순정 MAIN·LFA 맞추기 지원(현대·기아 CAN FD 각도 조향, 카메라 SCC)", "en": "Stock MAIN and LFA sync support (Hyundai/Kia CAN FD angle steering, camera SCC)"},
+      "guide": {"ko": "순정 카메라 MAIN·LFA를 맞출 수 있는 차", "en": "a car whose stock camera MAIN and LFA can be kept on"},
+      "unsupportedReason": {"ko": "순정 카메라 MAIN·LFA를 맞출 수 없는 차", "en": "the stock camera MAIN and LFA cannot be kept on this car"}
+    },
+    {
+      "id": "handsOffClearCapable",
+      "title": {"ko": "순정 손 놓음 경고 끄기 지원(현대·기아 CAN FD 각도 조향)", "en": "Stock hands-off warning removal support (Hyundai/Kia CAN FD angle steering)"},
+      "guide": {"ko": "순정 손 놓음 경고를 지울 수 있는 차", "en": "a car whose stock hands-off warning can be removed"},
+      "unsupportedReason": {"ko": "순정 손 놓음 경고를 지울 수 없는 차", "en": "the stock hands-off warning cannot be removed on this car"}
+    },
+    {
+      "id": "autoCruiseCapable",
+      "title": {"ko": "자동 크루즈 지원", "en": "Automatic cruise support"},
+      "guide": {"ko": "크루즈를 자동으로 켤 수 있는 차", "en": "a car whose cruise can be turned on automatically"},
+      "unsupportedReason": {"ko": "크루즈를 자동으로 켤 수 없는 차(이 시동의 openpilot 종방향도 순정 자동 크루즈도 없음)", "en": "the cruise cannot be turned on automatically on this car (neither openpilot longitudinal in this start nor the stock automatic cruise)"}
+    }
+  ],
   "settings": [
     {
       "key": "steering.always_on",
+      "statusTitle": {"ko": "항시 조향", "en": "Always-on steering"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.always_lateral"],
       "dependencies": [
         {"condition": "independentLateralControl", "title": {"ko": "독립 횡제어 지원 및 연동", "en": "Independent lateral control support and integration"}}
       ],
@@ -96,6 +169,10 @@
     },
     {
       "key": "steering.stock_hda_sync",
+      "statusTitle": {"ko": "순정 MAIN·LFA", "en": "Stock MAIN/LFA"},
+      "offValue": 0,
+      "errorValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.stock_hda_sync"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
@@ -119,6 +196,9 @@
     },
     {
       "key": "steering.stock_hda_road_override",
+      "statusTitle": {"ko": "순정 HDA", "en": "Stock HDA"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.stock_hda_road"],
       "dependencies": [
         {
           "condition": "openpilotLongitudinalApplied",
@@ -164,6 +244,10 @@
     },
     {
       "key": "steering.stock_hands_off_clear",
+      "statusTitle": {"ko": "손 놓음 경고 끄기", "en": "Hands-off warning off"},
+      "offValue": 0,
+      "errorValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.stock_hda_road"],
       "groupId": "steering",
       "order": 107,
       "type": "enum",
@@ -199,6 +283,9 @@
     },
     {
       "key": "steering.lane_centering",
+      "statusTitle": {"ko": "가운데 보정", "en": "Lane centering"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.lane_centering"],
       "groupId": "steering",
       "order": 108,
       "type": "enum",
@@ -234,6 +321,9 @@
     },
     {
       "key": "steering.lane_change_mode",
+      "statusTitle": {"ko": "차선 변경", "en": "Lane change"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.auto_lane_change", "openpilot.kovapilot.gateway.navigation_status"],
       "dependencies": [
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
       ],
@@ -245,8 +335,8 @@
       "defaultValue": 1,
       "title": {"ko": "차선 변경", "en": "Lane change"},
       "description": {
-        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 1초(레이더가 없거나 레이더 오류인 차는 2초) 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동은 연결된 내비 앱(TMAP)이 맨 왼쪽(맨 오른쪽) 차선이라고 알려 주면 그쪽으로는 시작하지 않습니다(화면에 '끝 차선' 표시, 내비 차선 정보가 없거나 2초 넘게 끊기면 카메라·레이더 판단만). 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
-        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 1 s (2 s on cars without radar or with a radar fault), the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. Automatic does not start towards the side where the connected navigation app (TMAP) reports the leftmost (rightmost) lane (shown as 'Outermost Lane'; without lane info or with none for 2 s, the camera and radar checks only). An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
+        "ko": "끔: 방향지시등을 켜고 핸들을 밀어도 openpilot이 차선을 바꾸지 않고 지금 차선을 지킵니다(차선 변경은 운전자가 직접). 조향 개입 시: 방향지시등을 켜고 그쪽으로 핸들을 밀면 바꿉니다. 자동: 크루즈(openpilot)가 켜져 있고 30 km/h 이상이면 방향지시등을 켜고 주행 성향에 따라 0.7~1.5초 뒤 핸들을 밀지 않아도 바꿉니다(방향지시등 한 번에 한 번, 브레이크·반대 방향 핸들·운전자 모니터링 경고 때는 안 함). 조향 개입 시와 자동 모두 그쪽 후측방 경고(BSM)가 2초 동안 없고 모델에 옆 차선이 보여야 하며, 레이더를 쓰는 차는 옆 차로 앞쪽에 가깝거나 다가오는 물체(서 있는 물체는 3 m 안)가 1초 동안 없어야 시작합니다. 자동은 연결된 내비 앱(TMAP)이 맨 왼쪽(맨 오른쪽) 차선이라고 알려 주면 그쪽으로는 시작하지 않습니다(화면에 '끝 차선' 표시, 내비 차선 정보가 없거나 2초 넘게 끊기면 카메라·레이더 판단만). 자동으로 시작한 차선 변경은 선을 넘기 전에 BSM이 켜지거나 레이더에 물체가 잡히거나 브레이크·반대 방향 핸들이면 원래 차선으로 돌아갑니다(핸들을 밀어 시작한 것은 순정처럼 운전자에게 맡깁니다). BSM이 없는 차는 조향 개입 시와 자동 모두 지금처럼 핸들을 밀어야 하고, BSM 신호가 끊기면 시작하지 않습니다. 차선 변경 중이 아닐 때 바로 적용됩니다.",
+        "en": "Off: openpilot does not change lanes; with the turn signal on and a nudge on the wheel it keeps the lane (change lanes yourself). On steering input: turn on the turn signal and nudge the wheel that way. Automatic: with cruise (openpilot) engaged at 30 km/h or more, changes lanes 0.7-1.5 s (by driving personality) after you turn on the turn signal without a nudge, once per turn signal, not while braking, steering the other way or with a driver monitoring warning. Both start only when the blind-spot monitor on that side has been clear for 2 s, the model sees the lane and, on cars whose radar is used, no object in that lane ahead is near or closing (standing objects: within 3 m) for 1 s. Automatic does not start towards the side where the connected navigation app (TMAP) reports the leftmost (rightmost) lane (shown as 'Outermost Lane'; without lane info or with none for 2 s, the camera and radar checks only). An automatic lane change steers back to the original lane on a blind-spot warning, a radar object, braking or steering the other way before crossing the line (one you started with the nudge is left to you, as stock). Vehicles without a blind-spot monitor still need the nudge in both; with its signal lost no lane change starts. Applies at once outside a lane change."
       },
       "access": "readWrite",
       "risk": "control",
@@ -256,6 +346,9 @@
     },
     {
       "key": "steering.lane_camera_nav_edge",
+      "statusTitle": {"ko": "차선 카메라", "en": "Lane camera"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.vision.lane_camera"],
       "dependencies": [
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
       ],
@@ -278,6 +371,9 @@
     },
     {
       "key": "steering.auto_blinker",
+      "statusTitle": {"ko": "방향지시등", "en": "Turn signal"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.navigation.nav_blinker"],
       "dependencies": [
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
       ],
@@ -300,6 +396,9 @@
     },
     {
       "key": "engagement.auto_cruise",
+      "statusTitle": {"ko": "자동 크루즈", "en": "Automatic cruise"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.auto_engage_settings"],
       "groupId": "steering",
       "order": 80,
       "type": "enum",
@@ -320,9 +419,11 @@
     },
     {
       "key": "navigation.speed_camera_profile",
+      "statusTitle": {"ko": "카메라 감속", "en": "Camera slowdown"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.bridges.camera_runtime"],
       "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 카메라 입력", "en": "Verified navigation camera input"}}
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
       "groupId": "navigation",
       "bundleId": "navigation.speed_limits",
@@ -348,15 +449,48 @@
       "availability": "available"
     },
     {
-      "key": "navigation.road_speed_limit_profile",
+      "key": "navigation.road_speed_limit_sync",
+      "statusTitle": {"ko": "제한 속도 동기화", "en": "Speed limit sync"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.bridges.road_limit_sync"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 입력", "en": "Verified navigation input"}},
-        {"setting": "navigation.road_speed_limit_sync", "equals": 2, "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}
+        {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}}
       ],
       "groupId": "navigation",
       "bundleId": "navigation.speed_limits",
       "order": 102,
+      "type": "enum",
+      "options": [0, 1, 2],
+      "optionTitles": {
+        "0": {"ko": "끔", "en": "Off"},
+        "1": {"ko": "올리기만", "en": "Raise only"},
+        "2": {"ko": "올리고 내리기", "en": "Raise and lower"}
+      },
+      "defaultValue": 0,
+      "title": {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"},
+      "description": {
+        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 이때 줄이는 세기와 돌아오는 성향은 도로 제한속도 프로필이 정합니다(프로필을 끄면 크루즈 감속). 도로 제한속도 프로필과 같은 지금 제한속도(연결된 내비 앱(TMAP), 없으면 순정 내비)를 쓰고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다.",
+        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). The road speed limit profile then selects how the car slows down and resumes (with the profile off, the cruise deceleration). Uses the same current limit as the road speed limit profile (the connected navigation app (TMAP), else the stock navigation) and changes the set speed once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "navigation.road_speed_limit_profile",
+      "statusTitle": {"ko": "제한 속도 감속", "en": "Speed limit slowdown"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.bridges.camera_runtime"],
+      "dependencies": [
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
+        {"setting": "navigation.road_speed_limit_sync", "equals": 2, "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}
+      ],
+      "groupId": "navigation",
+      "bundleId": "navigation.speed_limits",
+      "order": 103,
       "type": "enum",
       "options": [0, 1, 2, 3],
       "optionTitles": {
@@ -378,39 +512,12 @@
       "availability": "available"
     },
     {
-      "key": "navigation.road_speed_limit_sync",
-      "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}},
-        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 입력", "en": "Verified navigation input"}}
-      ],
-      "groupId": "navigation",
-      "bundleId": "navigation.speed_limits",
-      "order": 103,
-      "type": "enum",
-      "options": [0, 1, 2],
-      "optionTitles": {
-        "0": {"ko": "끔", "en": "Off"},
-        "1": {"ko": "올리기만", "en": "Raise only"},
-        "2": {"ko": "올리고 내리기", "en": "Raise and lower"}
-      },
-      "defaultValue": 0,
-      "title": {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"},
-      "description": {
-        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 이때 줄이는 세기와 돌아오는 성향은 도로 제한속도 프로필이 정합니다(프로필을 끄면 크루즈 감속). 도로 제한속도 프로필과 같은 지금 제한속도(연결된 내비 앱(TMAP), 없으면 순정 내비)를 쓰고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다.",
-        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). The road speed limit profile then selects how the car slows down and resumes (with the profile off, the cruise deceleration). Uses the same current limit as the road speed limit profile (the connected navigation app (TMAP), else the stock navigation) and changes the set speed once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once."
-      },
-      "access": "readWrite",
-      "risk": "control",
-      "applyPolicy": "immediate",
-      "savePolicy": "anytime",
-      "availability": "available"
-    },
-    {
       "key": "navigation.speed_bump_profile",
+      "statusTitle": {"ko": "방지턱 감속", "en": "Speed bump slowdown"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.bridges.camera_runtime"],
       "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 입력", "en": "Verified navigation input"}}
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
       "groupId": "navigation",
       "bundleId": "navigation.speed_limits",
@@ -437,6 +544,9 @@
     },
     {
       "key": "display.onroad_screen_mode",
+      "statusTitle": {"ko": "주행 화면", "en": "Onroad screen"},
+      "offValue": "none",
+      "readers": ["openpilot.kovapilot.display.screen_mode"],
       "groupId": "display",
       "order": 90,
       "type": "enum",
@@ -459,6 +569,9 @@
     },
     {
       "key": "display.onroad_brightness_mode",
+      "statusTitle": {"ko": "화면 밝기 방식", "en": "Brightness mode"},
+      "offValue": "none",
+      "readers": ["openpilot.kovapilot.display.brightness"],
       "groupId": "display",
       "order": 100,
       "type": "enum",
@@ -482,6 +595,9 @@
     },
     {
       "key": "display.onroad_brightness_fixed",
+      "statusTitle": {"ko": "화면 밝기 값", "en": "Brightness level"},
+      "offValue": "none",
+      "readers": ["openpilot.kovapilot.display.brightness"],
       "groupId": "display",
       "order": 110,
       "type": "integer",
@@ -503,6 +619,9 @@
     },
     {
       "key": "cruise.accelerator_sync",
+      "statusTitle": {"ko": "악셀 동기화", "en": "Accelerator sync"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.cruise_sync_settings"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
         {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}},
@@ -528,6 +647,9 @@
     },
     {
       "key": "cruise.curve_slowdown",
+      "statusTitle": {"ko": "커브 감속", "en": "Curve slowdown"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.curve_slowdown_settings"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
@@ -548,10 +670,13 @@
       "risk": "control",
       "applyPolicy": "immediate",
       "savePolicy": "anytime",
-      "availability": "pendingConsumer"
+      "availability": "available"
     },
     {
       "key": "cruise.nav_turn_slowdown",
+      "statusTitle": {"ko": "회전 감속", "en": "Turn slowdown"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.curve_slowdown_settings"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
@@ -572,10 +697,13 @@
       "risk": "control",
       "applyPolicy": "immediate",
       "savePolicy": "anytime",
-      "availability": "pendingConsumer"
+      "availability": "available"
     },
     {
       "key": "cruise.lane_change_speed",
+      "statusTitle": {"ko": "차선 변경 속도", "en": "Lane change speed"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.longitudinal.lane_change_speed"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
@@ -599,6 +727,9 @@
     },
     {
       "key": "cruise.accelerator_sync_stock_shadow",
+      "statusTitle": {"ko": "순정 ACC 진단", "en": "Stock ACC check"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.cruise_sync_settings"],
       "dependencies": [
         {"condition": "stockCruiseSpeedOwner", "title": {"ko": "순정 ACC 설정속도 제어", "en": "Stock ACC cruise set speed control"}},
         {"condition": "acceleratorDisengagementOff", "title": {"ko": "가속페달을 밟을 때 주행 보조 해제 · 끔", "en": "Disengage on accelerator pedal · Off"}}
@@ -623,6 +754,9 @@
     },
     {
       "key": "power.auto_power_off_minutes",
+      "statusTitle": {"ko": "자동 전원 끄기", "en": "Automatic power off"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.power_off_settings"],
       "groupId": "power",
       "order": 100,
       "type": "enum",
@@ -688,6 +822,54 @@
       "description": {
         "ko": "시동을 끈 뒤 이 시간이 지나면 콤마가 꺼집니다. 시동을 끄고 5분 안에는 꺼지지 않고, 시동이 켜져 있으면 꺼지지 않습니다. 항상 켜둠이어도 차 배터리 전압이 낮거나 배터리 추정 용량이 0이 되면 꺼집니다.",
         "en": "The comma powers off this long after the vehicle is switched off. It stays on for at least 5 minutes after switch-off and never powers off while the vehicle is on. Even with Always on, it powers off when the car battery voltage is low or the estimated battery capacity reaches 0."
+      },
+      "access": "readWrite",
+      "risk": "behavior",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "cruise.openpilot_longitudinal",
+      "statusTitle": {"ko": "종방향 제어", "en": "Longitudinal control"},
+      "offValue": 0,
+      "storage": {"kind": "params", "param": "AlphaLongitudinalEnabled"},
+      "readers": ["openpilot.selfdrive.car.card"],
+      "groupId": "cruise",
+      "order": 290,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "openpilot 종방향 제어", "en": "openpilot longitudinal control"},
+      "description": {
+        "ko": "지원 차량에서 가속과 감속을 openpilot에 맡깁니다. P 정차 중 저장하면 다음 차량 세션에 적용됩니다. 차량에 따라 순정 긴급 제동(AEB)·전방 충돌 경고(FCW)가 꺼질 수 있으며, 켰을 때 유지되는지 차에서 확인되지 않은 차종도 있습니다(예: 아이오닉 9).",
+        "en": "Use openpilot for acceleration and braking on supported vehicles. Save while stationary in Park for the next vehicle session. Depending on the vehicle, stock AEB/FCW may be disabled; on some vehicles (e.g. IONIQ 9) whether they stay active has not been verified on the car."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
+      "savePolicy": "parked",
+      "availability": "available"
+    },
+    {
+      "key": "software.auto_update",
+      "statusTitle": {"ko": "자동 업데이트", "en": "Automatic updates"},
+      "offValue": 0,
+      "storage": {"kind": "params", "param": "DisableUpdates", "inverted": true},
+      "readers": ["openpilot.system.updated.updated"],
+      "groupId": "software",
+      "order": 100,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 1,
+      "title": {"ko": "자동 업데이트", "en": "Automatic updates"},
+      "description": {
+        "ko": "켜면 콤마가 꺼져 있는 동안(시동 끔) 지금 브랜치의 새 판을 스스로 받아 두고, 다음에 켤 때 바꿉니다. 끄면 받던 것을 바로 멈추고, 받아 둔 판도 버려 다음에 켤 때 바뀌지 않습니다. 꺼도 KovaLink에서 브랜치·커밋을 직접 바꿀 수 있습니다.",
+        "en": "On: while the car is off, the comma downloads the newest version of its branch and runs it from the next start. Off: a download stops at once and a downloaded version is dropped, so the next start keeps this version. Branches and commits can still be changed from KovaLink."
       },
       "access": "readWrite",
       "risk": "behavior",

@@ -91,8 +91,9 @@ def test_bundles_draw_each_family_as_one_item():
       members.setdefault(setting["bundleId"], []).append(setting["key"])
       assert setting["groupId"] == bundles[setting["bundleId"]]["groupId"]
   assert members == {
-    # kova_limitsync_1203: the road speed limit sync sits next to the road speed limit profile
-    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY],
+    # kova_limitsync_1203: the road speed limit sync sits next to the road speed limit profile; kova_settingsfix_1204: the
+    # profile after its parent, the sync
+    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY],
     "cruise.curve_slowdowns": [CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY],
   }
   assert bundles["navigation.speed_limits"]["title"]["ko"] == "내비 속도 제한"

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from openpilot.kovapilot.config.kova_params import KovaParamsApplyPolicyError, KovaParamsRevisionConflict
+from openpilot.kovapilot.config.kova_params import KovaParamsApplyPolicyError, KovaParamsRevisionConflict, bundled_setting
 
 KEY = "cruise.openpilot_longitudinal"
 PARAM = "AlphaLongitudinalEnabled"
@@ -13,31 +13,21 @@ class NativeLongitudinal:
     self.parked = parked
 
   def setting(self):
+    # the name, values and description are the definition's (kova_params.json, kova_settingsfix_1204); kept in the stock
+    # Params AlphaLongitudinalEnabled (its storage), read and written here
     supported, applied = self.capability()
     requested = int(self.params.get_bool(PARAM))
     status = "unsupported" if supported is False else "available"
-    item = {
-      "key": KEY, "groupId": "cruise", "order": 290, "type": "enum", "control": "switch",
-      "options": [0, 1], "defaultValue": 0, "value": requested, "applyPolicy": "restart", "risk": "control",
-      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
-      "access": "readWrite" if supported else "readOnly",
-      "availability": status, "applyStatus": status,
-      "title": {"ko": "openpilot 종방향 제어", "en": "openpilot longitudinal control"},
-      "description": {
-        "ko": ("지원 차량에서 가속과 감속을 openpilot에 맡깁니다. P 정차 중 저장하면 다음 차량 세션에 적용됩니다. " +
-               "차량에 따라 순정 긴급 제동(AEB)·전방 충돌 경고(FCW)가 꺼질 수 있으며, " +
-               "켰을 때 유지되는지 차에서 확인되지 않은 차종도 있습니다(예: 아이오닉 9)."),
-        "en": ("Use openpilot for acceleration and braking on supported vehicles. Save while stationary in Park for the next vehicle session. " +
-               "Depending on the vehicle, stock AEB/FCW may be disabled; on some vehicles (e.g. IONIQ 9) whether they stay " +
-               "active has not been verified on the car."),
-      },
-    }
+    item = bundled_setting(KEY)
+    item.update(value=requested, access="readWrite" if supported else "readOnly", availability=status, applyStatus=status)
     if supported:
       item["savePolicy"] = "parked"
       item["appliedValue"] = int(applied)
       item["applyState"] = "applied" if requested == int(applied) else "pendingRestart"
-    elif supported is None:
-      item["applyState"] = "awaitingStart"
+    else:
+      item.pop("savePolicy", None)  # nothing to save on a car that cannot (as before)
+      if supported is None:
+        item["applyState"] = "awaitingStart"
     return item
 
   def save(self, value: int, expected_value: int) -> None:

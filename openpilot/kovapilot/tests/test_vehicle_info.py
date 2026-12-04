@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from openpilot.kovapilot.config.kova_params import KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.config.kova_params import KovaParamsStore, kova_params_settings, load_bundled_catalog
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_KEY
 from openpilot.kovapilot.gateway.vehicle_info import running_models, selected_vehicle, vehicle_info
@@ -333,12 +333,15 @@ def test_last_route_car_gives_features(tmp_path):
 
 
 def test_feature_names_are_kova_params_titles_or_null():
+  # kova_settingsfix_1204: the KovaParams settings of the definition in its order, then openpilot longitudinal (no name, as
+  # before); automatic updates is in the definition but no vehicle feature
   catalog = load_bundled_catalog()
-  titles = {s["key"]: s["title"]["ko"] for s in catalog["settings"]}
+  stored = kova_params_settings(catalog)
+  titles = {s["key"]: s["title"]["ko"] for s in stored}
   body = vehicle_info(_car(), None, offroad=True, now_ns=1, start_time=_alive)
   ids = [f["id"] for f in body["supportedFeatures"]]
   assert len(ids) == len(set(ids)) == len(titles) + 1
-  assert ids == [s["key"] for s in catalog["settings"]] + [NATIVE_KEY]  # catalog order
+  assert ids == [s["key"] for s in stored] + [NATIVE_KEY]  # catalog order
   for feature in body["supportedFeatures"]:
     assert feature["name"] == titles.get(feature["id"])
   assert next(f for f in body["supportedFeatures"] if f["id"] == NATIVE_KEY)["name"] is None
