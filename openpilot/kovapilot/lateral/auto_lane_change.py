@@ -125,6 +125,17 @@ driver held the wheel against it 3.65 s at up to 646 and the car still went 0.64
 0.95 after the lane change ended (kova_mergelc2_1204: the 3 lane changes started 0.15-0.38 m from the line all went on or
 were held by the driver, the 3 started 1.05-1.79 m from it settled).
 
+The blind-spot start (kova_bsmlcfix_1204 3 A, janpoo 2026-12-04 20:48; taken alone by kova_bsmlcstart_1205, janpoo
+2026-12-05 07:02 'A': the start only. Drive 000007d5 segment 74, 19:24:00: the automatic lane change started 1.95 s after the
+blind-spot warning went off, the car that had been in the blind spot 20 m behind in the rear cell, and its warning came back
+1.5 s later): a start, automatic or by the nudge, needs the blind spot clear for BLINDSPOT_CLEAR_TIME (3.0 s, was 2.0 s;
+BLINDSPOT_CLEAR_TIME_NO_RADAR the same) and, with trusted rear cells, no car in the rear cell of that side within
+REAR_CELL_FAR_DIST, closing or not (it waits, rear_cells_wait; with untrusted cells the blind spot alone, as before). The car
+within REAR_CELL_FAR_DIST does not cancel a lane change in progress. The cancel, the return (its rows, the driver's hand, the
+hand-back to the model), the lane change steering and one start per turn signal are as before. The speed side,
+kovapilot/longitudinal/lane_change_speed.py, is as before (kova_bsmlcstart2_1205, janpoo 2026-12-05 08:04): it slows
+only for a car in the side lane ahead, to go in behind it, also while the start waits for a car behind.
+
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
 whose radar is used. An object standing still (RADAR_STATIONARY_SPEED: guard rails, tunnel walls, parked cars) blocks only
@@ -175,11 +186,15 @@ DmDisableReason = log.DriverMonitoringState.DisableReason
 
 AUTO_LANE_CHANGE_MIN_SPEED = 30 * CV.KPH_TO_MS  # one constant, to be tuned after car tests
 # s the blind spot must have been clear. 1.0 s until 2026-11-29; 2.0 s as carrot (desire_helper update_obstacles
-# bsd_hold_sec=2.0, carrot-wip befd9965) by the janpoo 2026-11-29 19:50 safety decision
-BLINDSPOT_CLEAR_TIME = 2.0
+# bsd_hold_sec=2.0, carrot-wip befd9965) by the janpoo 2026-11-29 19:50 safety decision; 3.0 s by kova_bsmlcfix_1204 (janpoo
+# 2026-12-04 20:48 3 A, kova_bsmlcstart_1205 janpoo 2026-12-05 07:02: drive 000007d5 segment 74, 19:24:00, the automatic lane
+# change started 1.95 s after the warning went off, the car that had been in the blind spot 20 m behind in the rear cell,
+# and its warning came back 1.5 s later)
+# KOVA: 후측방 경고가 꺼진 뒤 3초(2초에서 늘림) 지나야 시작.
+BLINDSPOT_CLEAR_TIME = 3.0
 # without radar data (CarParams.radarUnavailable, or stale or faulted radar tracks) nothing sees a car that has just left
-# the blind spot ahead of the mirror; the same 2.0 s since BLINDSPOT_CLEAR_TIME is 2.0 s
-BLINDSPOT_CLEAR_TIME_NO_RADAR = 2.0  # s
+# the blind spot ahead of the mirror; the same as BLINDSPOT_CLEAR_TIME
+BLINDSPOT_CLEAR_TIME_NO_RADAR = 3.0  # s
 # The driver keeps steering towards the lane change side: steeringPressed with that torque sign within this time (bridges
 # a short release of the steering-pressed flag while the driver holds the wheel)
 DRIVER_PUSH_HOLD_TIME = 0.2  # s
@@ -247,6 +262,13 @@ REAR_CELL_RATE_FRAMES = 10  # model frames (0.5 s)
 # after it (falling back); the 25.0 -> 20.1 m step read as closing at 9.8 m/s and cancelled the lane change.
 # KOVA: 뒤 칸 거리가 한 장에 2m 넘게 바뀌면 새 값으로 보고 가까워지는 속도를 다시 셈(10장 잇따라 맞아야 받음).
 REAR_CELL_JUMP = 2.0  # m per model frame
+# kova_bsmlcfix_1204 (janpoo 2026-12-04 20:48 3 A; kova_bsmlcstart_1205): a car in the trusted rear cell nearer than this
+# keeps a start waiting (rear_cells_wait) whether it closes in or not, for REAR_CELL_HOLD_FRAMES and REAR_CELL_KEEP_TIME
+# after, as the block above; it does not cancel a lane change in progress. The cell distance ends at 25.0 m: 25.0 is a car
+# that far or farther (received qlogs 000007d5 70-84: 57% of the left rear cell readings with a car were 25.0, and the
+# blind-spot warning came on with the cell at 25.0 for closing cars), so it does not keep the start waiting.
+# KOVA: 믿을 수 있는 뒤칸에 25m 안 차가 보이면 가까워지지 않아도 시작을 기다림(진행 중 취소는 안 함).
+REAR_CELL_FAR_DIST = 25.0  # m
 CROSSED_JUMP = 1.5  # m: the current-lane centre jumps by about a lane width when the model relabels the lines
 CROSSED_OFFSET = 0.5  # m past the line towards the target lane
 # m the car centre is past the line it crosses (the target-side line of the original lane) before the model relabels:
@@ -653,7 +675,8 @@ def rear_cell_fast(distances) -> bool:
 class RearCellSource:
   """The stock rear cells (carState.sideCells) on cars that send them. A side is occupied while its rear cell has blocked
   (rear_cell_blocks) for REAR_CELL_HOLD_FRAMES. Only blocks: an empty cell is not a clear side (ready follows the
-  other sources). Without trusted cells (side_cells_trusted) it has no data and changes no decision."""
+  other sources). Without trusted cells (side_cells_trusted) it has no data and changes no decision. A car in it nearer than
+  REAR_CELL_FAR_DIST for REAR_CELL_HOLD_FRAMES keeps a start waiting (not ready, REAR_CELL_KEEP_TIME after; no cancel)."""
   name = "rear_cells"
 
   def __init__(self):
@@ -663,11 +686,15 @@ class RearCellSource:
     self.keep = [0, 0]  # model frames left of REAR_CELL_KEEP_TIME
     self.occupied = [False, False]
     self.fast_frames = [0, 0]  # model frames in a row rear_cell_fast
+    # kova_bsmlcfix_1204 (3 A): a car within REAR_CELL_FAR_DIST keeps a start waiting (not ready), held and kept as the block
+    self.far_hold = [0, 0]
+    self.far_keep = [0, 0]
+    self.waiting = [False, False]
 
   def update(self, CS) -> None:
     self.available = side_cells_trusted(CS)
     for side in (0, 1):
-      blocks = fast = False
+      blocks = fast = far = False
       if self.available and rear_cell(CS, side).detected:
         distance = float(rear_cell(CS, side).distance)
         if self.distances[side] and abs(distance - self.distances[side][-1]) > REAR_CELL_JUMP:
@@ -675,6 +702,7 @@ class RearCellSource:
         self.distances[side].append(distance)
         blocks = rear_cell_blocks(self.distances[side])
         fast = rear_cell_fast(self.distances[side])
+        far = distance < REAR_CELL_FAR_DIST
       else:
         self.distances[side].clear()
       self.fast_frames[side] = self.fast_frames[side] + 1 if fast else 0
@@ -683,6 +711,11 @@ class RearCellSource:
         self.keep[side] = round(REAR_CELL_KEEP_TIME / DT_MDL)
       self.occupied[side] = self.keep[side] > 0
       self.keep[side] = max(self.keep[side] - 1, 0)
+      self.far_hold[side] = self.far_hold[side] + 1 if far else 0
+      if self.far_hold[side] >= REAR_CELL_HOLD_FRAMES:
+        self.far_keep[side] = round(REAR_CELL_KEEP_TIME / DT_MDL)
+      self.waiting[side] = self.far_keep[side] > 0
+      self.far_keep[side] = max(self.far_keep[side] - 1, 0)
 
   def fast(self, side: int) -> bool:
     """rear_cell_fast for REAR_CELL_HOLD_FRAMES in a row on that side (trusted cells only)."""
@@ -690,10 +723,13 @@ class RearCellSource:
 
   def report(self, CS, side: int) -> SideReport:
     occupied = self.occupied[side]
+    waiting = self.waiting[side]  # kova_bsmlcfix_1204: a car within REAR_CELL_FAR_DIST, not ready (no cancel)
     if not self.available:
       # untrusted now: a car the cell held just before still counts
-      return SideReport(self.name, True, True, False) if occupied else SideReport(self.name, False)
-    return SideReport(self.name, True, occupied, not occupied)
+      if occupied:
+        return SideReport(self.name, True, True, False)
+      return SideReport(self.name, True, False, False) if waiting else SideReport(self.name, False)
+    return SideReport(self.name, True, occupied, not occupied and not waiting)
 
 
 def side_lane_clear(reports) -> tuple[bool, str]:
@@ -1677,7 +1713,8 @@ class AutoLaneChange:
       return self.settle_state()
     if lane_change_state != LaneChangeState.preLaneChange:
       return AutoState.none
-    waits = (BlindSpotSource.name + "_wait", ModelLaneSource.name + "_wait", RadarTrackSource.name + "_wait")
+    waits = (BlindSpotSource.name + "_wait", ModelLaneSource.name + "_wait", RadarTrackSource.name + "_wait",
+             RearCellSource.name + "_wait")
     if self.enabled:
       reason = self.block_reason(self.blinker_dir)
       if reason in ("", "delay"):
