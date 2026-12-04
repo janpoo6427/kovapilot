@@ -65,7 +65,12 @@ def test_road_limit_and_bump_use_the_camera_choices():
     assert setting["defaultValue"] == 0
     for field in ("groupId", "type", "access", "risk", "applyPolicy", "savePolicy", "availability"):
       assert setting[field] == camera[field], field
-    assert [d["condition"] for d in setting["dependencies"]] == [d["condition"] for d in camera["dependencies"]]
+    # kova_speedfix_1204: the road speed limit profile also needs the road speed limit sync 'Raise and lower' (a setting
+    # dependency, no condition); the vehicle conditions are the camera's as before
+    assert [d["condition"] for d in setting["dependencies"] if "condition" in d] == [d["condition"] for d in camera["dependencies"]]
+  assert [(d["setting"], d["equals"]) for d in all_settings[ROAD_LIMIT_PROFILE_KEY]["dependencies"] if "condition" not in d] == [
+    ("navigation.road_speed_limit_sync", 2)]
+  assert all("condition" in d for d in all_settings[SPEED_BUMP_PROFILE_KEY]["dependencies"])
 
 
 def test_nav_turn_uses_the_curve_slowdown_switch():

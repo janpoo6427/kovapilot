@@ -351,7 +351,8 @@
       "key": "navigation.road_speed_limit_profile",
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 입력", "en": "Verified navigation input"}}
+        {"condition": "verifiedCameraInput", "title": {"ko": "검증된 내비 입력", "en": "Verified navigation input"}},
+        {"setting": "navigation.road_speed_limit_sync", "equals": 2, "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}
       ],
       "groupId": "navigation",
       "bundleId": "navigation.speed_limits",
@@ -367,8 +368,8 @@
       "defaultValue": 0,
       "title": {"ko": "도로 제한속도 프로필", "en": "Road speed limit profile"},
       "description": {
-        "ko": "도로 제한속도가 크루즈 설정속도보다 낮으면 그 속도로 줄이고, 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
-        "en": "Slows to the road speed limit when it is below your cruise set speed and selects how quickly to resume when the limit rises or ends. Uses the current limit from the stock navigation or the connected navigation app (TMAP). Applies at once, also while driving (after the point that slows the car now)."
+        "ko": "도로 제한 속도 동기화가 '올리고 내리기'일 때, 설정 속도를 낮은 도로 제한속도로 맞추며 줄이는 세기와 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 동기화가 '끔'이나 '올리기만'이면 도로 제한속도로 줄이지 않고 운전자가 정한 설정 속도대로 갑니다. 그 제한 동안 크루즈 버튼이나 크루즈 악셀 동기화로 설정 속도를 바꾸면 그 제한으로는 줄이지 않습니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
+        "en": "With the road speed limit sync on 'Raise and lower', selects how the car slows down to a lower road speed limit as the set speed goes to it, and how quickly it resumes when the limit rises or ends. With the sync off or on 'Raise only', the car does not slow down to the road speed limit and follows the set speed you chose. After you change the set speed with the cruise buttons or the cruise accelerator sync under a limit, the car does not slow down to that limit. Uses the current limit from the stock navigation or the connected navigation app (TMAP). Applies at once, also while driving (after the point that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",
@@ -396,8 +397,8 @@
       "defaultValue": 0,
       "title": {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"},
       "description": {
-        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 도로 제한속도 프로필과 같은 지금 제한속도(연결된 내비 앱(TMAP), 없으면 순정 내비)를 쓰고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다.",
-        "en": "Changes the cruise set speed to follow the road speed limit. Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). Uses the same current limit as the road speed limit profile (the connected navigation app (TMAP), else the stock navigation) and changes the set speed once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts. When the limit is lost, the set speed stays. Applies at once."
+        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 이때 줄이는 세기와 돌아오는 성향은 도로 제한속도 프로필이 정합니다(프로필을 끄면 크루즈 감속). 도로 제한속도 프로필과 같은 지금 제한속도(연결된 내비 앱(TMAP), 없으면 순정 내비)를 쓰고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다.",
+        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). The road speed limit profile then selects how the car slows down and resumes (with the profile off, the cruise deceleration). Uses the same current limit as the road speed limit profile (the connected navigation app (TMAP), else the stock navigation) and changes the set speed once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once."
       },
       "access": "readWrite",
       "risk": "control",
