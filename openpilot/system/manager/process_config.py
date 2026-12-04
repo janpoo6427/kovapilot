@@ -83,7 +83,9 @@ _lane_camera_mode = CachedLaneCameraMode()
 def lane_line_camera(started: bool, params: Params, CP: car.CarParams) -> bool:
   # KOVA steering.lane_camera_nav_edge (kova_laneguardfix_1203): 1 record only and 2 record and release run kovalaned
   # onroad; 0 (default) starts no process, as carrot ShareData (janpoo 2026-12-03 23:09). Read at most once a second.
-  return started and _lane_camera_mode.get(params, time.monotonic()) != MODE_OFF
+  # kova_settingsfix_1204 (janpoo 12/04 decision 4 A): only while its conditions hold - the lane change 'Automatic' on a
+  # car with the blind-spot monitor (config/setting_conditions.py, the judgement KovaLink shows) - else no process.
+  return started and _lane_camera_mode.get(params, time.monotonic(), CP) != MODE_OFF
 
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")

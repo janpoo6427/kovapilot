@@ -9,6 +9,8 @@ change in modeld (kovapilot/lateral/auto_lane_change.py, which decides):
   2 record and release: as 1, and while R holds on the blinker side the automatic lane change does not stop at the
     navigation outermost-lane block (nav_edge) of that side (released). Every other block stays: blind spot, model side
     lane, radar, rear cells, driver monitoring, start delay, speed. R never adds a block.
+  kova_settingsfix_1204 (decision 4 A): 1 and 2 run kovalaned only while the lane change is 'Automatic' (2) on a car with
+  the blind-spot monitor (the setting's conditions; KovaLink hides it otherwise, and a hidden setting is off on the car).
 
 Rule R (janpoo 2026-12-03 22:40 A, 23:09 carrot frame, 23:35 plan approved; fixed before counting, kova_laneguard_1203):
 the last LANE_CAMERA_MIN_DASHED (3) lane camera results of the blinker side are all dashed, neighbouring results are at
@@ -40,20 +42,60 @@ def read_lane_camera_mode(params) -> int:
     return MODE_DEFAULT
 
 
-class CachedLaneCameraMode:
-  """read_lane_camera_mode at most every MODE_CACHE_S (the manager asks every loop, about twice a second)."""
+def read_lane_camera_values(params) -> dict:
+  """The saved values the manager needs for kovalaned (this setting and the lane change it depends on), one store read
+  (kova_settingsfix_1204). Never raises: a missing or broken store gives no values (off)."""
+  try:
+    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()
+  except Exception:
+    return {}
 
-  def __init__(self, reader=read_lane_camera_mode, max_age: float = MODE_CACHE_S):
+
+def running_lane_camera_mode(values: dict, CP) -> int:
+  """The mode kovalaned runs with on this car (kova_settingsfix_1204, janpoo 12/04 decision 4 A: a setting hidden by its
+  conditions is off on the car too): the saved mode while its conditions hold - the lane change 'Automatic' (2) on a car
+  with the blind-spot monitor, as KovaLink shows it (config/setting_conditions.py) - else MODE_OFF. Never raises."""
+  mode = values.get(LANE_CAMERA_KEY, MODE_DEFAULT)
+  if type(mode) is not int or mode not in MODES:
+    return MODE_DEFAULT
+  try:
+    from openpilot.kovapilot.config.kova_params import bundled_setting
+    from openpilot.kovapilot.config.setting_conditions import car_effective
+    effective = car_effective(bundled_setting(LANE_CAMERA_KEY), values, CP)
+    return effective if type(effective) is int and effective in MODES else MODE_OFF
+  except Exception:
+    return MODE_OFF
+
+
+class CachedLaneCameraMode:
+  """The saved values at most every MODE_CACHE_S (the manager asks every loop, about twice a second). get() with CP gives
+  the mode kovalaned runs with on that car (running_lane_camera_mode, worked out again only after a new read or another
+  CarParams); without CP the saved mode, as before."""
+
+  def __init__(self, reader=read_lane_camera_values, max_age: float = MODE_CACHE_S):
     self.reader = reader
     self.max_age = max_age
     self.value = MODE_DEFAULT
     self.read_at: float | None = None
+    self._running: int | None = None
+    self._running_cp = None
 
-  def get(self, params, now: float) -> int:
+  def _values(self) -> dict:
+    # a reader of the mode alone (tests) gives an int
+    return self.value if isinstance(self.value, dict) else {LANE_CAMERA_KEY: self.value}
+
+  def get(self, params, now: float, CP=None) -> int:
     if self.read_at is None or not (0.0 <= now - self.read_at < self.max_age):
       self.value = self.reader(params)
       self.read_at = now
-    return self.value
+      self._running = None
+    if CP is None:
+      mode = self._values().get(LANE_CAMERA_KEY, MODE_DEFAULT)
+      return mode if type(mode) is int and mode in MODES else MODE_DEFAULT
+    if self._running is None or self._running_cp is not CP:
+      self._running, self._running_cp = running_lane_camera_mode(self._values(), CP), CP
+    return self._running
 
 
 def next_dashed_count(count: int, prev_ns: int | None, now_ns: int, valid: bool, line: int) -> int:

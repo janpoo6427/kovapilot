@@ -450,16 +450,26 @@ class Recorder:
 
 
 def test_setting_starts_and_stops_the_process(monkeypatch):
-  mode = {"value": lc.MODE_OFF}
-  monkeypatch.setattr(process_config, "_lane_camera_mode", lc.CachedLaneCameraMode(reader=lambda params: mode["value"], max_age=0.0))
+  # kova_settingsfix_1204 (janpoo 12/04 decision 4 A): the saved mode runs kovalaned only while the setting's conditions
+  # hold - the lane change 'Automatic' on a car with the blind-spot monitor (the car the cases below use)
+  from opendbc.car.hyundai.values import HyundaiFlags
+  mode = {"value": lc.MODE_OFF, "lane_change": 2}
+  monkeypatch.setattr(process_config, "_lane_camera_mode", lc.CachedLaneCameraMode(
+    reader=lambda params: {lc.LANE_CAMERA_KEY: mode["value"], "steering.lane_change_mode": mode["lane_change"]}, max_age=0.0))
   p = Recorder("kovalaned")
   p.should_run = process_config.lane_line_camera
-  cp = car.CarParams.new_message()
+  cp = car.CarParams.new_message(brand="hyundai", flags=int(HyundaiFlags.HAS_BSM))
   for value, started, ready, expected in ((0, True, True, "stop"), (1, True, True, "start"), (2, True, True, "start"),
                                           (2, False, True, "stop"), (2, True, False, "stop"), (0, True, True, "stop")):
     mode["value"] = value
     ensure_running([p], started, params=None, CP=cp, not_run=not_run_list([], ready))
     assert p.calls[-1] == expected, (value, started, ready)
+  # hidden in KovaLink = off on the car: the lane change off or on steering input, or a car without the blind-spot monitor
+  for lane_change, car_params, expected in ((2, cp, "start"), (1, cp, "stop"), (2, cp, "start"), (0, cp, "stop"),
+                                           (2, car.CarParams.new_message(), "stop"), (2, cp, "start")):
+    mode.update(value=lc.MODE_RELEASE, lane_change=lane_change)
+    ensure_running([p], True, params=None, CP=car_params, not_run=not_run_list([], True))
+    assert p.calls[-1] == expected, (lane_change, car_params.brand)
   reads = []
   monkeypatch.setattr(process_config, "_lane_camera_mode", lc.CachedLaneCameraMode(reader=lambda params: reads.append(1) or 2))
   assert not process_config.lane_line_camera(False, None, cp) and reads == []  # offroad: the setting is not even read

@@ -362,3 +362,8 @@ def effective_values(catalog: dict[str, Any], values: dict[str, Any], conditions
   """What the car runs for every setting of a catalog with these saved values and condition states."""
   judged = evaluate(catalog["settings"], values, conditions, catalog.get("conditions"))
   return {key: item["effective"] for key, item in judged.items()}
+
+
+def car_effective(setting: dict[str, Any], values: dict[str, Any], CP, params=None) -> Any:
+  """The value the car runs for one setting with this start's CarParams (the manager: the lane camera process)."""
+  return evaluate([setting], values, facts(CP, params))[setting["key"]]["effective"]
