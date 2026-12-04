@@ -74,11 +74,12 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
   }
-  # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise
-  openpilot_engages = bool(cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar))
+  # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
+  # function as the condition autoCruiseCapable, config/setting_conditions.py)
+  from openpilot.kovapilot.config.setting_conditions import auto_cruise_capable
   stock = stock_auto_cruise_available(cp)
   return SessionFlags(takes=takes, flag=flag, keep_camera_hda_road=keep_camera_hda_road(cp),
-                      auto_cruise_possible=openpilot_engages or stock,
+                      auto_cruise_possible=auto_cruise_capable(cp),
                       auto_cruise_takes=pedal_resume_supported(cp) or stock,
                       auto_cruise_flag=bool(experience & (AE.PEDAL_RESUME | AE.STOCK_AUTO_CRUISE)))
 
@@ -182,11 +183,21 @@ def _apply(setting: dict[str, Any], applied: Any, offroad: bool) -> None:
 
 
 def apply_session_setting(setting: dict[str, Any], session: SessionFlags | None, offroad: bool,
-                          conditions: dict[str, str] | None = None) -> None:
+                          conditions: dict[str, str] | None = None, visibility: str | None = None) -> None:
   key = setting["key"]
   if session is None:
     # no CarParams yet: after the device started, or this start before card wrote them
     setting["applyState"] = "awaitingStart"
+    return
+  if visibility is not None:
+    # kova_settingsfix_1204: the one judgement (config/setting_conditions.py) says whether this car can take it; its
+    # conditions are the functions card's apply_* use (always-on steering, stock MAIN/LFA sync, hands-off clear, turn signal)
+    if visibility == "unsupported":
+      setting["applyStatus"] = "unsupported"  # KovaLink '미지원'
+      return
+    if not session.takes[key]:
+      return  # a condition waits (openpilot longitudinal off or for the next start): the dependency lines tell why
+    _apply(setting, session_applied_value(key, setting["value"], session), offroad)
     return
   if not session.takes[key]:
     # this car or start cannot take it: unsupported (KovaLink '미지원'), unless a condition it depends on waits for the
@@ -198,14 +209,15 @@ def apply_session_setting(setting: dict[str, Any], session: SessionFlags | None,
   _apply(setting, session_applied_value(key, setting["value"], session), offroad)
 
 
-def apply_auto_cruise(setting: dict[str, Any], session: SessionFlags | None, offroad: bool) -> None:
+def apply_auto_cruise(setting: dict[str, Any], session: SessionFlags | None, offroad: bool, visibility: str | None = None) -> None:
   """engagement.auto_cruise. Off applies at once (card reads it every 0.1 s, selfdrived every second). On needs the panda
   flag card sets at the start where the car takes one (pedal resume with openpilot longitudinal, the SET/MAIN copies
   with stock longitudinal: card.py, bridges/auto_engage_runtime.py), so without it on applies from the next start."""
   if session is None:
     setting["applyState"] = "awaitingStart"
     return
-  if not session.auto_cruise_possible:
+  # kova_settingsfix_1204: the condition autoCruiseCapable of the one judgement (the same auto_cruise_possible)
+  if (visibility == "unsupported") if visibility is not None else not session.auto_cruise_possible:
     setting["applyStatus"] = "unsupported"
     return
   value = setting["value"]

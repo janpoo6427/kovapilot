@@ -131,7 +131,7 @@ def test_a_new_start_reads_the_new_car_params(parses):
       items = None
       for _ in range(count):
         items = await _get(client)
-      lane_change = items["steering.lane_change_mode"]["dependencies"]
+      lane_change = items["steering.lane_camera_nav_edge"]["dependencies"]  # kova_settingsfix_1204: BSM is its first
       seen.append((items["cruise.openpilot_longitudinal"]["applyState"], vehicle.reads, lane_change))
 
     await documents(3)
@@ -152,7 +152,7 @@ def test_a_new_start_reads_the_new_car_params(parses):
     ("awaitingStart", 3),  # onroad, nothing written yet: read again until card writes
     ("applied", 4),  # card wrote them: once
     ("applied", 5)]  # offroad again: once
-  # the lane change needs the blind spot monitor (first dependency): unknown until card wrote the CarParams
+  # the lane camera needs the blind spot monitor (first dependency): unknown until card wrote the CarParams
   assert seen[1][2][0]["condition"] == "blindSpotMonitor" and seen[1][2][0]["state"] == "unknown"
   assert seen[2][2][0]["state"] != "unknown"
   assert parses.count == 2  # two CarParams, each parsed once

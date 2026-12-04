@@ -40,7 +40,10 @@ def test_settings_defaults_and_restart_applied():
     assert setting["applyPolicy"] == "restart"
     assert setting["groupId"] == "steering"
   assert road["dependencies"][0]["setting"] == "cruise.openpilot_longitudinal"
-  assert "dependencies" not in hands
+  # kova_settingsfix_1204: the car condition the gateway judged apart before (card's stock_hands_off_clear_available)
+  assert [d["condition"] for d in hands["dependencies"]] == ["handsOffClearCapable"]
+  assert [d.get("condition") or (d["setting"], d["equals"]) for d in road["dependencies"]] == [
+    "openpilotLongitudinalApplied", "stockHdaSyncCapable", ("steering.stock_hda_sync", 0)]  # decision 5 A
 
 
 def test_kept_camera_turns_road_class_on():

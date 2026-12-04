@@ -174,7 +174,8 @@
       "errorValue": 0,
       "readers": ["openpilot.kovapilot.vehicle.stock_hda_sync"],
       "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
+        {"condition": "stockHdaSyncCapable", "title": {"ko": "순정 MAIN·LFA 맞추기 지원", "en": "Stock MAIN and LFA sync support"}}
       ],
       "groupId": "steering",
       "order": 105,
@@ -207,7 +208,9 @@
             "ko": "openpilot 종방향 제어",
             "en": "Openpilot longitudinal control"
           }
-        }
+        },
+        {"condition": "stockHdaSyncCapable", "title": {"ko": "순정 MAIN·LFA 맞추기 지원", "en": "Stock MAIN and LFA sync support"}},
+        {"setting": "steering.stock_hda_sync", "equals": 0, "title": {"ko": "순정 MAIN·LFA 맞추기 '끔'", "en": "Stock MAIN and LFA sync 'Off'"}}
       ],
       "groupId": "steering",
       "order": 106,
@@ -248,6 +251,9 @@
       "offValue": 0,
       "errorValue": 0,
       "readers": ["openpilot.kovapilot.vehicle.stock_hda_road"],
+      "dependencies": [
+        {"condition": "handsOffClearCapable", "title": {"ko": "순정 손 놓음 경고 끄기 지원", "en": "Stock hands-off warning removal support"}}
+      ],
       "groupId": "steering",
       "order": 107,
       "type": "enum",
@@ -324,9 +330,12 @@
       "statusTitle": {"ko": "차선 변경", "en": "Lane change"},
       "offValue": 0,
       "readers": ["openpilot.kovapilot.lateral.auto_lane_change", "openpilot.kovapilot.gateway.navigation_status"],
-      "dependencies": [
-        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
-      ],
+      "optionRequires": {
+        "2": {
+          "requires": [{"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}],
+          "fallback": 1
+        }
+      },
       "groupId": "steering",
       "order": 110,
       "type": "enum",
@@ -350,7 +359,8 @@
       "offValue": 0,
       "readers": ["openpilot.kovapilot.vision.lane_camera"],
       "dependencies": [
-        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}}
+        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
+        {"setting": "steering.lane_change_mode", "equals": 2, "title": {"ko": "차선 변경 '자동'", "en": "Lane change 'Automatic'"}}
       ],
       "groupId": "steering",
       "order": 111,
@@ -374,6 +384,12 @@
       "statusTitle": {"ko": "방향지시등", "en": "Turn signal"},
       "offValue": 0,
       "readers": ["openpilot.kovapilot.navigation.nav_blinker"],
+      "optionRequires": {
+        "2": {
+          "requires": [{"setting": "steering.lane_change_mode", "in": [1, 2], "title": {"ko": "차선 변경 '조향 개입 시'·'자동'", "en": "Lane change 'On steering input' or 'Automatic'"}}],
+          "fallback": 1
+        }
+      },
       "dependencies": [
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
       ],
@@ -399,6 +415,9 @@
       "statusTitle": {"ko": "자동 크루즈", "en": "Automatic cruise"},
       "offValue": 0,
       "readers": ["openpilot.kovapilot.config.auto_engage_settings"],
+      "dependencies": [
+        {"condition": "autoCruiseCapable", "title": {"ko": "자동 크루즈 지원", "en": "Automatic cruise support"}}
+      ],
       "groupId": "steering",
       "order": 80,
       "type": "enum",
@@ -705,7 +724,8 @@
       "offValue": 0,
       "readers": ["openpilot.kovapilot.longitudinal.lane_change_speed"],
       "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
+        {"condition": "radarTracks", "title": {"ko": "레이더 자료", "en": "Radar data"}}
       ],
       "groupId": "cruise",
       "order": 160,

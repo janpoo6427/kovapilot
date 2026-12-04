@@ -83,9 +83,11 @@ def test_off_is_off():
                    values={ALWAYS_ON: 0, BLINKER: 0, AUTO_CRUISE: 0, "steering.lane_centering": 0, "power.auto_power_off_minutes": 0})
   for key in (ALWAYS_ON, BLINKER, AUTO_CRUISE, "steering.lane_centering", "power.auto_power_off_minutes"):
     assert link_activity(items[key]) == "꺼짐", key
-  # a dependency this car does not have wins over off (the lane change needs the blind spot monitor)
-  assert items["steering.lane_change_mode"]["dependencies"][0]["state"] == "unsupported"
-  assert link_activity(items["steering.lane_change_mode"]) == "미지원"
+  # a dependency this car does not have wins over off (the lane camera needs the blind spot monitor; kova_settingsfix_1204:
+  # the lane change itself is shown on every car and only its 'Automatic' needs it)
+  assert items["steering.lane_camera_nav_edge"]["dependencies"][0]["state"] == "unsupported"
+  assert link_activity(items["steering.lane_camera_nav_edge"]) == "미지원"
+  assert [option["value"] for option in items["steering.lane_change_mode"]["hiddenOptions"]] == [2]
 
 
 def test_next_start_is_waiting_with_the_badge():

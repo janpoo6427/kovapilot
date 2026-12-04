@@ -702,12 +702,20 @@ def test_gateway_conditions():
 def test_catalog_entries():
   catalog = json.loads(open(__file__.rsplit("/tests/", 1)[0] + "/config/kova_params.json").read())
   settings = {s["key"]: s for s in catalog["settings"]}
-  for key, group, condition, options, default, control in (
-      ("steering.lane_change_mode", "steering", "blindSpotMonitor", [0, 1, 2], 1, None),
-      ("steering.auto_blinker", "steering", "blinkerOutput", [0, 1, 2], 0, None)):
+  # kova_settingsfix_1204 (decision 3 A): the lane change is shown on every car, only 'Automatic' needs the blind-spot
+  # monitor (without it the car runs 1, the nudge, as before); the turn signal 2 needs a lane change (1 or 2)
+  for key, group, conditions, options, default, control in (
+      ("steering.lane_change_mode", "steering", [], [0, 1, 2], 1, None),
+      ("steering.auto_blinker", "steering", ["blinkerOutput"], [0, 1, 2], 0, None)):
     s = settings[key]
     assert (s["groupId"], s["options"], s["defaultValue"], s.get("control")) == (group, options, default, control)
-    assert [d["condition"] for d in s["dependencies"]] == [condition]
+    assert [d["condition"] for d in s.get("dependencies", [])] == conditions
+  assert settings["steering.lane_change_mode"]["optionRequires"]["2"]["fallback"] == 1
+  assert [d["condition"] for d in settings["steering.lane_change_mode"]["optionRequires"]["2"]["requires"]] == ["blindSpotMonitor"]
+  assert settings["steering.auto_blinker"]["optionRequires"]["2"] == {
+    "requires": [{"setting": "steering.lane_change_mode", "in": [1, 2], "title": {"ko": "차선 변경 '조향 개입 시'·'자동'",
+                                                                                 "en": "Lane change 'On steering input' or 'Automatic'"}}],
+    "fallback": 1}
   assert "steering.auto_lane_change" not in settings
   assert "navigation.auto_blinker" not in settings  # renamed to steering.auto_blinker (janpoo 2026-11-30)
   titles = settings["steering.lane_change_mode"]["optionTitles"]

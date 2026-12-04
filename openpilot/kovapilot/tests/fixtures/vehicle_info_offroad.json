@@ -26,8 +26,8 @@
       "state": "supported",
       "reason": null,
       "guide": {
-        "ko": "'일반도로에서도 순정 HDA' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기",
-        "en": "To show 'Stock HDA on all roads': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"
+        "ko": "'일반도로에서도 순정 HDA' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '순정 MAIN·LFA 맞추기' 설정을 '끔' 값으로 하기",
+        "en": "To show 'Stock HDA on all roads': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again 2. set 'Stock MAIN and LFA sync' to 'Off'"
       }
     },
     {
@@ -47,11 +47,11 @@
     {
       "id": "steering.lane_change_mode",
       "name": "차선 변경",
-      "state": "unsupported",
-      "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
+      "state": "supported",
+      "reason": null,
       "guide": {
-        "ko": "'차선 변경': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
-        "en": "'Lane change': not supported on this car (no blind-spot monitor)"
+        "ko": "'차선 변경'의 '자동': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
+        "en": "'Automatic' of 'Lane change': not supported on this car (no blind-spot monitor)"
       }
     },
     {
@@ -107,7 +107,7 @@
       "state": "supported",
       "reason": null,
       "guide": {
-        "ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값로 하기",
+        "ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값으로 하기",
         "en": "To show 'Road speed limit profile': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again 2. set 'Road speed limit sync' to 'Raise and lower'"
       }
     },
@@ -175,11 +175,11 @@
     {
       "id": "cruise.lane_change_speed",
       "name": "차선 변경 속도 맞추기",
-      "state": "supported",
-      "reason": null,
+      "state": "unsupported",
+      "reason": "이 차에 없음: 레이더 자료",
       "guide": {
-        "ko": "'차선 변경 속도 맞추기' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기",
-        "en": "To show 'Lane change speed matching': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"
+        "ko": "'차선 변경 속도 맞추기': 이 차는 지원 안 함(레이더 자료가 없는 차)",
+        "en": "'Lane change speed matching': not supported on this car (no radar data on this car)"
       }
     },
     {

@@ -241,7 +241,7 @@ def _step(dependency: dict[str, Any], state: str, table: dict[str, dict[str, Any
   if locale == "ko":
     # a fixed frame: no particle depends on the last sound of a name
     choice = "'" + "'·'".join(options) + "'"
-    return f"'{name}' 설정을 {choice} 값{' 중 하나' if len(options) > 1 else ''}로 하기"
+    return f"'{name}' 설정을 {choice} {'값 중 하나로' if len(options) > 1 else '값으로'} 하기"
   choice = " or ".join(f"'{option}'" for option in options)
   return f"set '{name}' to {choice}"
 

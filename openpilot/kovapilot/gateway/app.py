@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from aiohttp import ClientError, web
 
+from openpilot.kovapilot.config import setting_conditions
 from openpilot.kovapilot.config.kova_params import (
   AUTO_CRUISE_KEY,
   CRUISE_SYNC_KEY,
@@ -119,6 +120,12 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   session_cache = request.app.get(SESSION_CAR_PARAMS_KEY)
   session = _session(request, offroad)
   conditions = _dependency_conditions(request)
+  # kova_settingsfix_1204: the one judgement of every setting (config/setting_conditions.py) also says which settings this
+  # car cannot take (apply_states below), the same answer as the settings' visibility and /v1/vehicle-info
+  judged = setting_conditions.evaluate(document["settings"], {s["key"]: s["value"] for s in document["settings"]},
+                                       conditions, document.get("conditions"))
+  # without a condition source (a test app) the CarParams flags decide alone, as before
+  judging = request.app.get(DEPENDENCY_CONDITIONS_KEY) is not None
   for setting in document["settings"]:
     if allowed is not None and setting.get("risk") not in allowed:
       setting["access"] = "readOnly"
@@ -147,9 +154,10 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
     elif setting["key"] == AUTO_CRUISE_KEY:
       # one row like every setting (janpoo 12/03 22:36): this start's CarParams decide it, no automatic cruise status read;
       # on applies from the next start where the car takes a panda flag, off at once (apply_states.apply_auto_cruise)
-      apply_states.apply_auto_cruise(setting, session, offroad)
+      apply_states.apply_auto_cruise(setting, session, offroad, judged[setting["key"]]["visibility"] if judging else None)
     elif setting["key"] in apply_states.SESSION_KEYS and session_cache is not None:
-      apply_states.apply_session_setting(setting, session, offroad, conditions)
+      apply_states.apply_session_setting(setting, session, offroad, conditions,
+                                         judged[setting["key"]]["visibility"] if judging else None)
     if provider is not None:
       applied = provider()
       if applied is None:

@@ -40,9 +40,13 @@ def test_auto_engage_is_saved_while_driving_and_shows_one_row():
   # janpoo 11/27: saved while driving (previously Park only). kova_settingsapply_1203 (janpoo 12/03 22:36 "응 그렇게 고쳐"):
   # one row like every setting, from this start's CarParams (no live steering and cruise rows from selfdrived's status
   # file): on needs the panda flag of the start (pedal resume), off applies at once.
-  from openpilot.kovapilot.tests.test_gateway_apply_states import car_params
+  from openpilot.kovapilot.tests.test_gateway_apply_states import VehicleParams, car_params
+  # kova_settingsfix_1204: the automatic cruise names its car condition (autoCruiseCapable): the app takes the conditions
+  # from the same CarParams, as the gateway does on the comma
+  vehicle = VehicleParams(car_params(long=True, pedal_resume=True))
   app = create_app(KovaParamsStore(MemoryBackend()), lambda: False, parked_provider=lambda: False,
-                   car_params=lambda: car_params(long=True, pedal_resume=True))
+                   car_params=lambda: car_params(long=True, pedal_resume=True),
+                   dependency_conditions=lambda: vehicle_dependency_conditions(vehicle))
 
   async def check():
     data = {"key": AUTO_CRUISE_KEY, "value": 1, "expectedRevision": 0}

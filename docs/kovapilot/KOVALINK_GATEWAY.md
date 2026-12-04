@@ -152,7 +152,7 @@ and the document carries the definition's `conditions` table. Example
 {"key": "navigation.road_speed_limit_profile", "value": 2, "visibility": "conditionHidden",
  "hiddenBy": [{"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "state": "unmet", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
               {"setting": "navigation.road_speed_limit_sync", "equals": 2, "state": "unmet", "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}],
- "guide": {"ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값로 하기", "en": "..."},
+ "guide": {"ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값으로 하기", "en": "..."},
  "parent": "navigation.road_speed_limit_sync", "hiddenOptions": [], "dependents": []}
 ```
 

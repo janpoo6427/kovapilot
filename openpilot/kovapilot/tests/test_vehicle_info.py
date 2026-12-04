@@ -321,7 +321,8 @@ def test_no_car_params_features_unknown_and_models_unknown_onroad():
   body = vehicle_info(FakeParams(), None, offroad=False, now_ns=1, start_time=_alive)
   assert body["selectedVehicleName"] is None and body["vehicleSource"] == "unknown"
   states = {f["id"]: f["state"] for f in body["supportedFeatures"]}
-  assert states["steering.lane_change_mode"] == "unknown" and states[NATIVE_KEY] == "unknown"
+  # kova_settingsfix_1204: the lane camera needs the blind-spot monitor (the lane change itself is shown on every car)
+  assert states["steering.lane_camera_nav_edge"] == "unknown" and states[NATIVE_KEY] == "unknown"
   # settings that need nothing from the car stay supported
   assert states["display.onroad_brightness_mode"] == "supported"
   assert body["models"]["running"] == "unknown" and body["models"]["modelV2Fresh"] is False
@@ -355,11 +356,17 @@ def test_unsupported_feature_has_reason():
   body = vehicle_info(FakeParams({"CarParams": toyota}), None, offroad=True, now_ns=1, start_time=_alive)
   assert body["selectedVehicleName"] == "TOYOTA_COROLLA_TSS2"
   features = {f["id"]: f for f in body["supportedFeatures"]}
+  # kova_settingsfix_1204 (decision 3 A): the lane change works without a blind-spot monitor (off, nudge); only its
+  # 'Automatic' needs one, which the guide says. The lane camera needs it as a whole.
+  assert features["steering.lane_camera_nav_edge"] == {
+    "id": "steering.lane_camera_nav_edge", "name": "차선 카메라로 내비 끝 차로 확인", "state": "unsupported",
+    "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
+    "guide": {"ko": "'차선 카메라로 내비 끝 차로 확인': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
+              "en": "'Lane camera check for the navigation outermost lane': not supported on this car (no blind-spot monitor)"}}
   assert features["steering.lane_change_mode"] == {
-    "id": "steering.lane_change_mode", "name": "차선 변경", "state": "unsupported", "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
-    # kova_settingsfix_1204: the same judgement as the setting, as a guide
-    "guide": {"ko": "'차선 변경': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
-              "en": "'Lane change': not supported on this car (no blind-spot monitor)"}}
+    "id": "steering.lane_change_mode", "name": "차선 변경", "state": "supported", "reason": None,
+    "guide": {"ko": "'차선 변경'의 '자동': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
+              "en": "'Automatic' of 'Lane change': not supported on this car (no blind-spot monitor)"}}
   assert features["steering.always_on"]["state"] == "unsupported"
   assert all((f["reason"] is None) == (f["state"] == "supported") for f in features.values())
 

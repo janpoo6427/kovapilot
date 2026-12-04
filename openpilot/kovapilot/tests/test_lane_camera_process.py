@@ -97,7 +97,9 @@ def test_setting_in_the_catalog():
   assert setting["optionTitles"]["2"] == {"ko": "점선이면 허용", "en": "Allow when dashed"}  # janpoo 12/04 01:08 차단·허용
   assert setting["optionTitles"]["1"]["ko"] == "기록만"
   assert setting["title"]["ko"] == "차선 카메라로 내비 끝 차로 확인"
-  assert [d["condition"] for d in setting["dependencies"]] == ["blindSpotMonitor"]
+  # kova_settingsfix_1204 (decision 4 A): a setting of the lane change 'Automatic' (its parent) besides the blind-spot monitor
+  assert [d.get("condition") or (d["setting"], d["equals"]) for d in setting["dependencies"]] == [
+    "blindSpotMonitor", ("steering.lane_change_mode", 2)]
 
 
 @pytest.mark.parametrize("value", [None, 0, 1, 2])
