@@ -93,7 +93,8 @@ class Car:
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'], ignore_avg_freq=['onroadEvents'])
     # KOVA kova_cpu50impl_1202: radarTracks come from radartracksd (its own process); card adds this publisher itself only
     # when it decodes the radar (see below), one publisher per service
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput'])
+    # KOVA kova_speedfix_1204: kovaRoadLimitSync, the road speed limit sync state for plannerd (sent where the sync runs)
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'kovaRoadLimitSync'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -329,6 +330,11 @@ class Car:
     cs_send.carState.canErrorCounter = self.can_rcv_cum_timeout_counter
     cs_send.carState.cumLagMs = -self.rk.remaining * 1000.
     self.pm.send('carState', cs_send)
+
+    if self.road_limit_sync is not None:
+      # KOVA kova_speedfix_1204 (janpoo 12/04 09:04): the sync state of this step; plannerd lets the road speed limit profile
+      # slow the car only while it says sync 2 follows the limit (bridges/road_limit_sync.py RoadLimitFollow)
+      self.pm.send('kovaRoadLimitSync', self.road_limit_sync.message(self.road_limit_sync_mode))
 
     if RD is not None:
       publish_radar_tracks(self.radar_pm if self.radar_pm is not None else self.pm, RD)

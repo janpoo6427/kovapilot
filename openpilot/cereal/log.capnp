@@ -2708,6 +2708,17 @@ struct KovaLaneLine {
   threadCpuMs @11 :Float32;  # CPU time of the kovalaned thread for it, ms (time.thread_time; OpenCV worker threads not included)
 }
 
+# KOVA road speed limit sync as card runs it (navigation.road_speed_limit_sync, kovapilot/longitudinal/road_limit_sync.py;
+# kova_speedfix_1204, janpoo 2026-12-04 09:04): card sends it every step on cars where KOVA owns the set speed, and plannerd
+# lets the road speed limit profile slow the car only while mode is 2 and follows (kovapilot/bridges/road_limit_sync.py).
+struct KovaRoadLimitSync {
+  mode @0 :UInt8;  # the setting card runs now: 0 off, 1 raise only, 2 raise and lower
+  limitNumber @1 :UInt8;  # the last valid limit as the cluster shows it (km/h, mph on an imperial car), 0 none
+  # mode 2: the cluster number is set to that limit, or will be once it has lasted 3 s; false after the driver changed the
+  # set speed under that limit (until a different limit held 3 s or a new engagement), and with mode 0 or 1
+  follows @2 :Bool;
+}
+
 struct Event {
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
@@ -2898,6 +2909,7 @@ struct Event {
     kovaCameraEvents @154 :List(KovaCameraEvent);
     kovaNavigation @155 :KovaNavigation;
     kovaLaneLine @156 :KovaLaneLine;
+    kovaRoadLimitSync @157 :KovaRoadLimitSync;
     navThumbnailDEPRECATED @84 :Thumbnail;
     gnssMeasurementsDEPRECATED @91 :GnssMeasurements;
     mapRenderStateDEPRECATED @105: MapRenderState;

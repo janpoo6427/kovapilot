@@ -8,7 +8,7 @@ speed is set to the limit number, so the cluster and the comma screen show that 
 
 - The limit is the one the road speed limit profile follows, chosen by navcamd (navcamd.road_limit_choice: the v2 app while it
   reports, else the car navigation while no app is connected) and sent as kovaNavigation.selectedRoadLimitKph. The sync works
-  whether the road speed limit profile is on or off; both run on their own.
+  whether the road speed limit profile is on or off; the profile slows the car only with 2 (the last point).
 - The set speed compared and set is the one the driver sees and sets with the buttons (VCruiseHelper.v_cruise_kph, the
   cluster number), not carState.vCruise (that number x the wheel / cluster speed ratio, ea42ac17f: a cluster 84 is about 80.5
   there). Imperial cars: the limit in mph on the cruise button grid (IMPERIAL_INCREMENT), as the accelerator sync. Within
@@ -22,9 +22,15 @@ speed is set to the limit number, so the cluster and the comma screen show that 
   cruise accelerator sync) is left alone while that limit lasts. A different valid limit held SYNC_HOLD_NS, or a new
   engagement (SET/-, RES/+, MAIN, accelerator), syncs again. Engaging again on the brake release after braking (janpoo 11/30
   rule 3, resume_set_speed Start.BRAKE_*) is not a new engagement.
+- The road speed limit profile (kova_speedfix_1204, janpoo 12/04 09:04 "도로 제한 속도 동기화 옵션을 켰을 때만 들어오는
+  제한 속도에 맞춰 옵션의 기능을 반영"): its speed cap slows the car only while follows() holds, i.e. with RAISE_AND_LOWER while the
+  cluster number follows the limit (set to it, or to be set once it lasted SYNC_HOLD_NS). Off and RAISE_ONLY never slow the
+  car to a road limit, and once the driver changed the set speed under a limit nothing slows the car to it until the sync
+  follows a limit again (a different limit, or a new engagement). card sends it as kovaRoadLimitSync for plannerd.
 
 KOVA: 도로 제한 속도 동기화 — 크루즈가 켜져 달리는 동안 같은 도로 제한이 3초 이어지면 설정 속도를 제한 숫자로 맞춘다(1 올리기만,
 2 올리고 내리기). 제한이 끊기면 그대로, 운전자가 바꾸면 그 제한 동안 그대로(제한이 바뀌거나 새로 켜면 다시).
+도로 제한속도 프로필(상한)은 2(올리고 내리기)에서 숫자가 그 제한을 따르는 동안만 줄인다(follows, kova_speedfix_1204).
 """
 from dataclasses import dataclass
 import math
@@ -89,3 +95,9 @@ class RoadLimitSync:
       target = sync_set_speed(mode, set_kph, limit_set_kph(number, is_metric))
     self.set_prev_kph = (set_kph if target is None else target) if engaged else None
     return target
+
+  def follows(self, mode: int) -> bool:
+    """RAISE_AND_LOWER and the cluster number follows the last valid limit: set to it, or to be set once it has lasted
+    SYNC_HOLD_NS while driving. False once the driver changed the set speed under that limit (until a different limit
+    held SYNC_HOLD_NS or a new engagement), with no limit, and with OFF or RAISE_ONLY (kova_speedfix_1204)."""
+    return mode == RAISE_AND_LOWER and self.limit is not None and not (self.declined and self.limit == self.declined_limit)

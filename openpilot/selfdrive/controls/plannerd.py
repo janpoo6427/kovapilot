@@ -14,6 +14,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
+from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_limit_sync_supported
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
 from openpilot.kovapilot.config.kova_params_cache import param_stamp
@@ -75,6 +76,12 @@ def main():
   camera = speed_runtime(CAMERA_KIND, {VEHICLE_SOURCE: STOCK_NAVI_DECEL_MPS2})
   road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})
   bump = speed_runtime(BUMP_KIND, None)
+  # KOVA kova_speedfix_1204 (janpoo 12/04 09:04 "도로 제한 속도 동기화 옵션을 켰을 때만 들어오는 제한 속도에 맞춰 옵션의 기능을 반영"):
+  # the road speed limit profile slows the car only while card's road speed limit sync 2 follows the limit (kovaRoadLimitSync);
+  # with the sync off or raise only, after the driver changed the set speed under that limit, or on a car without the sync,
+  # its runtime gets no cruise speed. It stays eligible, so a cap it was giving is released at the cruise jerk limit.
+  # KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다(0·1·운전자가 바꾼 제한·동기화 없는 차는 안 씀).
+  road_limit_follow = RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) else None
   speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
   # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
   # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)
@@ -151,7 +158,10 @@ def main():
       cruise_speed = (camera_cruise_speed(sm, V_CRUISE_MAX, V_CRUISE_UNSET, CV.KPH_TO_MS)
                       if speed_runtimes or curve is not None or nav_turn is not None else None)
       camera_cap = camera.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed) if camera is not None else None
-      road_limit_cap = (road_limit.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed)
+      if road_limit_follow is not None:
+        road_limit_follow.poll()
+      road_limit_cruise = road_limit_follow.cruise(cruise_speed, now_ns) if road_limit_follow is not None else None
+      road_limit_cap = (road_limit.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, road_limit_cruise)
                         if road_limit is not None else None)
       bump_cap = bump.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed) if bump is not None else None
       nav_turn_cap = None
