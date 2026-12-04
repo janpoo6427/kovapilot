@@ -20,6 +20,9 @@ from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, w
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.config.longitudinal_personality import CruiseGapLevels, clamp_personality, get_longitudinal_personality
+from openpilot.kovapilot.config.parked_setting import stopped_in_park
+from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
+                                                             dashcam_mode_after_hold)
 
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -86,6 +89,10 @@ class SelfdriveD:
   panda_disallowed_steps = 0
   car_state_mono = 0
   engaged_mono = 0
+  # KOVA kova_cancel5sfix_1204 (update_dashcam_hold); also set in __init__
+  dashcam_hold: ParkCancelHold | None = None
+  dashcam_mode = False
+  dashcam_mode_saved = False
   def __init__(self, CP=None):
     self.params = Params()
 
@@ -179,6 +186,10 @@ class SelfdriveD:
     self.state_machine = StateMachine()
     self.auto_engage = None if REPLAY or SIMULATION else AutoEngageRuntime(self.CP, self.params)
     self.always_lateral = None if self.CP.passive else AlwaysLateralRuntime(self.CP)
+    # KOVA kova_cancel5sfix_1204: the dashcam mode this session started with (card read the same value) and its hold
+    self.dashcam_mode = self.params.get_bool(DASHCAM_MODE_PARAM)
+    self.dashcam_mode_saved = False
+    self.dashcam_hold = None if REPLAY or SIMULATION else ParkCancelHold()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     # Determine startup event
@@ -251,6 +262,9 @@ class SelfdriveD:
       prime_type = self.params.get("PrimeType")
       paired = prime_type is not None and int(prime_type) >= 0
       self.events.add(EventName.userBookmark if paired else EventName.userBookmarkNotPaired)
+
+    # KOVA kova_cancel5sfix_1204: before the dashcam mode return below, so the same hold also turns it off
+    self.update_dashcam_hold(CS)
 
     # Don't add any more events while in dashcam mode
     if self.CP.passive:
@@ -522,6 +536,31 @@ class SelfdriveD:
         self.events.add(EventName.modeldLagging)
 
     self.update_personality(CS)
+
+  def update_dashcam_hold(self, CS) -> None:
+    """KOVA kova_cancel5sfix_1204 (janpoo 2026-12-04 15:41): cancel held 5 s in Park saves the other dashcam mode
+    (DASHCAM_MODE_PARAM, kept until the same hold turns it off) and requests the onroad cycle, card applies it at the new
+    start (engagement/park_cancel_hold.py). Both writes are non-blocking like DriverTooDistracted above (the 100 Hz loop
+    goes on), and the one Params write thread puts them on disk in this order, so the new start reads the new value.
+    KOVA: P에서 취소 5초 → 대시캠 저장값을 바꾸고 다시 띄움(약 1초). 이번 시동에 한 번만."""
+    if self.dashcam_hold is None:
+      return
+    if self.sm.updated['carControl'] and self.sm['carControl'].cruiseControl.cancel:
+      self.dashcam_hold.record_cancel_request(self.sm.logMonoTime['carControl'] / 1e9)
+    held = self.dashcam_hold.update(ParkCancelHoldInputs(
+      now=time.monotonic(), event_time=self.car_state_mono / 1e9, can_valid=CS.canValid,
+      parked=stopped_in_park(CS) and not self.enabled, cruise_engaged=CS.cruiseState.enabled, brand=self.CP.brand,
+      buttons=tuple((str(be.type), be.pressed) for be in CS.buttonEvents),
+    ))
+    if not held or self.dashcam_mode_saved:
+      return
+    value = dashcam_mode_after_hold(self.dashcam_mode, self.CP.passive)
+    cloudlog.event("kova_dashcam_hold", dashcam_mode=self.dashcam_mode, passive=self.CP.passive, saved=value)
+    if value is None:
+      return
+    self.params.put_bool(DASHCAM_MODE_PARAM, value)
+    self.params.put_bool("OnroadCycleRequested", True)
+    self.dashcam_mode_saved = True
 
   def not_running(self) -> set[str] | frozenset[str]:
     """The processes that should run and do not, from the current managerState (looked at once per message)."""

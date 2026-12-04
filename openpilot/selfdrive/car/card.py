@@ -23,6 +23,7 @@ from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, rea
 from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, keep_camera_hda_road,
                                                         read_stock_hands_off_clear, read_stock_hda_road)
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
+from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
 
@@ -138,7 +139,9 @@ class Car:
 
     self.CP.alternativeExperience = 0
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
-    controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
+    # KOVA kova_cancel5sfix_1204: also the dashcam mode the driver chose with cancel held 5 s in Park (park_cancel_hold.py)
+    controller_available = (self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly and
+                            not self.params.get_bool(DASHCAM_MODE_PARAM))
     self.CP.passive = not controller_available or self.CP.dashcamOnly
     if self.CP.passive:
       safety_config = structs.CarParams.SafetyConfig()
