@@ -70,6 +70,34 @@ the return steered to the model's current lane at once with the 2 m/s^2 limit; d
 51 km/h): the car drifted 0.24 m past the line after the cancel, the model then called the target lane current
 (1540.55 s) and the return turned from 20.0 degrees left to 13.6 degrees right while the driver pushed left.
 
+The new-lane settle (kova_lcsettle_1204, janpoo 2026-12-04 10:15 'B', plan 11:07 / 11:08): once a lane change has crossed
+(the car centre CROSSED_PAST past the line or the model relabelling the lines, track_crossing) the new lane is followed
+like the original lane in a return (a ReturnPath on the lane beyond the crossed line: the model's current lane once it has
+relabelled the lines, the next pair before that). While the lane change goes on, and
+for SETTLE_WINDOW_S after it ends, the car is steered to the centre of that new lane (the same ReturnPlan, feedback and
+RETURN_PROFILES rows as the return, only the target is the new lane) when (a) the model path SETTLE_PATH_T ahead is past
+the far line of the new lane (the line to the next lane) SETTLE_PATH_WAIT_S after the model has relabelled the lines, (b) the car is more than
+SETTLE_PAST_CENTRE past the new lane
+centre and still moving toward the next lane, or (c) the lane change started with the car centre within SETTLE_LATE_LINE
+of the line it crossed (from the crossing on). The normal row is used, the urgent row for (c) and when the normal plan
+comes within SETTLE_URGENT_MARGIN of the far line. It hands back to the model as a return does (within RETURN_DONE_OFFSET
+of the new lane centre for RETURN_DONE_TIME with the model lane change probability below RETURN_DONE_PROB), after
+RETURN_TIME_MAX at most, going over to the model curvature at the row's steering wheel angle rate (SETTLE_JOIN_S at
+most); also when the new lane is lost (matched to no model lane for SETTLE_LOST_S), and it starts only with both lines of
+the new lane seen (SETTLE_LINE_PROB). The driver steering toward the next lane (SETTLE_HAND_*: |torque| over SETTLE_HAND_TORQUE that way
+for more than SETTLE_HAND_TIME, or a push from before the crossing going on SETTLE_HAND_CARRY_TIME past it) ends it at once
+and keeps it from starting (the curvature sent then follows the car, then goes over to the model's); steering toward the new
+lane centre keeps it, following the car as a return does. The turn
+signal coming on again, a new lane change (the nudge or automatic), lateral control off (DesireHelper.stopped) and the car
+past the far line before it starts end it; one per lane change. Lane changes before crossing, cancels and the return are
+unchanged. modelV2.meta.kovaAutoLaneChange shows it (settlePath / settlePathUrgent (a), settlePast / settlePastUrgent (b),
+settleLate (c)); lane_centering waits as for a return. Drive 000007d1 segment 40 (2026-12-03 20:02:12, 45 km/h, a merge
+to the left that started 0.15 m from the line): after crossing the model path 4 s ahead went 1.58 m past the far line, the
+driver held the wheel against it 3.65 s at up to 646 and the car still went 0.64 m past the new lane centre; drive
+000007cf segment 15 (07:35:59, 65 km/h, started 0.2 m from the line, no hands): 0.81 m past it, the probability back at
+0.95 after the lane change ended (kova_mergelc2_1204: the 3 lane changes started 0.15-0.38 m from the line all went on or
+were held by the driver, the 3 started 1.05-1.79 m from it settled).
+
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
 whose radar is used. An object standing still (RADAR_STATIONARY_SPEED: guard rails, tunnel walls, parked cars) blocks only
@@ -104,6 +132,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
+from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
 from openpilot.kovapilot.navigation.nav_blinker import nav_edge, nav_lane
 from openpilot.kovapilot.vision.lane_camera import MODE_OFF as LANE_CAMERA_OFF, MODE_RELEASE as LANE_CAMERA_RELEASE
 from openpilot.kovapilot.vision.lane_camera import dashed_on_side, lane_camera_counts, read_lane_camera_mode
@@ -258,6 +287,40 @@ RETURN_DONE_OFFSET = 0.3  # m from the lane centre
 RETURN_DONE_TIME = 1.0  # s
 RETURN_DONE_PROB = 0.02  # model lane change probability, as DesireHelper
 RETURN_TIME_MAX = 10.0  # s
+
+# kova_lcsettle_1204 (janpoo 2026-12-04 10:15 B): the new-lane settle after crossing (module docstring). Lane changes that
+# settled (kova_mergelc2_1204, 61 lane changes 12/02-12/04): 35 of 38 without hands had the model path 4 s ahead more than
+# 0.43 m inside the far line, 33 of 38 went less than 0.5 m past the new lane centre, all started 1.05 m or more from the line.
+# KOVA: 선 넘은 뒤 (가) 모델 4초 앞 길이 먼 선 밖 (나) 가운데 0.5m 넘게 지나 계속 감 (다) 선 0.4m 안에서 늦게 시작 -> 새 차로 가운데로.
+SETTLE_PATH_T = 4.0  # s: (a) the model path this far ahead past the far line of the new lane
+# (a) counts from this long after the model has relabelled the lines (the new lane its current lane, the far line its line
+# on the change side): kova_mergelc2_1204 measured the 4 s path from 0.5 s after the relabel; the first replay of the 61
+# lane changes saw (a) right at the crossing in settled ones (the outer line before the relabel, 60-90 m ahead)
+SETTLE_PATH_WAIT_S = 0.5
+SETTLE_PAST_CENTRE = 0.5  # m: (b) the car this far past the new lane centre and still moving toward the next lane
+SETTLE_LATE_LINE = 0.4  # m: (c) the car centre this near the line when the lane change started: from the crossing, urgent
+SETTLE_URGENT_MARGIN = 0.5  # m: the normal plan coming this near the far line of the new lane takes the urgent row
+SETTLE_WINDOW_S = LANE_CHANGE_HOLD_S  # s after the lane change ends that it may still start (lane_centering waits as long)
+# the driver steering toward the next lane (kova_mergelc2_1204: in 28 lane changes without hands the largest opposite torque
+# had a median of 114 and was 412 at most as a tremor changing sign every 50 ms, which never holds one side)
+SETTLE_HAND_TORQUE = 100.0  # |carState.steeringTorque| that way
+SETTLE_HAND_TIME = 0.3  # s in a row, more than
+SETTLE_HAND_CARRY_TIME = 0.5  # s a push from before the crossing must go on past it, more than
+# the new lane must be seen: both of its lines at laneLineProbs SETTLE_LINE_PROB or more for a start, and matched to a model
+# lane (ReturnPath, RETURN_TRACK_GATE) at least every SETTLE_LOST_S: otherwise it is lost and the settle ends (drive 000007d1
+# 19:56:42: lines at 0.01-0.05 gave a crossing that was not one, then the dead-reckoned lane met the original lane after 2.4 s)
+SETTLE_LINE_PROB = 0.5
+SETTLE_LOST_S = 0.5  # s
+SETTLE_WINDOW_FRAMES = int(round(SETTLE_WINDOW_S / DT_MDL))
+SETTLE_PATH_WAIT_FRAMES = int(round(SETTLE_PATH_WAIT_S / DT_MDL))
+SETTLE_HAND_FRAMES = int(round(SETTLE_HAND_TIME / DT_MDL))
+SETTLE_HAND_CARRY_FRAMES = int(round(SETTLE_HAND_CARRY_TIME / DT_MDL))
+SETTLE_LOST_FRAMES = int(round(SETTLE_LOST_S / DT_MDL))
+# handing back to the model (centred, RETURN_TIME_MAX or the new lane lost): the curvature sent goes over to the model's at the
+# row's steering wheel angle rate, for this long at most (it does not jump from the settle curvature to the model's; the
+# replay of 000007d1 20:01:11 needed more than 1 s)
+SETTLE_JOIN_S = 2.0
+SETTLE_JOIN_FRAMES = int(round(SETTLE_JOIN_S / DT_MDL))
 
 
 def auto_lane_change_supported(CP) -> bool:
@@ -637,6 +700,19 @@ def lane_centre_offset(model) -> float | None:
   return (float(lines[1].y[0]) + float(lines[2].y[0])) / 2.0
 
 
+def path_past_line(model, line, towards: float, t_ahead: float = SETTLE_PATH_T) -> float | None:
+  """How far (m) the model path t_ahead s ahead is past that lane line toward `towards` (+1 right, -1 left; negative =
+  inside), None without the path or the line."""
+  position = getattr(model, "position", None)
+  if position is None or len(position.t) < 2 or len(position.x) != len(position.t) or len(line.x) < 2:
+    return None
+  t = np.asarray(position.t, dtype=float)
+  x = float(np.interp(t_ahead, t, np.asarray(position.x, dtype=float)))
+  y = float(np.interp(t_ahead, t, np.asarray(position.y, dtype=float)))
+  past = towards * (y - float(np.interp(x, line.x, line.y)))
+  return past if np.isfinite(past) else None
+
+
 def return_lookahead(v_ego: float, profile: ReturnProfile) -> float:
   """m ahead for the pure pursuit to the lane centre."""
   return float(np.clip(v_ego * profile.lookahead_s, RETURN_LOOKAHEAD_MIN, RETURN_LOOKAHEAD_MAX))
@@ -850,6 +926,29 @@ class AutoLaneChange:
     self.plan_urgent = False
     self.plan_frame = 0
     self.return_out: float | None = None  # the last return curvature sent
+    # kova_lcsettle_1204: the new-lane settle (module docstring)
+    self.start_line: float | None = None  # m from the car centre to the line to cross when this lane change started
+    self.hand_frames = [0, 0]  # model frames in a row of |torque| over SETTLE_HAND_TORQUE toward that side
+    self.settle_dir = LaneChangeDirection.none  # the side of the crossed lane change while the settle may start or runs
+    self.settle_lane: ReturnPath | None = None  # the new lane, followed from the crossing
+    self.settle_late = False  # (c): the lane change started within SETTLE_LATE_LINE of the line
+    self.settle_window: int | None = None  # model frames left to start after the lane change ended (None while it goes on)
+    self.settle_cross_frames = 0  # model frames since the crossing
+    self.settle_pair_frames = 0  # model frames in a row the new lane has been the model's current lane (laneLines 1-2)
+    self.settle_lost_frames = 0  # model frames in a row the new lane has matched no model lane
+    self.settle_far: float | None = None  # m from the new lane centre to its far line, at the car
+    self.settling = False
+    self.settle_reason = ""  # "path" (a), "past" (b), "late" (c)
+    self.settle_urgent = False
+    self.settle_plan: ReturnPlan | None = None
+    self.settle_plan_frame = 0
+    self.settle_frames = 0
+    self.settle_centred_frames = 0
+    self.settle_out: float | None = None  # the last settle curvature sent
+    self.settle_end = ""  # why the last settle ended (replays, tests)
+    self.settle_join = 0  # model frames left to go over to the model curvature after handing back
+    self.settle_join_urgent = False
+    self.settle_join_car = False  # the first join frame starts from the car curvature (the driver let go of it)
     self.model = None  # this frame's modelV2 (begin_return)
     self.car_curvature: float | None = None  # controlsState.curvature, None without it
     self.vm = vehicle_model(CP)
@@ -910,6 +1009,7 @@ class AutoLaneChange:
 
     one_blinker = CS.leftBlinker != CS.rightBlinker
     direction = (LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right) if one_blinker else LaneChangeDirection.none
+    new_blinker = one_blinker and direction != self.blinker_dir  # the turn signal on again (kova_lcsettle_1204)
     if not one_blinker or direction != self.blinker_dir:
       self.blinker_frames, self.used, self.cancelled = 0, False, False
     self.blinker_dir = direction
@@ -920,6 +1020,8 @@ class AutoLaneChange:
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
+    for side, sign in ((0, 1.0), (1, -1.0)):
+      self.hand_frames[side] = self.hand_frames[side] + 1 if sign * CS.steeringTorque > SETTLE_HAND_TORQUE else 0
     hard = self.active_dir != LaneChangeDirection.none and self.opposite_steer(self.active_dir) and \
       abs(CS.steeringTorque) >= OPPOSITE_STEER_TORQUE
     self.opposite_frames = self.opposite_frames + 1 if hard else 0
@@ -928,6 +1030,12 @@ class AutoLaneChange:
       self.track_crossing(model)
     if self.returning:
       self.update_return(model, CS)
+    if new_blinker and self.settle_dir != LaneChangeDirection.none:
+      self.end_settle("blinker")
+    if self.settling:
+      self.update_settle(model)
+    elif self.settle_dir != LaneChangeDirection.none:
+      self.watch_settle(model)
 
   def opposite_steer(self, direction) -> bool:
     CS = self.CS
@@ -1011,6 +1119,7 @@ class AutoLaneChange:
       self.active_auto = False
       self.crossed = False
       self.prev_offset = None
+      self.start_line = self.line_distance(direction)
 
   def radar_occupied(self, direction) -> bool:
     """The radar sees an object in the lane on that side, or lost one there just now: blocks the start like a blind-spot
@@ -1062,11 +1171,23 @@ class AutoLaneChange:
     return ""
 
   def started(self, direction, model=None) -> None:
+    self.end_settle("new_lane_change")
     self.used = True
     self.active_dir = direction
     self.active_auto = True
     self.crossed = False
     self.prev_offset = None
+    self.start_line = self.line_distance(direction)
+
+  def line_distance(self, direction) -> float | None:
+    """m from the car centre to the line of the current lane on that side (this frame's modelV2), None without it."""
+    lines = getattr(self.model, "laneLines", None)
+    if lines is None or len(lines) < 4 or direction not in (LaneChangeDirection.left, LaneChangeDirection.right):
+      return None
+    line = lines[1 if direction == LaneChangeDirection.left else 2]
+    if len(line.y) == 0:
+      return None
+    return (-1.0 if direction == LaneChangeDirection.left else 1.0) * float(line.y[0])
 
   def abort_reason(self, direction) -> str:
     """Why an automatic lane change in progress must stop before crossing ('' = keep going)."""
@@ -1118,8 +1239,12 @@ class AutoLaneChange:
       self.begin_return()
     self.finished()
     self.assist_out = 0.0  # lateral control paused or off: nothing to ramp out
+    self.end_settle("stopped")  # kova_lcsettle_1204: lateral control off ends the new-lane settle
 
   def finished(self) -> None:
+    # kova_lcsettle_1204: a lane change that crossed may still start the new-lane settle SETTLE_WINDOW_S after it ends
+    if self.crossed and self.settle_dir != LaneChangeDirection.none and not self.settling and self.settle_window is None:
+      self.settle_window = SETTLE_WINDOW_FRAMES
     self.active_dir = LaneChangeDirection.none
     self.active_auto = False
     self.crossed = False
@@ -1134,6 +1259,7 @@ class AutoLaneChange:
     self.path = None
     self.plan = None
     self.return_out = None
+    self.end_settle("reset")
 
   # ---- progress
   def track_crossing(self, model) -> None:
@@ -1148,6 +1274,11 @@ class AutoLaneChange:
     line = model.laneLines[2 if towards > 0 else 1]
     past = len(line.y) > 0 and float(line.y[0]) * towards < -CROSSED_PAST
     if jumped or past or offset * towards > CROSSED_OFFSET:
+      if not self.crossed:
+        # kova_lcsettle_1204: the new lane is the model's current lane once it has relabelled the lines (the jump, or its
+        # centre still ahead toward the target), the lane beyond the crossed line before that (past)
+        relabelled = jumped or offset * towards > CROSSED_OFFSET
+        self.watch_new_lane(model, (1, 2) if relabelled else ((2, 3) if towards > 0 else (0, 1)))
       self.crossed = True
     self.prev_offset = offset
 
@@ -1204,6 +1335,230 @@ class AutoLaneChange:
     self.return_out = curvature
     return curvature
 
+  # ---- the new-lane settle (kova_lcsettle_1204, module docstring)
+  def watch_new_lane(self, model, pair) -> None:
+    """At the crossing: follow the new lane (that model laneLines pair now) for the settle."""
+    self.end_settle("crossing")
+    if self.returning:
+      return
+    fit = ReturnPath.fit(model, pair)
+    if fit is None:
+      return
+    self.settle_lane = ReturnPath(*fit)
+    self.settle_lane.pair = pair
+    self.settle_dir = self.active_dir
+    self.settle_late = self.start_line is not None and self.start_line < SETTLE_LATE_LINE
+    self.settle_window = None
+    self.settle_cross_frames = 0
+    self.settle_pair_frames = 1 if pair == (1, 2) else 0
+    self.settle_lost_frames = 0
+
+  def settle_track(self, model) -> None:
+    """The new lane this frame: dead-reckoned from the car curvature and matched to the model lanes (ReturnPath.update)."""
+    if self.settle_lane is None:
+      return
+    curvature = self.car_curvature if self.car_curvature is not None else (self.settle_out if self.settle_out is not None else 0.0)
+    self.settle_lane.update(model, self.v_ego, curvature, settled=self.lane_change_prob < RETURN_DONE_PROB)
+    if self.settle_lane.pair is None:
+      # right after the model relabels the lines its estimate of them moves by up to a few tenths of a metre in a frame
+      # (drive 000007d1 20:02:13.37-13.42: 0.5 m): the model's current lane, when the car is between its lines and both are
+      # seen, is the new lane then
+      lines, probs = model.laneLines, list(getattr(model, "laneLineProbs", []))
+      fit = ReturnPath.fit(model, (1, 2))
+      if (fit is not None and len(probs) >= 4 and min(float(probs[1]), float(probs[2])) >= SETTLE_LINE_PROB and
+          float(lines[1].y[0]) < 0.0 < float(lines[2].y[0])):
+        self.settle_lane.pair, (self.settle_lane.e, self.settle_lane.psi, self.settle_lane.curvature) = (1, 2), fit
+    self.settle_pair_frames = self.settle_pair_frames + 1 if self.settle_lane.pair == (1, 2) else 0
+    self.settle_lost_frames = self.settle_lost_frames + 1 if self.settle_lane.pair is None else 0
+
+  def watch_settle(self, model) -> None:
+    """After the crossing, before the settle: start it when (a), (b) or (c) holds (one frame), the driver does not steer
+    toward the next lane and the car is not past the far line of the new lane; the watch ends SETTLE_WINDOW_S after the
+    lane change, or when the new lane is lost (SETTLE_LOST_S)."""
+    if self.settle_cross_frames > 0:
+      self.settle_track(model)
+    self.settle_cross_frames += 1
+    if self.settle_lost_frames > SETTLE_LOST_FRAMES:
+      self.end_settle("lost")
+      return
+    if self.active_dir == LaneChangeDirection.none and self.settle_window is not None:
+      self.settle_window -= 1
+      if self.settle_window < 0:
+        self.end_settle("window")
+        return
+    if self.returning or self.settle_lane is None:
+      return
+    reason = self.settle_reason_now(model)
+    if reason and not self.settle_driver_pushes():
+      self.begin_settle(reason, model)
+
+  def settle_reason_now(self, model) -> str:
+    """(a) "path", (b) "past", (c) "late" or "" this frame, with settle_far (m from the new lane centre to its far line)."""
+    lane = self.settle_lane
+    if lane is None or lane.pair is None:
+      return ""
+    probs = list(getattr(model, "laneLineProbs", []))
+    if len(probs) < 4 or min(float(probs[lane.pair[0]]), float(probs[lane.pair[1]])) < SETTLE_LINE_PROB:
+      return ""
+    towards = -1.0 if self.settle_dir == LaneChangeDirection.left else 1.0
+    line = model.laneLines[lane.pair[0] if towards < 0 else lane.pair[1]]
+    if len(line.y) == 0:
+      return ""
+    far = towards * (float(line.y[0]) - lane.e)
+    car = -towards * lane.e  # the car past the new lane centre toward the next lane
+    if not np.isfinite(far) or far <= 0.0:
+      return ""
+    if car >= far:  # already past the far line (the driver took it on): not this lane any more
+      self.end_settle("past_far_line")
+      return ""
+    self.settle_far = far
+    if self.settle_late:
+      return "late"
+    past = path_past_line(model, line, towards) if self.settle_pair_frames > SETTLE_PATH_WAIT_FRAMES else None
+    if past is not None and past > 0.0:
+      return "path"
+    if car > SETTLE_PAST_CENTRE and towards * self.v_ego * lane.psi > 0.0:
+      return "past"
+    return ""
+
+  def settle_driver_pushes(self) -> bool:
+    """The driver steers toward the next lane (SETTLE_HAND_*): a push that began after the crossing for more than
+    SETTLE_HAND_TIME, one from before it once it goes on more than SETTLE_HAND_CARRY_TIME past the crossing."""
+    if self.settle_dir == LaneChangeDirection.none:
+      return False
+    n = self.hand_frames[_side(self.settle_dir)]
+    if n == 0:
+      return False
+    if n >= self.settle_cross_frames:  # began at or before the crossing
+      return self.settle_cross_frames > SETTLE_HAND_CARRY_FRAMES
+    return n > SETTLE_HAND_FRAMES
+
+  def begin_settle(self, reason: str, model) -> None:
+    """The plan from the car now (offset, lateral speed and acceleration in the new lane) to its centre; the urgent row for
+    (c) or when the normal plan comes within SETTLE_URGENT_MARGIN of the far line."""
+    lane = self.settle_lane
+    v = self.v_ego
+    v2 = max(v, 1.0) ** 2
+    per_degree = curvature_per_degree(self.vm, v)
+    curvature = self.car_curvature
+    if curvature is None:
+      action = getattr(model, "action", None)
+      curvature = float(action.desiredCurvature) if action is not None else 0.0
+    y, yd, ydd = -lane.e, v * lane.psi, v2 * (curvature - lane.curvature)
+    urgent = reason == "late"
+    plan = ReturnPlan(y, yd, ydd, v, RETURN_PROFILES["urgent" if urgent else "normal"], per_degree)
+    if not urgent and self.settle_far is not None:
+      towards = -1.0 if self.settle_dir == LaneChangeDirection.left else 1.0
+      reach = max(towards * plan.at(float(t))[0] for t in np.linspace(0.0, plan.T, 41))
+      if self.settle_far - reach < SETTLE_URGENT_MARGIN:
+        urgent = True
+        plan = ReturnPlan(y, yd, ydd, v, RETURN_PROFILES["urgent"], per_degree)
+    self.settling = True
+    self.settle_reason, self.settle_urgent = reason, urgent
+    self.settle_plan, self.settle_plan_frame = plan, 0
+    self.settle_frames = 0
+    self.settle_centred_frames = 0
+    self.settle_out = None
+    self.settle_end = ""
+
+  def update_settle(self, model) -> None:
+    """While settling: follow the new lane; hand back to the model as a return does, after RETURN_TIME_MAX at most, at once
+    when the driver steers toward the next lane."""
+    self.settle_frames += 1
+    self.settle_cross_frames += 1
+    self.settle_track(model)
+    lane = self.settle_lane
+    centred = (lane is not None and lane.pair == (1, 2) and abs(lane.e) < RETURN_DONE_OFFSET and
+               self.lane_change_prob < RETURN_DONE_PROB)
+    self.settle_centred_frames = self.settle_centred_frames + 1 if centred else 0
+    lost = self.settle_lost_frames > SETTLE_LOST_FRAMES
+    if self.settle_centred_frames * DT_MDL >= RETURN_DONE_TIME or self.settle_frames * DT_MDL > RETURN_TIME_MAX or lost:
+      urgent = self.settle_urgent
+      self.end_settle("lost" if lost else ("centred" if self.settle_centred_frames * DT_MDL >= RETURN_DONE_TIME else "time"))
+      self.settle_join, self.settle_join_urgent = SETTLE_JOIN_FRAMES, urgent
+    elif self.settle_driver_pushes():
+      # the driver wins: let go at once and follow the car (its own curvature, the wheel where the driver holds it), then
+      # over to the model curvature as after a hand-back
+      urgent = self.settle_urgent
+      self.end_settle("driver")
+      self.settle_join, self.settle_join_urgent, self.settle_join_car = SETTLE_JOIN_FRAMES, urgent, True
+
+  def end_settle(self, why: str = "") -> None:
+    """Ends the settle and the watch for it (one per lane change)."""
+    if self.settling and why:
+      self.settle_end = why
+    self.settling = False
+    self.settle_join = 0
+    self.settle_join_car = False
+    self.settle_dir = LaneChangeDirection.none
+    self.settle_lane = None
+    self.settle_late = False
+    self.settle_window = None
+    self.settle_far = None
+    self.settle_plan = None
+    self.settle_reason, self.settle_urgent = "", False
+    self.settle_out = None
+
+  def settle_curvature(self, model, v_ego: float, last: float | None = None) -> float | None:
+    """The curvature to send while settling (None otherwise): the plan from begin_settle followed with RETURN_FEEDBACK on
+    the new lane, the change from last limited to the row's steering wheel angle rate, as return_curvature. While the
+    driver steers toward the new lane centre it follows the car and plans again from where the driver leaves it. After
+    handing back (centred or RETURN_TIME_MAX) it goes over to the model curvature at that rate (SETTLE_JOIN_FRAMES at most)."""
+    if self.settle_join > 0 and not self.settling:
+      return self.settle_join_curvature(model, v_ego, last)
+    if not self.settling or self.settle_lane is None:
+      return None
+    lane = self.settle_lane
+    profile = RETURN_PROFILES["urgent" if self.settle_urgent else "normal"]
+    per_degree = curvature_per_degree(self.vm, v_ego)
+    v2 = max(v_ego, 1.0) ** 2
+    y, yd = -lane.e, v_ego * lane.psi
+    base = last if last is not None and np.isfinite(last) else (self.car_curvature if self.car_curvature is not None else 0.0)
+    centre_side = LaneChangeDirection.right if self.settle_dir == LaneChangeDirection.left else LaneChangeDirection.left
+    if self.driver_pushes(centre_side):
+      self.settle_plan = None
+      curvature = self.car_curvature if self.car_curvature is not None else base
+    else:
+      if self.settle_plan is None:
+        self.settle_plan = ReturnPlan(y, yd, v2 * (base - lane.curvature), v_ego, profile, per_degree)
+        self.settle_plan_frame = self.settle_frames
+      y_ref, yd_ref, ydd_ref = self.settle_plan.at((self.settle_frames - self.settle_plan_frame + 1) * DT_MDL)
+      accel = ydd_ref - RETURN_FEEDBACK_KP * (y - y_ref) - RETURN_FEEDBACK_KD * (yd - yd_ref)
+      curvature = lane.curvature + float(np.clip(accel, -profile.lat_accel, profile.lat_accel)) / v2
+    if last is not None and np.isfinite(last):
+      step = profile.rate_deg_s * DT_MDL * per_degree
+      curvature = float(np.clip(curvature, last - step, last + step))
+    self.settle_out = curvature
+    return curvature
+
+  def settle_join_curvature(self, model, v_ego: float, last: float | None) -> float | None:
+    """Toward the curvature modeld sends without the settle (model.action.desiredCurvature now), at most the row's steering
+    wheel angle rate a frame from last; None once there (or without last)."""
+    self.settle_join -= 1
+    action = getattr(model, "action", None)
+    if action is None or last is None or not np.isfinite(last):
+      self.settle_join = 0
+      return None
+    want = float(action.desiredCurvature)
+    profile = RETURN_PROFILES["urgent" if self.settle_join_urgent else "normal"]
+    step = profile.rate_deg_s * DT_MDL * curvature_per_degree(self.vm, v_ego)
+    if self.settle_join_car and self.car_curvature is not None and np.isfinite(self.car_curvature):
+      last = self.car_curvature
+    self.settle_join_car = False
+    curvature = float(np.clip(want, last - step, last + step))
+    if abs(curvature - want) < 1e-12 or self.settle_join <= 0:
+      self.settle_join = 0
+      return None
+    return curvature
+
+  def settle_state(self):
+    """modelV2.meta.kovaAutoLaneChange of the settle."""
+    if self.settle_reason == "path":
+      return AutoState.settlePathUrgent if self.settle_urgent else AutoState.settlePath
+    if self.settle_reason == "past":
+      return AutoState.settlePastUrgent if self.settle_urgent else AutoState.settlePast
+    return AutoState.settleLate
+
   def assist_curvature(self, model, v_ego: float, lane_change_state) -> float:
     """The curvature to add to modelV2.action.desiredCurvature this frame (0.0 none): lane_change_assist while a lane
     change is starting and has not crossed, nothing on the target side blocks and the driver does not steer the other
@@ -1230,6 +1585,8 @@ class AutoLaneChange:
   def display_state(self, lane_change_state):
     if self.returning:
       return AutoState.returning
+    if self.settling:
+      return self.settle_state()
     if lane_change_state != LaneChangeState.preLaneChange:
       return AutoState.none
     waits = (BlindSpotSource.name + "_wait", ModelLaneSource.name + "_wait", RadarTrackSource.name + "_wait")

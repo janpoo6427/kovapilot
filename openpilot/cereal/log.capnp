@@ -420,6 +420,12 @@ enum KovaAutoLaneChange {
   waiting @2;    # waits for the side lane (blind spot cleared just now, lane not seen yet)
   returning @3;  # canceled before crossing, steering back to the original lane
   edgeLane @4;   # navigation reports the leftmost / rightmost lane: no automatic start towards that side
+  # KOVA kova_lcsettle_1204: crossed, steering to the centre of the new lane (kovapilot/lateral/auto_lane_change.py)
+  settlePath @5;        # the model path 4 s ahead is past the far line of the new lane (normal row)
+  settlePathUrgent @6;  # the same, urgent row (the normal plan comes within 0.5 m of the far line)
+  settlePast @7;        # the car is more than 0.5 m past the new lane centre and still moving on (normal row)
+  settlePastUrgent @8;  # the same, urgent row
+  settleLate @9;        # the lane change started within 0.4 m of the line: from the crossing (urgent row)
 }
 
 # KOVA lane centering (steering.lane_centering, kovapilot/lateral/lane_centering.py)

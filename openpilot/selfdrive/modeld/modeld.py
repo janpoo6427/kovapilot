@@ -527,6 +527,10 @@ def main(demo=False):
       if assist != 0.0:
         modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature) + assist
       return_curvature = ALC.return_curvature(modelv2_send.modelV2, v_ego, last_curvature)
+      if return_curvature is None:
+        # KOVA kova_lcsettle_1204 (B): after crossing, to the centre of the new lane when the model goes on toward the next
+        # lane (AutoLaneChange.settle_curvature, None otherwise); sent and kept in prev_action like the return
+        return_curvature = ALC.settle_curvature(modelv2_send.modelV2, v_ego, last_curvature)
       if return_curvature is not None:
         modelv2_send.modelV2.action.desiredCurvature = return_curvature
         prev_action = log.ModelDataV2.Action(desiredCurvature=return_curvature, desiredAcceleration=action.desiredAcceleration,

@@ -30,7 +30,8 @@ kova_lanemode2_1202 counted 576 curve and 6,469 centre line side frames of it.
 
 KOVA conditions on top (LaneCentering): steering active (carControl.latActive; always-on steering without cruise the
 same), no driver steering (and 1 s after), no turn signal of the driver (also while a lane change waits), no lane change
-in progress or by the automatic lane change, no return after a cancelled lane change (AutoLaneChange.returning), no
+in progress or by the automatic lane change, no return after a cancelled lane change (AutoLaneChange.returning) or settle
+into the new lane after a crossing (AutoLaneChange.settling, kova_lcsettle_1204), no
 navigation turn signal (modelV2.meta.kovaTurnSignal), no turn or lane change desire of the model (carrot: desireState
 1-4 summed at 0.2 or more), each of these 2 s after it ends. Without latActive it resets (carrot resets it outside laneless
 lateral control).
@@ -426,7 +427,8 @@ class LaneCentering:
       driver_blinker=bool(CS.leftBlinker or CS.rightBlinker),
       lane_change=lane_change_state != log.LaneChangeState.off,
       auto_lane_change=getattr(alc, "active_dir", log.LaneChangeDirection.none) != log.LaneChangeDirection.none,
-      returning=bool(getattr(alc, "returning", False)),
+      # kova_lcsettle_1204: the new-lane settle after a crossing steers the car like a return; it waits the same way
+      returning=bool(getattr(alc, "returning", False) or getattr(alc, "settling", False)),
       nav_turn_signal=meta.kovaTurnSignal != log.KovaTurnSignal.none,
       desire=float(sum(desire_state[1:5])) if len(desire_state) >= 5 else 0.,
       model_curvature=float(model.action.desiredCurvature),
