@@ -10,8 +10,10 @@ AutoGasCancelSpeed floor (janpoo 11/28: no 30 km/h minimum): a lead too close fo
 only when stopped (accelerator_start_allowed; the first start of engagement/auto_engage.py uses the same, janpoo
 11/30 09:01). A turn signal no longer keeps the accelerator press, its release or the first start from starting
 (kova_blinkerresume_1204, janpoo 12/04 20:46 "깜빡이가 켜져있을 때 제한 되는 조건만 우선 빼면"; carrot and kovapilot before
-did not start with it on); it still keeps the brake release from starting. With the turn signal on at the start the
-automatic lane change judges that signal as if it had just come on (kovapilot/lateral/auto_lane_change.py, 20:47).
+did not start with it on), nor the brake release, moving or standing (kova_brakeblinker_1204, janpoo 12/04 22:32
+"브레이크를 뗄 때도 깜빡이랑 상관없이 악셀과 동일하게 크루즈가 켜지는게 좋겠어", 22:40 A: standing too). With the turn
+signal on at the start the automatic lane change judges that signal as if it had just come on
+(kovapilot/lateral/auto_lane_change.py, 20:47).
 carrot's tap start (press shorter than 0.4 s) is covered by the press and the release. The accelerator never starts
 when it disengages (DisengageOnAccelerator).
 carrot waits 20 s after entering Drive; here the start waits only for comma to be ready after ignition (the end of
@@ -139,13 +141,16 @@ class PedalResume:
     v_kph = int(i.v_ego_cluster * 3.6 + 0.5)
     if accelerator:
       # the accelerator press or release, at any speed (no AutoGasCancelSpeed floor, janpoo 11/28), also with a turn
-      # signal on (kova_blinkerresume_1204); the turn signal still blocks the brake release below
-      # KOVA: 깜빡이를 켜도 악셀 밟기·떼기로 켜짐(브레이크 뗈에서는 그대로 켜지지 않음).
+      # signal on (kova_blinkerresume_1204); the brake release below too (kova_brakeblinker_1204)
+      # KOVA: 깜빡이를 켜도 악셀 밟기·떼기로 켜짐(브레이크 뗌도 같음).
       if i.disengage_on_accelerator:
         return False
       return accelerator_start_allowed(v_ego=i.v_ego, v_ego_cluster=i.v_ego_cluster, lead_distance=i.lead_distance,
                                        blinker=i.blinker)
-    if brake_released and not i.blinker:
+    if brake_released:
+      # also with a turn signal on, moving and standing (kova_brakeblinker_1204, janpoo 12/04 22:32 / 22:40 A; before
+      # it did not start with the turn signal on, as in carrot)
+      # KOVA: 깜빡이를 켜도 브레이크 뗌으로 켜짐(달릴 때·서 있을 때 모두, 나머지 조건은 그대로).
       if v_kph > AUTO_GAS_TOK_SPEED_KPH:
         return True
       if soft_hold:

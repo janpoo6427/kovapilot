@@ -65,7 +65,7 @@ def test_accelerator_press_and_release_start_with_the_turn_signal_on(kph):
 def test_runtime_accelerator_press_engages_with_the_turn_signal_on(monkeypatch, tmp_path, kph, side):
   runtime = _canfd_runtime(monkeypatch, tmp_path)
   _gas_override_events(runtime)
-  _disengaged_by_brake_without_start(runtime)  # the brake release with the turn signal on: no start (unchanged)
+  _disengaged_by_brake_without_start(runtime)  # the brake release with the wheel at 75 degrees: no start
   runtime.cs.vEgo = runtime.cs.vEgoCluster = kph * KPH
   setattr(runtime.cs, f"{side}Blinker", True)
   runtime.cs.gasPressed = True
@@ -99,19 +99,22 @@ def test_first_start_standing_with_the_turn_signal_on_as_without_it(monkeypatch,
 
 @pytest.mark.parametrize("kph", [15, 50, 100])
 def test_brake_release_with_the_turn_signal_on_still_does_not_start(kph):
+  # Intent changed (kova_brakeblinker_1204, janpoo 12/04 22:32 / 22:40 A): the brake release starts with the turn signal
+  # on as well, moving and standing (before: no start with it)
   v = {"v_ego": kph * KPH, "v_ego_cluster": kph * KPH}
   assert Driver(**v).brake_tap()
-  assert not Driver(**v, blinker=True).brake_tap()
-  # standing behind a close lead and the soft hold (brake held in Drive over 0.6 s): no start with the turn signal either
+  assert Driver(**v, blinker=True).brake_tap()
+  # standing behind a close lead and the soft hold (brake held in Drive over 0.6 s): with the turn signal too
   standing = {"v_ego": 0.0, "v_ego_cluster": 0.0, "lead_distance": 12.0}
   assert Driver(**standing).brake_tap()
-  assert not Driver(**standing, blinker=True).brake_tap()
+  assert Driver(**standing, blinker=True).brake_tap()
   driver = Driver(v_ego=0.0, v_ego_cluster=0.0, blinker=True)
   assert not any(driver.hold(80, brake_pressed=True))
-  assert not driver.step()
+  assert driver.step()
 
 
 def test_runtime_brake_release_with_the_turn_signal_on_still_does_not_start(monkeypatch, tmp_path):
+  # Intent changed (kova_brakeblinker_1204): the brake release with the turn signal on engages (before: no start)
   runtime = _canfd_runtime(monkeypatch, tmp_path)
   _disengaged_by_brake_without_start(runtime)
   runtime.cs.rightBlinker = True
@@ -119,7 +122,7 @@ def test_runtime_brake_release_with_the_turn_signal_on_still_does_not_start(monk
   assert not runtime.step()
   runtime.cs.brakePressed = False
   for _ in range(10):
-    assert not runtime.step()
+    assert runtime.step()
 
 
 def test_accelerator_start_allowed_with_the_turn_signal_is_the_base_without_it():
@@ -143,13 +146,14 @@ def _pedal_outcome(blinker, *, cancel=False, both=False, **values):
   out.append(any(driver.hold(49, gas_pressed=True)))
   out.append(driver.step())  # the release
   out.append(any(driver.hold(30)))
-  out.append(driver.brake_tap())  # the brake release afterwards (the turn signal still blocks it)
+  out.append(driver.brake_tap())  # the brake release afterwards (kova_brakeblinker_1204: the turn signal no longer blocks it)
   return out
 
 
 def test_condition_table_with_the_turn_signal_on_equals_the_base_without_it():
   # every other start condition, at the accelerator moments: with the turn signal on the result equals the turn signal off
-  # (= the base function without it); the brake release with the turn signal on never starts (unchanged)
+  # (= the base function without it); the brake release afterwards too (Intent changed, kova_brakeblinker_1204: before,
+  # the brake release with the turn signal on never started)
   table = {"combos": 0, "accelerator_starts": 0}
   for lead, kph, angle, hold, doa, cruise, driving, ready, cancel, both in itertools.product(
       (0.0, 2.0, 30.0), (0, 15, 50, 100), (0.0, 70.0), (False, True), (False, True), (True, False), (True, False),
@@ -158,8 +162,7 @@ def test_condition_table_with_the_turn_signal_on_equals_the_base_without_it():
               "disengage_on_accelerator": doa, "cruise_available": cruise, "driving": driving, "comma_ready": ready}
     on = _pedal_outcome(True, cancel=cancel, both=both, **values)
     off = _pedal_outcome(False, cancel=cancel, both=both, **values)
-    assert on[:-1] == off[:-1], (values, cancel, both)
-    assert not on[-1], (values, cancel, both)
+    assert on == off, (values, cancel, both)
     table["combos"] += 1
     table["accelerator_starts"] += any(on[:-1])
   assert table["combos"] == 3 * 4 * 2 ** 8 and 0 < table["accelerator_starts"] < table["combos"]
@@ -190,7 +193,7 @@ class World:
     self.pr = PedalResume() if pedal else None
     self.cs = SimpleNamespace(vEgo=kph * KPH, vEgoCluster=kph * KPH, aEgo=0.0, leftBlinker=False, rightBlinker=False,
                               steeringPressed=False, steeringTorque=0.0, leftBlindspot=False, rightBlindspot=False,
-                              blindspotFresh=True, brakePressed=False, gasPressed=False,
+                              blindspotFresh=True, brakePressed=False, gasPressed=False, steeringAngleDeg=0.0,
                               cruiseState=SimpleNamespace(available=True))
     self.cc = SimpleNamespace(enabled=engaged, latActive=True)
     self.lat_waiting = lat_waiting
@@ -213,7 +216,7 @@ class World:
           start = self.pr.update(PedalResumeInputs(
             now_ns=self.now, enabled=self.cc.enabled, driving=True, cruise_available=self.cs.cruiseState.available,
             brake_pressed=self.cs.brakePressed, gas_pressed=self.cs.gasPressed, v_ego=self.cs.vEgo,
-            v_ego_cluster=self.cs.vEgoCluster, a_ego=self.cs.aEgo, steering_angle_deg=0.0,
+            v_ego_cluster=self.cs.vEgoCluster, a_ego=self.cs.aEgo, steering_angle_deg=self.cs.steeringAngleDeg,
             blinker=self.cs.leftBlinker or self.cs.rightBlinker, hold=False, cancel_pressed=False,
             set_resume_released=False, lead_distance=0.0, disengage_on_accelerator=False, authority=True, entry_ok=True))
           if self.cs.brakePressed:
@@ -337,8 +340,13 @@ def test_waiting_with_the_signal_on_then_the_accelerator_starts_after_the_delay(
   if before == "brake":
     w.brake()
     assert not w.cc.enabled
-    w.seconds(1.0)
-    assert not w.cc.enabled  # the brake release with the turn signal on: no start (unchanged)
+    # the brake release with the wheel at 75 degrees: no start (kova_brakeblinker_1204: before, the turn signal on kept
+    # it from starting; it no longer does)
+    w.cs.steeringAngleDeg = 75.0
+    w.step()
+    w.cs.steeringAngleDeg = 0.0
+    w.seconds(1.0 - DT_MDL)
+    assert not w.cc.enabled
   else:
     w.cc.enabled = False
     w.seconds(0.5)
@@ -465,9 +473,13 @@ def test_lane_change_ended_before_crossing_is_judged_again(lat_waiting):
   w.brake()  # cancels before crossing and disengages
   assert w.alc.returning and not w.cc.enabled and not w.alc.blinker_crossed
   w.lane_change_prob = 0.0
+  # the brake release with the wheel at 75 degrees does not start (kova_brakeblinker_1204: before, the turn signal on
+  # kept it from starting; it no longer does)
+  w.cs.steeringAngleDeg = 75.0
   for offset in (-0.4, -0.2, 0.0):
     w.offset = offset
     w.step()
+    w.cs.steeringAngleDeg = 0.0
   w.seconds(2.0)
   assert not w.alc.returning
   m = w.mark()

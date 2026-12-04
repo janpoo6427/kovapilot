@@ -109,15 +109,18 @@ def test_accelerator_tap_starts_at_the_press():
   {"cruise_available": False}, {"enabled": True},
 ])
 def test_blocks(block):
-  assert not Driver(**block).brake_tap()
   if block == {"blinker": True}:
-    # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46): the turn signal blocks the brake release only; the
-    # accelerator press and its release start (before: gas_release below, no start at either)
+    # Intent changed (kova_brakeblinker_1204, janpoo 12/04 22:32 "브레이크를 뗄 때도 깜빡이랑 상관없이 악셀과 동일하게"): the
+    # turn signal no longer blocks the brake release either (before: no start)
+    assert Driver(**block).brake_tap()
+    # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46): the accelerator press and its release start (before:
+    # gas_release below, no start at either)
     driver = Driver(**block, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6)
     assert driver.gas_press()
     assert not any(driver.hold(99, gas_pressed=True))
     assert driver.step()
     return
+  assert not Driver(**block).brake_tap()
   assert not Driver(**block, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6).gas_release()
 
 
@@ -307,10 +310,11 @@ def _gas_override_events(runtime):
 
 def _disengaged_by_brake_without_start(runtime):
   _main_and_brake(runtime)
-  # the brake is released with a turn signal on, so the brake release does not start
-  runtime.cs.leftBlinker = True
+  # the brake is released with the wheel at 75 degrees, so the brake release does not start (kova_brakeblinker_1204:
+  # before, a turn signal on kept it from starting; it no longer does)
+  runtime.cs.steeringAngleDeg = 75.0
   assert not runtime.step()
-  runtime.cs.leftBlinker = False
+  runtime.cs.steeringAngleDeg = 0.0
   for _ in range(5):
     assert not runtime.step()
 
