@@ -54,6 +54,7 @@ def main() -> None:
   from openpilot.kovapilot.gateway.camera import CameraSignaling
   from openpilot.kovapilot.gateway.device_restart import REBOOT_KEY, DeviceRestart, restart_allowed
   from openpilot.kovapilot.gateway.git_maintenance import GitRepository
+  from openpilot.kovapilot.gateway.lab_access import LabAccess
   from openpilot.kovapilot.gateway.lan import LOOPBACK_GUARD_KEY, TAILNET_KEY, TAILNET_PORT, WIFI_INTERFACE, load_lan_config, serve_lan
   from openpilot.kovapilot.gateway.native_longitudinal import NativeLongitudinal, vehicle_capability, vehicle_dependency_conditions
   from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, show_pairing_code
@@ -143,6 +144,8 @@ def main() -> None:
                           lambda: device_state_params.put_bool(REBOOT_KEY, True, block=True)),
     owner_pairing=owner_pairing, vehicle_info=vehicle_info, auto_update=auto_update, models=models,
     session_car_params=session_car_params,
+    # KovaLink's lab access key (kova_labkey_1204): the same condition as the VPN registration below
+    lab_access=LabAccess(Params(), parked_or_offroad),
   )
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")

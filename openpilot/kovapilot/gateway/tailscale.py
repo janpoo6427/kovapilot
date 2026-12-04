@@ -56,6 +56,10 @@ class Tailscale:
     self.login: asyncio.Task | None = None
     self.lock = asyncio.Lock()
     self.current: dict = {"state": "notInstalled"}
+    # Self.DNSName (without its final dot) and the VPN IPv4 of the last `tailscale status --json`, for KovaLink's lab
+    # access (kova_labkey_1204, lab_view); None when that status had none
+    self.dns_name: str | None = None
+    self.ipv4: str | None = None
 
   def installed(self) -> bool:
     try:
@@ -107,6 +111,7 @@ class Tailscale:
       status = json.loads(raw) if raw is not None else {}
     except ValueError:
       status = {}
+    self._keep_address(status)
     state = status.get("BackendState")
     if state == "Running":
       # The phone connects to the comma's VPN IP; no MagicDNS or HTTPS.
@@ -130,6 +135,21 @@ class Tailscale:
         self.current = {"state": "stopped" if state == "Stopped" else "needsLogin"}
     else:
       self.current = {"state": "starting" if self.login is None or self.login.done() else "authorizing"}
+
+  def _keep_address(self, status) -> None:
+    me = status.get("Self") if isinstance(status, dict) else None
+    if not isinstance(me, dict):
+      self.dns_name = self.ipv4 = None
+      return
+    name = me.get("DNSName")
+    self.dns_name = ((name[:-1] if name.endswith(".") else name) or None) if isinstance(name, str) else None
+    # the address _tailnet_ip picks (connected: the same as GET /v1/vpn host)
+    self.ipv4 = self._tailnet_ip(status) if isinstance(me.get("TailscaleIPs"), list) else None
+
+  def lab_view(self) -> dict:
+    """Read only, for GET /v1/lab-access (kova_labkey_1204): the state of GET /v1/vpn, and the DNS name and VPN IPv4
+    that _refresh kept from its last status (no command of its own)."""
+    return {"state": self.current["state"], "dnsName": self.dns_name, "ipv4": self.ipv4}
 
   async def _install(self) -> None:
     """One automatic install attempt when it is due. The lock is not held:
@@ -284,6 +304,11 @@ class Tailscale:
     return connection_from_process(daemon.pid, local, peer)
 
   def attach(self, app: web.Application) -> None:
+    app[TAILSCALE_KEY] = self
     app.cleanup_ctx.append(self.lifecycle)
     app.router.add_get("/v1/vpn", self.manage, allow_head=False)
     app.router.add_post(r"/v1/vpn/{action:connect|stop|disconnect}", self.manage)
+
+
+# The VPN of this Gateway (set by attach): GET /v1/lab-access reads its lab_view; a Gateway without one shows null.
+TAILSCALE_KEY = web.AppKey("tailscale", Tailscale)

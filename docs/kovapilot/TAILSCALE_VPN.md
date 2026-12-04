@@ -30,3 +30,4 @@
 - 평문 내부 API(`127.0.0.1:8082`)는 연결의 상대편 소켓이 실행 중인 tailscaled 것이면(`/proc/net/tcp*`의 inode와 `/proc/<pid>/fd`로 확인, 모르면 거절) 403으로 막는다. tailnet 기기가 토큰 없이 내부 API에 닿지 못하게 하려는 것이다.
 - 켜기·끄기: 부팅하면 로그인돼 있는 한 알아서 켠다(`Stopped`이면 `up`). 소유자가 앱에서 끄거나(`POST /v1/vpn/stop` → `tailscale down`) 콤마 화면에서 사용자가 지금 쓰는 Wi-Fi를 잊거나 다른 Wi-Fi로 바꾸거나 테더링을 켜면(`system/ui/lib/wifi_manager.py` → `/dev/shm/kova_vpn_network_cut`) 끄고 `/dev/shm/kova_vpn_off`를 남긴다. 그 동안은 네트워크가 돌아와도 꺼진 채(`stopped`)이고, 앱의 'VPN 켜기'(`connect`)나 재부팅(`/dev/shm` 비워짐) 때 다시 켠다. 핫스팟·공유기가 꺼지는 것은 신호 끊김과 구분되지 않아 끄지 않는다.
 - 카메라(WebRTC)는 userspace Tailscale에서 콤마가 tailnet으로 UDP를 보내지 못해 VPN으로는 안 될 수 있다(미확인).
+- 링크 실험실 접속 키(`GET /v1/lab-access`·`POST /v1/lab-access/install`, kova_labkey_1204)는 VPN에서도 같은 소유자 토큰으로 쓴다. 응답의 `tailscale`(`state`·`dnsName`·`ipv4`)은 위 상태와 마지막 `tailscale status --json`에서 읽는다(새 명령 없음). 자세한 것은 [KovaLink Gateway](KOVALINK_GATEWAY.md)의 'Lab access key' 절.
