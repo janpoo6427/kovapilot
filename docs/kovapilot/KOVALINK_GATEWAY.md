@@ -162,6 +162,74 @@ judgement and text as the setting, or the guides of its hidden values (for
 example the lane change 'Automatic' on a car without a blind-spot monitor);
 `null` when nothing hides it.
 
+## Lab access key (kova_labkey_1204)
+
+KovaLink shows a key button next to its VPN item. It adds kovapilot's lab
+public key to the comma's SSH keys and shows the comma's host name to copy
+(janpoo6427 2026-12-04). kovapilot carries the key in
+`openpilot/kovapilot/config/lab_access_key.pub` (one line, a release may
+change it). The comma's sshd reads the stock `GithubSshKeys` param
+(`/data/params/d/GithubSshKeys`) as the `comma` user's authorized keys.
+
+- Both routes need the owner token, `Authorization: Bearer <owner token>`, on
+  Wi-Fi (HTTPS) and over the VPN. No request gets through without it, the
+  plain loopback API included: 401 `authentication_required`.
+- `GET /v1/lab-access` only reads, at any vehicle state.
+- `POST /v1/lab-access/install` takes no body (a body is not read). It works
+  offroad or stopped in Park with openpilot disengaged, the condition of the
+  VPN registration; otherwise 409 `lab_access_offroad`. It removes each line
+  whose key (type word and base64 key data) is listed in
+  `lab_access_keys_retired.pub`, appends the current key line when no line
+  holds that key (after a `\n` when the file does not end with one), saves the
+  result with one `Params.put` and reads it back. Every other byte stays: the
+  other keys (a key with the same comment too), options, comments, line ends,
+  order and lines that cannot be read as a key. A line is never picked by its
+  comment. With the key already there it writes nothing and answers
+  `added: false`. With `SshEnabled` off it turns SSH on after the key is saved,
+  never after a failed save.
+- 503 `lab_access_unavailable`: kovapilot's key files are missing or wrong,
+  or the comma's keys cannot be read, saved or read back the same.
+- Nothing adds the key by itself (no boot, start or timer). When the settings
+  screen fetches the GitHub keys again or removes them, the key stays
+  `missing` until the owner installs it again.
+
+Both answer 200 with `Cache-Control: no-store`:
+
+```json
+{"key": {"state": "installed", "comment": "openclaw-kova-device", "fingerprint": "SHA256:U58bSa6oK3EGyBts1ipHk8ZOxgBP8EbGvea0+mX8uXA"},
+ "ssh": {"enabled": true, "user": "comma", "willEnable": false},
+ "hostname": "comma-1a2b3c4d",
+ "tailscale": {"state": "connected", "dnsName": "comma-1a2b3c4d.tail1234.ts.net", "ipv4": "100.101.102.103"},
+ "canChange": true,
+ "changed": {"added": true, "replaced": 0, "sshEnabled": false}}
+```
+
+- `key.state`: `installed` (the current key and no retired key), `missing`
+  (neither) or `outdated` (a retired key is still there, with or without the
+  current key; install replaces it). After an install the Gateway reads the
+  keys again and answers 200 only when they are `installed`, else 503.
+- `key.comment`: the comment of kovapilot's key line (`openclaw-kova-device`).
+  `key.fingerprint`: `SHA256:` and the base64 SHA-256 of the key data without
+  `=`, as `ssh-keygen -lf` prints it.
+- `ssh.enabled`: `SshEnabled`; `ssh.user`: `comma`; `ssh.willEnable`: not
+  `enabled` (install turns SSH on).
+- `hostname`: the comma's host name (`socket.gethostname()`), `null` when it
+  cannot be read or is empty.
+- `tailscale`: `null` on a Gateway without the VPN. Else `state` as in
+  `GET /v1/vpn`, `dnsName` the `Self.DNSName` of the last
+  `tailscale status --json` without its final dot (`null` when empty) and
+  `ipv4` the VPN IPv4 of the same status (`null` when none).
+- `canChange`: the install condition above.
+- `changed`, install only: `added` (the key line was appended this time),
+  `replaced` (retired key lines removed this time) and `sshEnabled` (SSH was
+  turned on this time).
+
+To change the key in a release, move the old line of `lab_access_key.pub` to
+`lab_access_keys_retired.pub` (one key line each, as it was) and put the new
+key line in `lab_access_key.pub`. The next install on each comma replaces the
+old line; until then `key.state` is `outdated`. The current key must not be
+listed as retired (the tests check both files).
+
 ## Optional bearer authentication
 
 On a comma running this branch, switch the vehicle off and open an interactive
@@ -255,6 +323,8 @@ uv run --no-project --with pip python -m pip download --require-hashes \
 | `POST /v1/git/switch`, `POST /v1/git/reset` | Operation-specific preview aliases |
 | `POST /v1/git/apply` | Change the checkout in place to a reviewed branch or commit, at any vehicle state |
 | `POST /v1/device/restart` | Ask manager to reboot the device, at any time |
+| `GET /v1/lab-access` | Owner token: lab access key state, SSH, host name and VPN address (read only) |
+| `POST /v1/lab-access/install` | Owner token, offroad or in Park: add kovapilot's lab access key to the comma's SSH keys and turn SSH on |
 
 Telemetry frames include `schemaVersion: 2`, `monotonicTimeNanos` and
 `speedMps`. The frame can also include gear, turn signals, brake status,

@@ -29,11 +29,13 @@ from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_SETTING_K
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
 from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitMutationDisabled, GitPlanChanged, GitRepository
+from openpilot.kovapilot.gateway.lab_access import LabAccess, LabAccessBlocked, LabAccessUnavailable
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
 from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
 from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, evaluate_dependencies
+from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY
 
 
 API_SCHEMA_VERSION = 1
@@ -60,6 +62,8 @@ RESTART_KEY = web.AppKey("restart", DeviceRestart)
 OWNER_PAIRING_KEY = web.AppKey("owner_pairing", OwnerPairing)
 VEHICLE_INFO_KEY = web.AppKey("vehicle_info", Callable[[], dict])
 AUTO_UPDATE_KEY = web.AppKey("auto_update", AutoUpdate)
+# KovaLink's lab access key (gateway/lab_access.py, kova_labkey_1204)
+LAB_ACCESS_KEY = web.AppKey("lab_access", LabAccess)
 
 
 class OffroadProvider(Protocol):
@@ -543,6 +547,42 @@ async def device_restart(request):
   return web.json_response({"restarting": True}, status=202)
 
 
+def _lab_access(request) -> LabAccess | web.Response:
+  # kova_labkey_1204: the owner token on every request, over Wi-Fi and the VPN alike. Unlike Git and restart
+  # (_git_authorized), no request gets through without it, the plain loopback API included.
+  if not _is_owner(request):
+    response = _error(401, "authentication_required", "the owner token is required")
+    response.headers["WWW-Authenticate"] = "Bearer"
+    return response
+  lab = request.app.get(LAB_ACCESS_KEY)
+  return lab if lab is not None else _error(503, "lab_access_unavailable", "lab access is unavailable")
+
+
+async def lab_access_status(request):
+  lab = _lab_access(request)
+  if isinstance(lab, web.Response):
+    return lab
+  try:
+    body = await lab.status(request.app.get(TAILSCALE_KEY))
+  except LabAccessUnavailable as exc:
+    return _error(503, "lab_access_unavailable", str(exc))
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
+
+
+async def lab_access_install(request):
+  # no request body is read
+  lab = _lab_access(request)
+  if isinstance(lab, web.Response):
+    return lab
+  try:
+    body = await lab.install(request.app.get(TAILSCALE_KEY))
+  except LabAccessBlocked:
+    return _error(409, "lab_access_offroad", "turn the vehicle off or stop in Park with openpilot disengaged")
+  except LabAccessUnavailable as exc:
+    return _error(503, "lab_access_unavailable", str(exc))
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
+
+
 def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, parked_provider: Callable[[], bool] | None = None,
                applied_cruise_provider: Callable[[], int | None] | None = None,
                applied_curve_provider: Callable[[], int | str | None] | None = None,
@@ -551,7 +591,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
                telemetry=None, camera=None, git=None, lan_access=None, native_longitudinal=None,
                restart=None, owner_pairing=None, vehicle_info=None, auto_update=None, models=None,
                car_params: Callable[[], bytes | None] | None = None,
-               session_car_params: apply_states.SessionCarParams | None = None) -> web.Application:
+               session_car_params: apply_states.SessionCarParams | None = None,
+               lab_access: LabAccess | None = None) -> web.Application:
   app = web.Application(client_max_size=MAX_REQUEST_BYTES, middlewares=[local_client])
   app[KOVA_PARAMS_STORE_KEY] = store
   app[OFFROAD_PROVIDER_KEY] = offroad_provider
@@ -591,6 +632,8 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
     app[VEHICLE_INFO_KEY] = vehicle_info
   if auto_update is not None:
     app[AUTO_UPDATE_KEY] = auto_update
+  if lab_access is not None:
+    app[LAB_ACCESS_KEY] = lab_access
   app.on_shutdown.append(close_sockets)
   app.router.add_get("/v1/health", health)
   app.router.add_get("/v1/kova-params", get_kova_params)
@@ -604,6 +647,9 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
   app.router.add_post("/v1/device/restart", device_restart)
   app.router.add_post("/v1/owner/pair", owner_pair)
   app.router.add_post("/v1/owner/confirm", owner_confirm)
+  # KovaLink's lab access key (kova_labkey_1204): read, and add on the owner's request only
+  app.router.add_get("/v1/lab-access", lab_access_status, allow_head=False)
+  app.router.add_post("/v1/lab-access/install", lab_access_install)
   if models is not None:
     # eGPU model choice for the next ignition (kova_modelsel_impl_1202, gateway/models_api.py)
     from openpilot.kovapilot.gateway.models_api import attach as attach_models
