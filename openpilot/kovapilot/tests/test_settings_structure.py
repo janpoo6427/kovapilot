@@ -388,11 +388,12 @@ def test_t9_kova_params_md_has_every_setting_and_no_retired_key_as_current():
                                              "옛", "내린")), line
   lane = BY_KEY["steering.lane_change_mode"]
   # the blind-spot clear time the description shows is the code's (2.0 s with and without radar)
-  assert "blind-spot monitor on that side has been clear for 2 s" in lane["description"]["en"]
-  assert "후측방 경고(BSM)가 2초 동안 없고" in lane["description"]["ko"]
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s (the description and the code)
+  assert "blind-spot monitor on that side has been clear for 3 s" in lane["description"]["en"]
+  assert "후측방 경고(BSM)가 3초 동안 없고" in lane["description"]["ko"]
   assert "clear for 1 s" not in lane["description"]["en"] and "1초(레이더" not in lane["description"]["ko"]
   from openpilot.kovapilot.lateral.auto_lane_change import BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR
-  assert BLINDSPOT_CLEAR_TIME == BLINDSPOT_CLEAR_TIME_NO_RADAR == 2.0
+  assert BLINDSPOT_CLEAR_TIME == BLINDSPOT_CLEAR_TIME_NO_RADAR == 3.0
 
 
 # ---- T10 a renamed key moves its saved value ------------------------------------------------------------------------

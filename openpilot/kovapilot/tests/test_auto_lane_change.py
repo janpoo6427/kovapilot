@@ -287,12 +287,14 @@ def test_blindspot_blocks_then_waits_two_seconds():
   assert d.dh.lane_change_state == LCS.preLaneChange
   assert d.alc.state == AutoState.waiting
   d.seconds(0.2)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s: 2.1 s after the warning it still waits
+  assert d.dh.lane_change_state == LCS.preLaneChange
 
 
 def test_no_radar_blindspot_waits_two_seconds():
   # cars without radar data (janpoo 2026-11-28 17:18): 2 s; with radar data 2 s too since 2026-11-29 (carrot)
-  assert (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR) == (2.0, 2.0)
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s with and without radar data
+  assert (BLINDSPOT_CLEAR_TIME, BLINDSPOT_CLEAR_TIME_NO_RADAR) == (3.0, 3.0)
   d = Drive(radar=False)
   d.cs.leftBlindspot = True
   d.blinker("left")
@@ -301,7 +303,7 @@ def test_no_radar_blindspot_waits_two_seconds():
   d.seconds(1.9)
   assert d.dh.lane_change_state == LCS.preLaneChange and d.alc.state == AutoState.waiting
   d.seconds(0.2)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  assert d.dh.lane_change_state == LCS.preLaneChange
 
 
 def test_no_radar_nudge_waits_two_seconds():
@@ -314,7 +316,8 @@ def test_no_radar_nudge_waits_two_seconds():
   d.seconds(1.9)
   assert d.dh.lane_change_state == LCS.preLaneChange and d.alc.state == AutoState.waiting
   d.seconds(0.2)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s: 2.1 s after the warning the nudge still waits
+  assert d.dh.lane_change_state == LCS.preLaneChange
 
 
 def test_no_radar_wait_runs_with_the_start_delay():

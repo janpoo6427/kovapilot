@@ -91,7 +91,8 @@ def test_real_lane_change_checks():
     d.seconds(0.5)
     assert not lane_change_available(d.alc, d.cs, LCD.left), mode  # the blind spot must have been clear for a while
     d.seconds(2.0)
-    assert lane_change_available(d.alc, d.cs, LCD.left), mode
+    # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s: 2.5 s after the warning it is not yet available
+    assert not lane_change_available(d.alc, d.cs, LCD.left), mode
     d.left_lane = False  # no lane on the left
     d.seconds(1.0)
     assert not lane_change_available(d.alc, d.cs, LCD.left), mode

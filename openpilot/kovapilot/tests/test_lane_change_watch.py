@@ -38,7 +38,8 @@ def nudge_start(d, side="left"):
 
 
 def test_constants():
-  assert BLINDSPOT_CLEAR_TIME == 2.0
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s
+  assert BLINDSPOT_CLEAR_TIME == 3.0
   assert DRIVER_PUSH_HOLD_TIME == pytest.approx(0.2)
 
 
@@ -267,7 +268,8 @@ def test_blindspot_flicker_restarts_the_two_seconds():
   d.seconds(1.9)
   assert d.dh.lane_change_state == LCS.preLaneChange
   d.seconds(0.2)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s: 2.1 s after the last warning it still waits
+  assert d.dh.lane_change_state == LCS.preLaneChange
 
 
 def test_scene_like_000007ab_18_waits_two_seconds():
@@ -286,7 +288,8 @@ def test_scene_like_000007ab_18_waits_two_seconds():
   d.seconds(1.9)
   assert d.dh.lane_change_state == LCS.preLaneChange
   d.seconds(0.15)
-  assert d.dh.lane_change_state == LCS.laneChangeStarting
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s: 2.05 s after the warning it still waits
+  assert d.dh.lane_change_state == LCS.preLaneChange
 
 
 def test_alc_api_unchanged_without_bsm_car():
