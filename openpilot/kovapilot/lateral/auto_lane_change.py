@@ -31,7 +31,8 @@ follow the personality) when
     only records it (modelV2.meta.kovaLaneCameraRelease); every other check here stays and R adds no block,
   * driver monitoring is off, or on and not warning,
   * the driver has not braked or steered the other way since the blinker came on, and this blinker has not already
-    started an automatic lane change (one automatic lane change per blinker).
+    started an automatic lane change (one automatic lane change per blinker) nor taken the car into the next lane
+    (by hand too; back in the original lane it is judged again, below).
 
 Vehicles without a blind-spot monitor keep the stock nudge in 1 and 2 (a radar object still blocks it, below). Before the
 car has crossed into the new lane, a blind-spot warning or a radar object on the target side, braking, steering the other
@@ -54,6 +55,16 @@ One lane per turn signal (janpoo 2026-11-30 21:13 1A, DesireHelper): when a lane
 for the nudge and the automatic start alike (before: DesireHelper went straight back to preLaneChange and a held stalk
 changed lanes again; 2026-11-30 drive 000007ba segment 11, 676-703 s).
 
+Crossed with the signal on (kova_crossblinker_1204, janpoo 2026-12-04 22:32 'A', plan 22:40): a signal that has taken
+the car into the next lane while it waits in preLaneChange (the driver crossing by hand while a side car or the start
+delay holds the automatic start: blinker_crossed, watch_blinker_crossing) starts no automatic lane change any more
+(block_reason 'used', engaged as well as on engaging), so the car does not go on into the lane after it (before: on
+keeping the signal on, about 2 s after the blind-spot warning went off the automatic start took the car one lane more).
+The nudge that way is unchanged (the driver asks for it), and so are the signal off and on again (a new signal) and an
+automatic lane change the signal has already started (used). Back in the original lane (the same two signs the other
+way: no model relabelling towards the signal side left and the car centre CROSSED_PAST inside that line again) the
+signal is judged again: blinker_crossed clears, used does not.
+
 Engaging with the turn signal on (kova_blinkerresume_1204, janpoo 2026-12-04 20:47 "깜빡이를 켜둔 상태에서 다시 악셀을
 밟아 크루즈가 켜지면 자동 차선 변경조건를 확인하고 변경 가능하다면 진입", decision 2 A at 21:02; pedal_resume no longer keeps the
 accelerator from starting with the signal on): on cars whose lane changes are judged (1 and 2 with a blind-spot
@@ -65,7 +76,8 @@ LANE_CHANGE_SPEED_MIN otherwise; below it this signal changes no lane, also when
 off and on again is a new one). A signal whose lane change has crossed into the next lane (automatic, nudge or by hand:
 track_crossing, or the model relabelling the lines towards it or the car centre CROSSED_PAST over that line,
 watch_blinker_crossing) changes no lane again then (used stays); one that started and ended before crossing (cancel,
-return) is judged again. Braking or steering the other way after engaging cancels as before; during a lane change,
+return), or that came back into the original lane before engaging (kova_crossblinker_1204), is judged again. Braking or
+steering the other way after engaging cancels as before; during a lane change,
 disengaging, the MAIN off, the setting 0, cars without the judged lane change and engaging without a turn signal are
 unchanged. The side-lane checks, the driver monitoring, the outermost lane and the setting 1 nudge are as above.
 
@@ -923,7 +935,10 @@ class AutoLaneChange:
     self.used = False  # this blinker started an automatic lane change
     self.cancelled = False  # braking or opposite steering since this blinker came on
     # kova_blinkerresume_1204: engaging with the turn signal on renews it (module docstring)
-    self.blinker_crossed = False  # this blinker's lane change crossed into the next lane (also by hand)
+    # this blinker's lane change crossed into the next lane (also by hand); kova_crossblinker_1204: the automatic start
+    # reads it as well and back in the original lane it clears (watch_blinker_crossing)
+    self.blinker_crossed = False
+    self.blinker_relabels = 0  # kova_crossblinker_1204: net model relabels towards this blinker's side since it came on
     self.blinker_prev_offset: float | None = None  # lane_centre_offset of the last frame with this blinker on
     self.renewed = False  # engaged this frame with this blinker on (DesireHelper: the signal coming on)
     self.reason = ""
@@ -1032,7 +1047,7 @@ class AutoLaneChange:
     new_blinker = one_blinker and direction != self.blinker_dir  # the turn signal on again (kova_lcsettle_1204)
     if not one_blinker or direction != self.blinker_dir:
       self.blinker_frames, self.used, self.cancelled = 0, False, False
-      self.blinker_crossed, self.blinker_prev_offset = False, None
+      self.blinker_crossed, self.blinker_prev_offset, self.blinker_relabels = False, None, 0
     self.blinker_dir = direction
     # kova_blinkerresume_1204 (janpoo 12/04 20:47, decision 2 A): engaging (carControl.enabled false -> true, by the
     # accelerator, SET / RES or the first start) with this blinker on renews it as the signal coming on: the start delay
@@ -1078,18 +1093,30 @@ class AutoLaneChange:
   def watch_blinker_crossing(self, model) -> None:
     """kova_blinkerresume_1204: this blinker's lane change crossed into the next lane, also one by hand that openpilot
     does not follow: the model relabelled the lines towards the blinker side (CROSSED_JUMP) or the car centre is
-    CROSSED_PAST over the line on that side (the signs of track_crossing). Only the renew on engaging reads it."""
+    CROSSED_PAST over the line on that side (the signs of track_crossing). The renew on engaging and
+    (kova_crossblinker_1204) the automatic start (block_reason) read it. Back in the original lane it clears, by the
+    same two signs the other way: the relabels towards the blinker side are undone (blinker_relabels, relabels the
+    other way count back) and the car centre is CROSSED_PAST inside the blinker-side line of the model's current lane."""
     if getattr(model, "laneLines", None) is None:
       return
     offset = lane_centre_offset(model)
     if offset is None:
       return
     towards = -1.0 if self.blinker_dir == LaneChangeDirection.left else 1.0  # blinker side, right positive
-    jumped = self.blinker_prev_offset is not None and (offset - self.blinker_prev_offset) * towards > CROSSED_JUMP
+    step = None if self.blinker_prev_offset is None else (offset - self.blinker_prev_offset) * towards
+    jumped = step is not None and step > CROSSED_JUMP
+    if jumped:
+      self.blinker_relabels += 1
+    elif step is not None and step < -CROSSED_JUMP:
+      self.blinker_relabels -= 1
     line = model.laneLines[2 if towards > 0 else 1]
-    past = len(line.y) > 0 and float(line.y[0]) * towards < -CROSSED_PAST
+    inside = float(line.y[0]) * towards if len(line.y) > 0 else None  # m from the car centre in to that line
+    past = inside is not None and inside < -CROSSED_PAST
     if jumped or past:
       self.blinker_crossed = True
+    elif self.blinker_relabels <= 0 and inside is not None and inside > CROSSED_PAST:
+      # KOVA kova_crossblinker_1204: 넘었던 선 안쪽(원래 차로)으로 돌아오면 그 깜빡이로 다시 판단.
+      self.blinker_crossed = False
     self.blinker_prev_offset = offset
 
   def opposite_steer_held(self) -> bool:
@@ -1205,7 +1232,10 @@ class AutoLaneChange:
       return "not_engaged"
     if direction == LaneChangeDirection.none or direction != self.blinker_dir:
       return "no_blinker"
-    if self.used:
+    if self.used or self.blinker_crossed:
+      # kova_crossblinker_1204 (janpoo 2026-12-04 22:32 'A'): a signal that has taken the car into the next lane (also
+      # by hand while waiting here) starts no automatic lane change; the nudge does not come here
+      # KOVA: 켜진 채 그 깜빡이로 옆 차로에 넘어갔으면(손 포함) 그 깜빡이로는 자동 시작 차단, 밀어서는 그대로.
       return "used"
     if self.cancelled:
       return "cancelled"
