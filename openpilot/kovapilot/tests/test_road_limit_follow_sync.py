@@ -15,16 +15,19 @@ KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다.
 숫자를 바꾸면 다음 새 제한까지 상한을 안 쓴다(붙잡음 0·굳는 상한 0). 2에서 운전자가 안 바꾸면 바탕과 프레임마다 같다.
 """
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from opendbc.car.structs import car
 
+from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 import openpilot.cereal.messaging as messaging
 from openpilot.kovapilot.bridges.road_limit_sync import SYNC_STATE_SERVICE, SYNC_STATE_TIMEOUT_NS, RoadLimitFollow
+from openpilot.kovapilot.config.personality_weights import cruise_accel_limits
 from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, RAISE_AND_LOWER, RAISE_ONLY, RoadLimitSync
-from openpilot.kovapilot.navigation.navcamd import NavCamera, camera_message
+from openpilot.kovapilot.navigation.navcamd import NavCamera, camera_message, navigation_message
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR
 from openpilot.kovapilot.tests.test_cap_over_set_speed import DELAY_S, KPH, RATIO, inputs, road_limit_runtime
 from openpilot.kovapilot.tests.test_free_road_raise import set_model
@@ -35,6 +38,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import A_SPEED_CAP_MI
 
 SEC = 1_000_000_000
 DT_NS = int(DT_MDL * 1e9)
+# the cruise deceleration with the personality 2칸 (standard, personality_weights.CRUISE_ACCEL_LIMITS, c973866df)
+CRUISE_DECEL_2 = cruise_accel_limits(log.LongitudinalPersonality.standard, 20.0)[0]
 
 
 # --- card: RoadLimitSync.follows and kovaRoadLimitSync ---------------------------------------------------------------------
@@ -112,6 +117,23 @@ def test_a_brake_resume_keeps_it_a_new_engagement_follows_again(monkeypatch):
   assert follows(drive)
 
 
+def navigation(limit_kph, source):
+  return messaging.log_from_bytes(navigation_message({"source": source, "selectedRoadLimitKph": limit_kph}).to_bytes()).kovaNavigation
+
+
+def test_the_same_limit_from_another_source_keeps_the_driver_number(monkeypatch):
+  # a source change only (the app on or off, navcamd road_limit_choice) with the same 50 is no new limit (janpoo 12/04 09:04)
+  drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
+  drive.press("accelCruise", speed_kph=50.0)
+  assert drive.set_kph == 51.0 and not follows(drive)
+  drive.limit = None  # kovaNavigation is sent here
+  for source in ("kovaNaviV2", "none", "kovaNaviLegacy", "kovaNaviV2"):
+    for _ in range(25):  # 5 s, every 0.2 s as navcamd
+      drive.car.road_limit_sync.receive(navigation(50, source), drive.now)
+      drive.run(0.2, speed_kph=51.0)
+    assert drive.set_kph == 51.0 and not follows(drive), source
+
+
 def test_card_sends_the_state_every_step(monkeypatch):
   drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
   sent = []
@@ -149,6 +171,15 @@ def test_plannerd_gives_the_cruise_speed_only_while_sync_2_follows():
     assert follow.cruise(20.0, SEC) is None, (mode, follows_limit)
 
 
+def test_plannerd_gates_only_the_road_limit_runtime():
+  # the speed camera and speed bump runtimes get the cruise speed as before (their caps and recovery unchanged)
+  src = (Path(__file__).resolve().parents[2] / "selfdrive" / "controls" / "plannerd.py").read_text()
+  assert "camera.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed)" in src
+  assert "bump.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, cruise_speed)" in src
+  assert "road_limit_cruise = road_limit_follow.cruise(cruise_speed, now_ns)" in src
+  assert "road_limit.speed_cap(sm.logMonoTime['modelV2'], sm['carState'].vEgo, road_limit_cruise)" in src
+
+
 # --- closed loop: card sync + plannerd gate + road limit runtime + planner ------------------------------------------------
 
 @dataclass
@@ -162,20 +193,21 @@ class Row:
   follows: bool
 
 
-def drive(*, mode, v0, number0, limit, seconds, gas=None, button=None, accel_sync=True, gate=True):
+def drive(*, mode, v0, number0, limit, seconds, gas=None, button=None, accel_sync=True, gate=True, profile=2):
   """Closed loop at 20 Hz as test_cap_over_set_speed.drive, plus card's road speed limit sync (RoadLimitSync on the cluster
   number at the model rate) and plannerd's RoadLimitFollow. limit(t): the stock navigation road limit (None: none);
   gas(t): the driver's acceleration while the accelerator is pressed (None: released; cruise speed None as in
   camera_cruise_speed, the planner reset as longControlState off); button(t): a number the driver sets with the buttons.
   With accel_sync the number follows the cluster speed while the accelerator is pressed above it. gate=False is the
-  behaviour before (the runtime always gets the cruise speed)."""
+  behaviour before (the runtime always gets the cruise speed). profile=0: no road limit runtime, as plannerd speed_runtime
+  with the road speed limit profile 0."""
   cp = car.CarParams.new_message(openpilotLongitudinalControl=True, pcmCruise=False, longitudinalActuatorDelay=DELAY_S)
   v = v0 * KPH
   plan = LongitudinalPlanner(cp, init_v=v)
   number = float(number0)
   sm = inputs(vEgo=v, vCruise=number * RATIO)
   nav = NavCamera((0, HDA_INFO_4A3_ADDR), session="s", road_limit=True)
-  runtime = road_limit_runtime()
+  runtime = road_limit_runtime() if profile else None
   policy = RoadLimitSync()
   follow = RoadLimitFollow(subscribe=False)
   pipe = [0.0] * int(round(DELAY_S / DT_MDL))
@@ -196,16 +228,16 @@ def drive(*, mode, v0, number0, limit, seconds, gas=None, button=None, accel_syn
     cs.vEgo, cs.aEgo, cs.vCruise, cs.gasPressed = v, pipe[-1], number * RATIO, pressed is not None
     sm["controlsState"].longControlState = LongCtrlState.off if pressed is not None else LongCtrlState.pid
     set_model(sm, v, 1.0)
-    if i % 2 == 0 and limit(t) is not None:
+    if runtime is not None and i % 2 == 0 and limit(t) is not None:
       nav.handle_can(can_event(hda_info(limit(t), 1), now))
       nav.update_speed(now, v)
       message = camera_message(nav.step(now))
       message.logMonoTime = now
       runtime.update(message.as_reader())
     cruise = None if pressed is not None else number * RATIO * KPH
-    cap = runtime.speed_cap(now, v, follow.cruise(cruise, now) if gate else cruise)
-    plan.update(sm, now_ns=now, road_limit_speed_cap=cap, road_limit_eligible=cruise is not None,
-                road_limit_decel_mps2=runtime.cap_decel_mps2)
+    cap = runtime.speed_cap(now, v, follow.cruise(cruise, now) if gate else cruise) if runtime is not None else None
+    plan.update(sm, now_ns=now, road_limit_speed_cap=cap, road_limit_eligible=runtime is not None and cruise is not None,
+                road_limit_decel_mps2=runtime.cap_decel_mps2 if runtime is not None else None)
     a = float(pressed) if pressed is not None else float(plan.output_a_target)
     rows.append(Row(t, v / KPH, a, number, cap / KPH if cap is not None else None,
                     plan.speed_cap_source == "road_limit" and plan.a_speed_cap is not None, policy.follows(mode)))
@@ -272,6 +304,18 @@ def test_raise_and_lower_without_the_driver_is_as_before_frame_by_frame():
   # the profile's deceleration as before (stock navigation road limit planned up to 1.2 m/s^2, kova_limitsync2_1203)
   assert min(r.a for r in rows) <= -1.0 and min(r.a for r in rows) >= A_SPEED_CAP_MIN - 1e-6
   assert any(r.road for r in after(rows, 4.1)) and abs(at(rows, 39.0).v - 50 * RATIO) < 0.6
+
+
+def test_raise_and_lower_with_the_profile_off_slows_at_the_cruise_as_before():
+  # 도로 제한 감속 0: no road limit cap; the number goes to 50 3 s after the limit and the cruise (2칸) slows the car
+  rows = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0)
+  base = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0, gate=False)
+  assert rows == base
+  assert not any(r.road or r.cap is not None for r in rows)
+  assert at(rows, 3.9).number == 76 and at(rows, 4.1).number == 50
+  profile_2 = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0)
+  assert min(r.a for r in rows) >= CRUISE_DECEL_2 - 1e-6 and min(r.a for r in profile_2) <= -1.0
+  assert abs(at(rows, 39.0).v - 50 * RATIO) < 0.6
 
 
 @pytest.mark.parametrize("how", ["accelerator", "buttons"])
