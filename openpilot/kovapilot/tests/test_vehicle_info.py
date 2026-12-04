@@ -204,7 +204,8 @@ def test_fixtures_match_the_contract_shape():
       if model["provenance"] is not None:
         assert set(model["provenance"]) == {"file", "sha256", "source", "sourceFile", "sourceSha256", "modelId", "evidence"}
     for feature in body["supportedFeatures"]:
-      assert set(feature) == {"id", "name", "state", "reason"}
+      # kova_settingsfix_1204 adds guide (how to show it or why this car cannot, null when nothing hides it)
+      assert set(feature) == {"id", "name", "state", "reason", "guide"}
       assert feature["state"] in ("supported", "unsupported", "unknown")
 
 
@@ -354,8 +355,11 @@ def test_unsupported_feature_has_reason():
   body = vehicle_info(FakeParams({"CarParams": toyota}), None, offroad=True, now_ns=1, start_time=_alive)
   assert body["selectedVehicleName"] == "TOYOTA_COROLLA_TSS2"
   features = {f["id"]: f for f in body["supportedFeatures"]}
-  assert features["steering.lane_change_mode"] == {"id": "steering.lane_change_mode", "name": "차선 변경",
-                                                  "state": "unsupported", "reason": "이 차에 없음: 후측방 경고(BSM) 지원"}
+  assert features["steering.lane_change_mode"] == {
+    "id": "steering.lane_change_mode", "name": "차선 변경", "state": "unsupported", "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
+    # kova_settingsfix_1204: the same judgement as the setting, as a guide
+    "guide": {"ko": "'차선 변경': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
+              "en": "'Lane change': not supported on this car (no blind-spot monitor)"}}
   assert features["steering.always_on"]["state"] == "unsupported"
   assert all((f["reason"] is None) == (f["state"] == "supported") for f in features.values())
 

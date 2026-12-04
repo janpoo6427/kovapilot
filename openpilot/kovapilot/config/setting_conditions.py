@@ -1,0 +1,364 @@
+"""One place that judges the conditions of every KovaParams setting (kova_settingsfix_1204).
+
+janpoo 2026-12-04 13:47: KovaLink does not judge; it shows and hides by the rules. The comma takes the definition
+(kova_params.json), the car conditions and the saved values, and says for every setting whether it is shown, hidden with
+a guide, or not supported on this car (and why). KovaLink draws only that. The car takes the same judgement: a setting
+hidden by its conditions is off on the car (effective value), and a hidden setting keeps its saved value (janpoo 11:45 A).
+
+Two kinds of conditions (a dependency in the definition, in order = the order of the guide text):
+- a car or start condition ({"condition": id}): conditions[] of the definition; its state comes from this start's
+  CarParams and a few Params (condition_states). With "setting" it names the setting that changes it (openpilot
+  longitudinal): the setting stays in its own place, that switch lists it (dependents).
+- a setting value ({"setting": key, "equals": v} or {"setting": key, "in": [..]}): the first one is the parent the setting
+  is drawn under.
+A value of a setting can need conditions of its own (optionRequires): the value is hidden while they do not hold and the
+car runs the fallback value instead.
+
+Judgement of a setting (evaluate):
+- unsupported: a dependency is 'unsupported' (this car or release cannot) - "이 차는 지원 안 함(까닭)"
+- conditionHidden: a dependency is 'unmet' or 'pendingRestart' - the guide lists those, in order
+- shown: every dependency is met, or not known yet ('unknown': no CarParams yet; janpoo 12/04 A: shown, waiting)
+The effective value (what the car runs) is the saved value when every dependency is met, else the off value; a value whose
+own conditions do not all hold runs its fallback.
+
+Car facts (car_facts) are the functions the car code calls to decide the same thing (card sets the panda flags with them,
+plannerd and modeld start the features with them); kovapilot/tests/test_settings_structure.py ties each one to its caller.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+MET, UNMET, PENDING_RESTART, UNSUPPORTED, UNKNOWN = "met", "unmet", "pendingRestart", "unsupported", "unknown"
+SHOWN, CONDITION_HIDDEN = "shown", "conditionHidden"  # visibility; UNSUPPORTED is the third ('hidden' is never sent:
+# KovaLink 1.0.37 never draws a setting with visibility 'hidden' or hidden true, kova_params_document.dart)
+WAITING_STATES = (UNMET, PENDING_RESTART)
+LONGITUDINAL = "openpilotLongitudinalApplied"
+OFF_NONE = "none"
+
+
+@dataclass(frozen=True)
+class CarFacts:
+  """What the conditions take from one CarParams; None where reading it failed (that condition unknown). Parsed once per
+  CarParams (gateway/apply_states.parse_car_params, kova_settingsapply2_1203 (바))."""
+  longitudinal: tuple[bool, bool, bool, bool] | None  # (usable, alphaLongitudinalAvailable, openpilotLongitudinalControl, pcmCruise)
+  independent_lateral: bool | None
+  blind_spot: bool | None
+  blinker: bool | None
+  radar: bool | None = None
+  stock_hda_sync: bool | None = None
+  hands_off_clear: bool | None = None
+  auto_cruise: bool | None = None
+
+
+class _WithOpenpilotLongitudinal:
+  """A CarParams as this car starts with openpilot longitudinal: the stock HDA sync needs it, and the condition
+  openpilotLongitudinalApplied is its own dependency (a car that takes the flag only with it is capable and waits)."""
+
+  def __init__(self, cp):
+    self._cp = cp
+
+  def __getattr__(self, name):
+    return True if name == "openpilotLongitudinalControl" else getattr(self._cp, name)
+
+
+def _guarded(predicate, cp) -> bool | None:
+  from capnp import KjException
+
+  try:
+    return bool(predicate(cp))
+  except (ValueError, KjException, AttributeError, TypeError):
+    return None
+
+
+def blind_spot_monitor(cp) -> bool:
+  from openpilot.kovapilot.lateral.auto_lane_change import auto_lane_change_supported
+  return auto_lane_change_supported(cp)  # AutoLaneChange.supported (modeld)
+
+
+def blinker_output(cp) -> bool:
+  from openpilot.kovapilot.vehicle.auto_blinker import session_supported
+  return session_supported(cp)  # card apply_auto_blinker (the panda flag)
+
+
+def radar_tracks(cp) -> bool:
+  return not cp.radarUnavailable  # plannerd: LaneChangeSpeed only with radar tracks
+
+
+def stock_hda_sync_capable(cp) -> bool:
+  from openpilot.kovapilot.vehicle.stock_hda_sync import stock_hda_sync_supported
+  return stock_hda_sync_supported(_WithOpenpilotLongitudinal(cp))  # card apply_stock_hda_sync / apply_stock_hda_road
+
+
+def hands_off_clear_capable(cp) -> bool:
+  from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
+  return stock_hands_off_clear_available(cp)  # card apply_stock_hands_off_clear
+
+
+def auto_cruise_capable(cp) -> bool:
+  """selfdrived engages it (bridges/auto_engage_runtime.py): openpilot longitudinal, or the stock automatic cruise."""
+  from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
+  openpilot_engages = bool(cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar))
+  return openpilot_engages or stock_auto_cruise_available(cp)
+
+
+def car_facts(cp) -> CarFacts:
+  from capnp import KjException
+  from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_supported
+
+  try:
+    longitudinal = (not cp.dashcamOnly and not cp.notCar, bool(cp.alphaLongitudinalAvailable),
+                    bool(cp.openpilotLongitudinalControl), bool(cp.pcmCruise))
+  except (ValueError, KjException):
+    longitudinal = None
+  return CarFacts(longitudinal=longitudinal, independent_lateral=_guarded(always_on_lateral_supported, cp),
+                  blind_spot=_guarded(blind_spot_monitor, cp), blinker=_guarded(blinker_output, cp),
+                  radar=_guarded(radar_tracks, cp), stock_hda_sync=_guarded(stock_hda_sync_capable, cp),
+                  hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp))
+
+
+def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
+  """(openpilot longitudinal possible on this car and branch, it runs this start, pcmCruise)."""
+  if facts is None or facts.longitudinal is None:
+    return None, False, None
+  usable, alpha_available, openpilot_longitudinal, pcm_cruise = facts.longitudinal
+  return (bool(usable and not release_branch and alpha_available), bool(usable and openpilot_longitudinal),
+          bool(pcm_cruise) if usable else None)
+
+
+def _condition(value: bool | None) -> str:
+  return UNKNOWN if value is None else MET if value else UNSUPPORTED
+
+
+def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudinal_saved: bool,
+                     disengage_on_accelerator: bool) -> dict[str, str]:
+  """The state of every condition of the definition for one CarParams (facts None: none read yet)."""
+  supported, applied, pcm_cruise = longitudinal_state(release_branch, facts)
+  if supported is None:
+    longitudinal = UNKNOWN
+  elif applied:
+    longitudinal = MET
+  elif not supported:
+    longitudinal = UNSUPPORTED
+  elif longitudinal_saved:
+    longitudinal = PENDING_RESTART
+  else:
+    longitudinal = UNMET
+  if pcm_cruise is None:
+    openpilot_speed_owner = stock_speed_owner = UNKNOWN
+  elif pcm_cruise:
+    openpilot_speed_owner = UNSUPPORTED if applied else longitudinal
+    stock_speed_owner = MET
+  else:
+    openpilot_speed_owner, stock_speed_owner = MET, UNSUPPORTED
+
+  def fact(name):
+    return _condition(getattr(facts, name) if facts is not None else None)
+
+  return {
+    LONGITUDINAL: longitudinal,
+    "openpilotCruiseSpeedOwner": openpilot_speed_owner,
+    "stockCruiseSpeedOwner": stock_speed_owner,
+    "acceleratorDisengagementOff": UNMET if disengage_on_accelerator else MET,
+    "independentLateralControl": fact("independent_lateral"),
+    "blindSpotMonitor": fact("blind_spot"),
+    "blinkerOutput": fact("blinker"),
+    "radarTracks": fact("radar"),
+    "stockHdaSyncCapable": fact("stock_hda_sync"),
+    "handsOffClearCapable": fact("hands_off_clear"),
+    "autoCruiseCapable": fact("auto_cruise"),
+  }
+
+
+def facts(CP, params) -> dict[str, str]:
+  """The condition states the car runs with: this start's CarParams and the Params (params None: none set)."""
+  def get_bool(key):
+    try:
+      return bool(params.get_bool(key)) if params is not None else False
+    except Exception:
+      return False
+
+  return condition_states(car_facts(CP), release_branch=get_bool("IsReleaseBranch"),
+                          longitudinal_saved=get_bool("AlphaLongitudinalEnabled"),
+                          disengage_on_accelerator=get_bool("DisengageOnAccelerator"))
+
+
+# ---- judgement --------------------------------------------------------------------------------------------------
+
+def _text(value: Any, locale: str) -> str:
+  if isinstance(value, dict):
+    text = value.get(locale)
+    if isinstance(text, str) and text:
+      return text
+    return next((v for v in value.values() if isinstance(v, str) and v), "")
+  return value if isinstance(value, str) else ""
+
+
+def _option_title(setting: dict[str, Any] | None, value: Any, locale: str) -> str:
+  if setting is not None:
+    title = (setting.get("optionTitles") or {}).get(str(value))
+    if title:
+      return _text(title, locale)
+  return str(value)
+
+
+def dependency_state(dependency: dict[str, Any], values: dict[str, Any], conditions: dict[str, str]) -> str:
+  if "condition" in dependency:
+    return conditions.get(dependency["condition"], UNKNOWN)
+  key = dependency["setting"]
+  if key not in values:
+    return UNKNOWN
+  wanted = dependency["in"] if "in" in dependency else [dependency["equals"]]
+  return MET if any(type(v) is type(values[key]) and v == values[key] for v in wanted) else UNMET
+
+
+def _states(dependencies, values, conditions) -> list[tuple[dict[str, Any], str]]:
+  return [(dependency, dependency_state(dependency, values, conditions)) for dependency in dependencies or ()]
+
+
+def _visibility(states: list[tuple[dict[str, Any], str]]) -> tuple[str, list[tuple[dict[str, Any], str]]]:
+  unsupported = [(d, s) for d, s in states if s == UNSUPPORTED]
+  if unsupported:
+    return UNSUPPORTED, unsupported
+  waiting = [(d, s) for d, s in states if s in WAITING_STATES]
+  if waiting:
+    return CONDITION_HIDDEN, waiting
+  return SHOWN, []
+
+
+def _step(dependency: dict[str, Any], state: str, table: dict[str, dict[str, Any]], by_key: dict[str, dict[str, Any]],
+          locale: str) -> str:
+  """One step of the guide text for a dependency that is unmet or waits for the next start."""
+  if "condition" in dependency:
+    condition = table.get(dependency["condition"], {})
+    if state == PENDING_RESTART and condition.get("restartGuide"):
+      return _text(condition["restartGuide"], locale)
+    return _text(condition.get("guide"), locale) or _text(dependency.get("title"), locale)
+  setting = by_key.get(dependency["setting"])
+  name = _text(setting.get("title"), locale) if setting is not None else dependency["setting"]
+  wanted = dependency["in"] if "in" in dependency else [dependency["equals"]]
+  options = [_option_title(setting, value, locale) for value in wanted]
+  if locale == "ko":
+    # a fixed frame: no particle depends on the last sound of a name
+    choice = "'" + "'·'".join(options) + "'"
+    return f"'{name}' 설정을 {choice} 값{' 중 하나' if len(options) > 1 else ''}로 하기"
+  choice = " or ".join(f"'{option}'" for option in options)
+  return f"set '{name}' to {choice}"
+
+
+def _reasons(states, table, locale) -> list[str]:
+  reasons: list[str] = []
+  for dependency, _ in states:
+    condition = table.get(dependency.get("condition"), {})
+    reason = _text(condition.get("unsupportedReason"), locale) or _text(dependency.get("title"), locale)
+    if reason not in reasons:
+      reasons.append(reason)
+  return reasons
+
+
+def guide_text(title: dict[str, Any], visibility: str, states, table, by_key, locales=("ko", "en"),
+               option: str | None = None) -> dict[str, str] | None:
+  """The guide of a hidden or unsupported setting (or one value of it): only what does not hold now, in definition order,
+  the same step once (RESULT settingsmap 6-8). Fixed frames, so no Korean particle depends on the last sound of a name."""
+  if visibility == SHOWN:
+    return None
+  guide = {}
+  for locale in locales:
+    name = _text(title, locale)
+    if option is None:
+      label = f"'{name}'"
+    else:
+      label = f"'{name}'의 '{option}'" if locale == "ko" else f"'{option}' of '{name}'"
+    if visibility == UNSUPPORTED:
+      reasons = ", ".join(_reasons(states, table, locale))
+      guide[locale] = (f"{label}: 이 차는 지원 안 함({reasons})" if locale == "ko" else
+                       f"{label}: not supported on this car ({reasons})")
+      continue
+    steps: list[str] = []
+    for dependency, state in states:
+      step = _step(dependency, state, table, by_key, locale)
+      if step not in steps:
+        steps.append(step)
+    marks = "①②③④⑤⑥⑦⑧⑨"
+    if locale == "ko":
+      noun = "설정이" if option is None else "값이"
+      guide[locale] = f"{label} {noun} 보이려면: " + " ".join(f"{marks[i] if i < len(marks) else i + 1} {s}"
+                                                     for i, s in enumerate(steps))
+    else:
+      guide[locale] = f"To show {label}: " + " ".join(f"{i + 1}. {s}" for i, s in enumerate(steps))
+  return guide
+
+
+def _hidden_by(states) -> list[dict[str, Any]]:
+  return [{**dependency, "state": state} for dependency, state in states]
+
+
+def parent_of(setting: dict[str, Any]) -> str | None:
+  """The first setting dependency: the setting this one is drawn under (a car condition has no parent)."""
+  return next((d["setting"] for d in setting.get("dependencies", ()) if "condition" not in d and "setting" in d), None)
+
+
+def off_value(setting: dict[str, Any]) -> Any:
+  off = setting.get("offValue")
+  if off is None and setting.get("control") == "switch":
+    return 0
+  return off
+
+
+def evaluate(settings: list[dict[str, Any]], values: dict[str, Any], conditions: dict[str, str],
+             table: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+  """The judgement of every setting: visibility, hiddenBy (the dependencies that hide it, in order), guide ({ko, en} or
+  None), parent, hiddenOptions (values hidden by their own conditions, with their guides), dependents (settings that need
+  this one: the openpilot longitudinal switch lists what it brings) and effective (the value the car runs)."""
+  by_key = {setting["key"]: setting for setting in settings}
+  conditions_table = {condition["id"]: condition for condition in table or ()}
+  dependents: dict[str, list[str]] = {}
+  for setting in settings:
+    for dependency in setting.get("dependencies", ()):
+      linked = dependency.get("setting")
+      if linked in by_key and setting["key"] not in dependents.setdefault(linked, []):
+        dependents[linked].append(setting["key"])
+  result = {}
+  for setting in settings:
+    key = setting["key"]
+    value = values.get(key, setting.get("defaultValue"))
+    states = _states(setting.get("dependencies"), values, conditions)
+    visibility, hiding = _visibility(states)
+    hidden_options = []
+    fallback = None
+    for option, rule in (setting.get("optionRequires") or {}).items():
+      option_states = _states(rule["requires"], values, conditions)
+      option_visibility, option_hiding = _visibility(option_states)
+      holds = all(state == MET for _, state in option_states)
+      if not holds and str(value) == option:
+        fallback = rule["fallback"]
+      if option_visibility == SHOWN:
+        continue
+      option_value = next((o for o in setting.get("options", ()) if str(o) == option), option)
+      titles = {locale: _option_title(setting, option_value, locale) for locale in ("ko", "en")}
+      hidden_options.append({
+        "value": option_value, "visibility": option_visibility, "hiddenBy": _hidden_by(option_hiding),
+        "guide": {locale: guide_text(setting.get("title"), option_visibility, option_hiding, conditions_table, by_key,
+                                     (locale,), titles[locale])[locale] for locale in ("ko", "en")},
+      })
+    all_met = all(state == MET for _, state in states)
+    off = off_value(setting)
+    effective = value if all_met or off in (None, OFF_NONE) else off
+    if all_met and fallback is not None:
+      effective = fallback
+    result[key] = {
+      "visibility": visibility,
+      "hiddenBy": _hidden_by(hiding),
+      "guide": guide_text(setting.get("title"), visibility, hiding, conditions_table, by_key),
+      "parent": parent_of(setting),
+      "hiddenOptions": hidden_options,
+      "dependents": dependents.get(key, []),
+      "effective": effective,
+    }
+  return result
+
+
+def effective_values(catalog: dict[str, Any], values: dict[str, Any], conditions: dict[str, str]) -> dict[str, Any]:
+  """What the car runs for every setting of a catalog with these saved values and condition states."""
+  judged = evaluate(catalog["settings"], values, conditions, catalog.get("conditions"))
+  return {key: item["effective"] for key, item in judged.items()}

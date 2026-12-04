@@ -31,7 +31,7 @@ from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOO
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
 from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
-from openpilot.kovapilot.gateway.setting_dependencies import evaluate_dependencies
+from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, evaluate_dependencies
 
 
 API_SCHEMA_VERSION = 1
@@ -175,6 +175,9 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
     # by the same clients as a branch or commit.
     document["settings"].append(auto_update.setting(_git_authorized(request)))
   evaluate_dependencies(document["settings"], conditions)
+  # kova_settingsfix_1204: shown, hidden with a guide, or not supported on this car - judged here, KovaLink only draws it
+  # (new fields only: every field above stays as it was for KovaLink 1.0.37)
+  add_judgement(document["settings"], conditions, document.get("conditions"))
   # one row a setting for KovaLink's '작동 중 · 꺼짐 · 대기 · 미지원' from what is above (runtime_states.py, nothing read for it)
   add_runtime_states(document["settings"])
   return document

@@ -94,14 +94,18 @@ def _title(item: dict, locale: str) -> str | None:
   return title if isinstance(title, str) and title else None
 
 
-def _feature(item: dict, conditions: dict[str, str], locale: str) -> dict[str, Any]:
+def _feature(item: dict, judgement: dict, conditions: dict[str, str], locale: str) -> dict[str, Any]:
+  """One feature: state and reason from the car conditions only, as before (a dependency on another setting is a
+  preference, not vehicle support), and guide (kova_settingsfix_1204): the same judgement as the setting in
+  /v1/kova-params (setting_conditions.evaluate), how to show it or why this car cannot, null when nothing hides it."""
+  from openpilot.kovapilot.config.setting_conditions import dependency_state
+
   unsupported, unknown = [], []
   for dependency in item.get("dependencies", ()):
-    condition = dependency.get("condition")
-    if condition is None:
-      continue  # a dependency on another setting is a preference, not vehicle support
-    state = conditions.get(condition, "unknown")
-    label = _title(dependency, locale) or condition
+    if dependency.get("condition") is None:
+      continue
+    state = dependency_state(dependency, {}, conditions)
+    label = _title(dependency, locale) or dependency["condition"]
     if state == "unsupported":
       unsupported.append(label)
     elif state == "unknown":
@@ -112,11 +116,26 @@ def _feature(item: dict, conditions: dict[str, str], locale: str) -> dict[str, A
     state, reason = "unknown", "확인 안 됨: " + ", ".join(unknown)
   else:
     state, reason = "supported", None
-  return {"id": item["key"], "name": _title(item, locale), "state": state, "reason": reason}
+  guide = judgement["guide"]
+  if guide is None and judgement["hiddenOptions"]:
+    # shown, with values this car or the other settings hide (the lane change 'Automatic' without a blind-spot monitor)
+    guide = {lang: " / ".join(option["guide"][lang] for option in judgement["hiddenOptions"]) for lang in ("ko", "en")}
+  return {"id": item["key"], "name": _title(item, locale), "state": state, "reason": reason, "guide": guide}
+
+
+def _saved_values(params, catalog: dict) -> dict[str, Any]:
+  """The saved KovaParams values for the guide text (the defaults when they cannot be read); never raises."""
+  from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+
+  try:
+    return KovaParamsStore(ParamsKovaParamsBackend(params), catalog).values()
+  except Exception:
+    return {setting["key"]: setting["defaultValue"] for setting in catalog["settings"]}
 
 
 def supported_features(params, car_params: bytes | None, catalog: dict | None = None) -> list[dict[str, Any]]:
   from openpilot.kovapilot.config.kova_params import kova_params_settings, load_bundled_catalog
+  from openpilot.kovapilot.config.setting_conditions import evaluate
   from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_KEY, vehicle_capability, vehicle_dependency_conditions
 
   catalog = load_bundled_catalog() if catalog is None else catalog
@@ -126,8 +145,9 @@ def supported_features(params, car_params: bytes | None, catalog: dict | None = 
     conditions = vehicle_dependency_conditions(chosen)
   except Exception:
     conditions = {}
+  judged = evaluate(catalog["settings"], _saved_values(params, catalog), conditions, catalog.get("conditions"))
   # the KovaParams settings in catalog order, then openpilot longitudinal as before (automatic updates is no vehicle feature)
-  features = [_feature(item, conditions, locale) for item in kova_params_settings(catalog)]
+  features = [_feature(item, judged[item["key"]], conditions, locale) for item in kova_params_settings(catalog)]
   try:
     supported, _ = vehicle_capability(chosen)
   except Exception:
@@ -135,11 +155,13 @@ def supported_features(params, car_params: bytes | None, catalog: dict | None = 
   # no name as before (the Gateway adds the setting to /v1/kova-params from its definition)
   native: dict[str, Any] = {"id": NATIVE_KEY, "name": None}
   if supported is None:
-    native.update(state="unknown", reason="확인 안 됨: 차량 정보 없음")
+    native.update(state="unknown", reason="확인 안 됨: 차량 정보 없음", guide=None)
   elif supported:
-    native.update(state="supported", reason=None)
+    native.update(state="supported", reason=None, guide=None)
   else:
-    native.update(state="unsupported", reason="이 차 또는 배포판에서 지원 안 함")
+    native.update(state="unsupported", reason="이 차 또는 배포판에서 지원 안 함",
+                  guide={"ko": "'openpilot 종방향 제어': 이 차는 지원 안 함(이 차 또는 배포판)",
+                         "en": "'openpilot longitudinal control': not supported on this car (this car or release)"})
   return [*features, native]
 
 

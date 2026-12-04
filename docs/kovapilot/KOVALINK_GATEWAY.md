@@ -103,6 +103,65 @@ On again, `updated` wakes within a second and checks and downloads as before
 (the overlay is made again after a stopped download). The setting item and
 `GET /v1/git/status` report `stagedUpdate` (below).
 
+## Settings shown, hidden or unsupported (kova_settingsfix_1204)
+
+janpoo6427 2026-12-04 13:47: KovaLink does not judge conditions. It shows and
+hides settings by the rules the comma sends. The comma judges every setting
+in one place (`openpilot/kovapilot/config/setting_conditions.py`) from the
+definition (`kova_params.json`), this start's `CarParams` and the saved
+values. The car uses the same judgement: a setting hidden by its conditions
+is off on the car. Hiding never changes a saved value (janpoo 11:45 A).
+
+Definition (`kova_params.json`, the one place every setting is defined,
+including `cruise.openpilot_longitudinal` and `software.auto_update`, which
+keep their stock Params as `storage`):
+
+- `statusTitle`: the title of the setting's `runtimeStates` row (the old
+  gateway list `TITLES` is gone).
+- `offValue`: the value that turns it off (row `off`; the value the car runs
+  while a condition is not met); `"none"` = never off (display settings).
+- `errorValue`: the value the car code uses when the saved settings cannot be
+  read (the `defaultValue` when absent).
+- `dependencies`: in order = the order of the guide text. A car or start
+  condition is `{"condition": id}`; with `"setting"` it names the setting that
+  changes it (openpilot longitudinal: the setting stays in its own place). A
+  setting value is `{"setting": key, "equals": v}` or `{"setting": key,
+  "in": [..]}`; the first one is the parent the setting is drawn under.
+- `optionRequires`: conditions of single values, keyed by the value as text:
+  `{"2": {"requires": [dependencies], "fallback": 1}}`. The value is hidden
+  while they do not hold and the car runs `fallback`.
+- top-level `conditions`: `id`, `title`, `guide` (how to meet it),
+  `restartGuide` (while it waits for the next start), `unsupportedReason`.
+
+`GET /v1/kova-params` keeps every earlier field as it was (KovaLink 1.0.37
+shows the same) and adds, for every setting:
+
+| field | value |
+|---|---|
+| `visibility` | `shown`, `conditionHidden` (a condition is `unmet` or `pendingRestart`) or `unsupported` (this car or release cannot). Never `hidden`: KovaLink 1.0.37 does not draw a setting with `visibility: hidden` or `hidden: true` at all. A condition still `unknown` (no `CarParams` yet) keeps the setting `shown`. |
+| `hiddenBy` | the dependencies that hide it, in definition order, each with its `state` |
+| `guide` | `{ko, en}`: how to show it (only what does not hold now, in order) or why this car cannot; `null` when shown |
+| `parent` | the key of the setting it is drawn under (its first setting dependency), or `null` |
+| `hiddenOptions` | values hidden by their own conditions: `value`, `visibility`, `hiddenBy`, `guide` |
+| `dependents` | keys of the settings that need this one; the `cruise.openpilot_longitudinal` switch lists what it brings |
+
+and the document carries the definition's `conditions` table. Example
+(openpilot longitudinal off, road speed limit sync off):
+
+```json
+{"key": "navigation.road_speed_limit_profile", "value": 2, "visibility": "conditionHidden",
+ "hiddenBy": [{"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "state": "unmet", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
+              {"setting": "navigation.road_speed_limit_sync", "equals": 2, "state": "unmet", "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}],
+ "guide": {"ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값로 하기", "en": "..."},
+ "parent": "navigation.road_speed_limit_sync", "hiddenOptions": [], "dependents": []}
+```
+
+`GET /v1/vehicle-info` `supportedFeatures[]` keeps `id`, `name`, `state` and
+`reason` (the car conditions only, as before) and adds `guide`: the same
+judgement and text as the setting, or the guides of its hidden values (for
+example the lane change 'Automatic' on a car without a blind-spot monitor);
+`null` when nothing hides it.
+
 ## Optional bearer authentication
 
 On a comma running this branch, switch the vehicle off and open an interactive
