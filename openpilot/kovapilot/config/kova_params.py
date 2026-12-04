@@ -53,6 +53,9 @@ CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # with "storage" is kept outside the KovaParams store (a stock Params key the gateway reads and writes: openpilot
 # longitudinal, automatic updates); every other one is a KovaParams value.
 OFF_NONE = "none"  # offValue of a choice that is never off (display settings)
+# the risks a KovaLink client on the same Wi-Fi may save (gateway app.py LOCAL_NETWORK_WRITE_RISKS; the settings import
+# takes the same, kova_settingsfix_1204)
+APP_WRITE_RISKS = frozenset(("display", "comfort", "behavior", "control"))
 
 
 def stored_in_kova_params(setting: dict[str, Any]) -> bool:
@@ -507,6 +510,10 @@ class KovaParamsStore:
     with self._lock:
       return self._load_state()["values"]
 
+  def catalog(self) -> dict[str, Any]:
+    """A copy of the whole definition this store checks against (also the settings with a storage of their own)."""
+    return deepcopy(self._catalog)
+
   def document(self) -> dict[str, Any]:
     with self._lock:
       state = self._load_state()
@@ -523,6 +530,20 @@ class KovaParamsStore:
              allowed_risks: frozenset[str] | None = None) -> dict[str, Any]:
     if type(expected_revision) is not int or expected_revision < 0:
       raise KovaParamsValidationError("expected_revision must be a non-negative integer")
+    self.check_update(key, value, is_offroad=is_offroad, is_parked=is_parked, allowed_risks=allowed_risks)
+
+    with self._lock:
+      state = self._load_state()
+      if state["revision"] != expected_revision:
+        raise KovaParamsRevisionConflict(f"revision conflict: expected {expected_revision}, current {state['revision']}")
+      state["values"][key] = value
+      state["revision"] += 1
+      self._backend.put(KOVA_PARAMS_KEY, state, block=True)
+      return self.document()
+
+  def check_update(self, key: str, value: Any, *, is_offroad: bool, is_parked: bool = False,
+                   allowed_risks: frozenset[str] | None = None) -> None:
+    """The checks of update() for one value, without saving (kova_settingsfix_1204: the settings import takes the same)."""
     setting = self._settings.get(key)
     if setting is None:
       raise KovaParamsValidationError(f"unknown setting: {key}")
@@ -536,11 +557,21 @@ class KovaParamsStore:
       raise KovaParamsApplyPolicyError(f"setting can only be changed when parked or offroad: {key}")
     _validate_value(setting, value)
 
+  def update_many(self, changes: dict[str, Any], expected_revision: int, *, is_offroad: bool, is_parked: bool = False,
+                  allowed_risks: frozenset[str] | None = None) -> dict[str, Any]:
+    """Several values at once (kova_settingsfix_1204, the settings import): every value checked as update() checks it,
+    then one write and one revision; nothing is written when any check fails."""
+    if type(expected_revision) is not int or expected_revision < 0:
+      raise KovaParamsValidationError("expected_revision must be a non-negative integer")
+    if not isinstance(changes, dict) or not changes:
+      raise KovaParamsValidationError("changes must be a non-empty object")
+    for key, value in changes.items():
+      self.check_update(key, value, is_offroad=is_offroad, is_parked=is_parked, allowed_risks=allowed_risks)
     with self._lock:
       state = self._load_state()
       if state["revision"] != expected_revision:
         raise KovaParamsRevisionConflict(f"revision conflict: expected {expected_revision}, current {state['revision']}")
-      state["values"][key] = value
+      state["values"].update(changes)
       state["revision"] += 1
       self._backend.put(KOVA_PARAMS_KEY, state, block=True)
       return self.document()

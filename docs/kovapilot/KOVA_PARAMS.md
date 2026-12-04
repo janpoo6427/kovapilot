@@ -63,6 +63,24 @@ Every setting also gets one titled `runtimeStates` row (`gateway/runtime_states.
 
 저장한 값이 언제 적용되는지: 시동 때 CarParams 플래그로 정해지는 설정(항시 조향·순정 MAIN·LFA 맞추기·일반도로에서도 순정 HDA·순정 손 놓음 경고 끄기·자동 방향지시등·자동 크루즈 켜기)은 이번 시동의 CarParams에서 읽은 값을 주고, 저장값과 다르면 `pendingRestart`(링크 ‘저장됨 · 다음 시동부터 적용’). 주행 중 다시 읽는 설정(immediate)은 저장값을 적용값으로 보고 `applied`(프로세스가 0.1~10초마다 읽음, 표시용으로 따로 읽지 않음). 차 지원 조건 계산과 openpilot 종방향 가능 여부도 같은 CarParams와 같은 파싱을 써서, CarParams는 문서마다 읽지 않고 시동마다 한 번 읽고 한 번 파싱함(janpoo 2026-12-03 23:56).
 
+## Settings export and import (kova_settingsfix_1204)
+
+janpoo 2026-12-04 14:14: one script exports, one imports; no KovaLink screen or gateway API for it. The share file holds the values only, never the `KovaParams` file itself (copying that file would skip every save check, and another `schemaVersion`, one unknown key or one value out of range makes the whole store unreadable). The scripts are in `tools/kovapilot/` with the other operator tools of the comma (`kovalink_gateway_setup.py`), run from `/data/openpilot` with the AGNOS Python:
+
+```sh
+cd /data/openpilot
+PYTHONPATH=/data/openpilot /usr/local/venv/bin/python3 tools/kovapilot/kova_params_export.py /data/kova_settings.json
+PYTHONPATH=/data/openpilot /usr/local/venv/bin/python3 tools/kovapilot/kova_params_import.py /data/kova_settings.json          # preview
+PYTHONPATH=/data/openpilot /usr/local/venv/bin/python3 tools/kovapilot/kova_params_import.py /data/kova_settings.json --apply  # vehicle off
+```
+
+- Export reads only (nothing is written to Params) and writes `{"format": "kova-settings", "formatVersion": 1, "schemaVersion", "exportedAt", "gitCommit" (when known), "values"}` with every `KovaParams` setting. The revision and the settings kept in other Params (`cruise.openpilot_longitudinal`, `software.auto_update`) are not in it. When the saved settings cannot be read it writes nothing and ends with an error; it does not replace an existing file without `--force`.
+- Import is a preview by default (nothing written): the settings that would change (name, value now and new value), the ones skipped and why, and how many are the same already. `--apply` writes only with the vehicle off (`IsOffroad`, the gateway's offroad check) and saves all changes at once (one write, revision + 1, `KovaParamsStore.update_many`).
+- Every value takes the checks of a KovaLink save (`KovaParamsStore.check_update`, the same as `update()`: known setting, `readWrite`, the risks a KovaLink client may save `APP_WRITE_RISKS`, value range, save and apply policy). A renamed key (`RENAMED_KEYS`) goes to its new key; a retired key, an unknown key, a value out of range and the settings kept in other Params are skipped and listed. A setting missing from the file keeps this comma's value. A setting whose conditions do not hold on this car is saved as well: KovaLink hides it and the car runs it off. Another `schemaVersion` is reported and every key is checked against this comma's definition. A broken file writes nothing.
+- Tests run on temporary stores only (`openpilot/kovapilot/tests/test_kova_params_share.py`); the scripts have not been run on a comma.
+
+설정 내보내기·가져오기: 내보내기는 읽기만 하고 값만 담은 공유 파일을 씀(종방향·자동 업데이트·revision은 빼). 가져오기는 기본이 미리보기(쓰기 0), `--apply`일 때만 시동이 꺼져 있을 때 한 번에 저장. 값마다 앱 저장과 같은 검사, 옛 이름은 새 이름으로, 내린 키·모르는 키·범위 밖 값·코드 설정은 건너뛰고 알림, 파일에 없는 설정은 내 값 그대로.
+
 ## Development transport test
 
 `tools/kovapilot/kovalink_gateway_dev.py` runs the same loopback-only application with an optional fixture catalog (`openpilot/kovapilot/tests/fixtures/kova_params_e2e.json`). It refuses to start without an isolated `PARAMS_ROOT` and always binds `127.0.0.1`. KovaLink's end-to-end transport test drives it and the real `python -m openpilot.kovapilot.gateway` entry point.

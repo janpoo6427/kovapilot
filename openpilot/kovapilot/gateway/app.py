@@ -13,6 +13,7 @@ from aiohttp import ClientError, web
 
 from openpilot.kovapilot.config import setting_conditions
 from openpilot.kovapilot.config.kova_params import (
+  APP_WRITE_RISKS,
   AUTO_CRUISE_KEY,
   CRUISE_SYNC_KEY,
   CURVE_SLOWDOWN_KEY,
@@ -37,7 +38,7 @@ from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, eval
 
 API_SCHEMA_VERSION = 1
 MAX_REQUEST_BYTES = 64 * 1024
-LOCAL_NETWORK_WRITE_RISKS = frozenset(("display", "comfort", "behavior", "control"))
+LOCAL_NETWORK_WRITE_RISKS = APP_WRITE_RISKS  # one definition (kova_params.py), the settings import takes the same
 KOVA_PARAMS_STORE_KEY = web.AppKey("kova_params_store", KovaParamsStore)
 OFFROAD_PROVIDER_KEY = web.AppKey("offroad_provider", Callable[[], bool])
 PARKED_PROVIDER_KEY = web.AppKey("parked_provider", Callable[[], bool])
