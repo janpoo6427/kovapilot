@@ -23,5 +23,11 @@ def add_judgement(settings: list[dict[str, Any]], conditions: dict[str, str], ta
   judged = setting_conditions.evaluate(settings, values, conditions, table)
   for setting in settings:
     item = judged[setting["key"]]
+    if item["visibility"] == setting_conditions.SHOWN and "unsupported" in (setting.get("applyStatus"), setting.get("availability")):
+      # support the gateway knows besides the conditions: the openpilot longitudinal capability of this car or release, or
+      # plannerd reporting it cannot run a curve slowdown - the same three answers (kova_settingsfix_1204 T8)
+      item = {**item, "visibility": setting_conditions.UNSUPPORTED, "guide": {
+        "ko": f"'{setting['title']['ko']}': 이 차는 지원 안 함(이 차 또는 배포판)",
+        "en": f"'{setting['title']['en']}': not supported on this car (this car or release)"}}
     for field in ("visibility", "hiddenBy", "guide", "parent", "hiddenOptions", "dependents"):
       setting[field] = item[field]
