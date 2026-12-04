@@ -54,6 +54,21 @@ One lane per turn signal (janpoo 2026-11-30 21:13 1A, DesireHelper): when a lane
 for the nudge and the automatic start alike (before: DesireHelper went straight back to preLaneChange and a held stalk
 changed lanes again; 2026-11-30 drive 000007ba segment 11, 676-703 s).
 
+Engaging with the turn signal on (kova_blinkerresume_1204, janpoo 2026-12-04 20:47 "깜빡이를 켜둔 상태에서 다시 악셀을
+밟아 크루즈가 켜지면 자동 차선 변경조건를 확인하고 변경 가능하다면 진입", decision 2 A at 21:02; pedal_resume no longer keeps the
+accelerator from starting with the signal on): on cars whose lane changes are judged (1 and 2 with a blind-spot
+monitor) the model frame where openpilot engages (carControl.enabled false to true: the accelerator, SET / RES or the
+first start alike) with one turn signal on counts as that signal coming on (renew in update, blinker_renewed): the start
+delay counts again from then, a brake or opposite steering before it (cancelled) is forgotten, and DesireHelper goes
+from off to preLaneChange with the speed floor of the signal coming on (AUTO_LANE_CHANGE_MIN_SPEED engaged in 2,
+LANE_CHANGE_SPEED_MIN otherwise; below it this signal changes no lane, also when the car is faster later; the signal
+off and on again is a new one). A signal whose lane change has crossed into the next lane (automatic, nudge or by hand:
+track_crossing, or the model relabelling the lines towards it or the car centre CROSSED_PAST over that line,
+watch_blinker_crossing) changes no lane again then (used stays); one that started and ended before crossing (cancel,
+return) is judged again. Braking or steering the other way after engaging cancels as before; during a lane change,
+disengaging, the MAIN off, the setting 0, cars without the judged lane change and engaging without a turn signal are
+unchanged. The side-lane checks, the driver monitoring, the outermost lane and the setting 1 nudge are as above.
+
 The return to the original lane (janpoo 2026-11-30 21:13 2A, 21:19): one state from the cancel on (ReturnPath: where the
 original lane is; ReturnPlan: where the car should be over time) and one row of RETURN_PROFILES for all of it. Normally
 the car is back in about RETURN_PROFILES['normal'].time_s with the
@@ -907,6 +922,10 @@ class AutoLaneChange:
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, None)  # s after the blinker comes on
     self.used = False  # this blinker started an automatic lane change
     self.cancelled = False  # braking or opposite steering since this blinker came on
+    # kova_blinkerresume_1204: engaging with the turn signal on renews it (module docstring)
+    self.blinker_crossed = False  # this blinker's lane change crossed into the next lane (also by hand)
+    self.blinker_prev_offset: float | None = None  # lane_centre_offset of the last frame with this blinker on
+    self.renewed = False  # engaged this frame with this blinker on (DesireHelper: the signal coming on)
     self.reason = ""
     # the automatic lane change in progress
     self.active_dir = LaneChangeDirection.none
@@ -993,6 +1012,7 @@ class AutoLaneChange:
     self.lane_camera = self.read_lane_camera(sm, now_ns)
     self.lane_camera_release = LaneCameraRelease.none
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
+    engaged_before = self.engaged
     self.engaged = bool(sm["carControl"].enabled)
     self.main_on = bool(CS.cruiseState.available)
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, current_personality(sm))
@@ -1012,11 +1032,24 @@ class AutoLaneChange:
     new_blinker = one_blinker and direction != self.blinker_dir  # the turn signal on again (kova_lcsettle_1204)
     if not one_blinker or direction != self.blinker_dir:
       self.blinker_frames, self.used, self.cancelled = 0, False, False
+      self.blinker_crossed, self.blinker_prev_offset = False, None
     self.blinker_dir = direction
+    # kova_blinkerresume_1204 (janpoo 12/04 20:47, decision 2 A): engaging (carControl.enabled false -> true, by the
+    # accelerator, SET / RES or the first start) with this blinker on renews it as the signal coming on: the start delay
+    # counts again from now, a brake or opposite steering before is forgotten, and it may start a lane change again
+    # unless it has crossed into the next lane already (used stays then). A lane change in progress goes on as it was.
+    # KOVA: 깜빡이 켠 채 다시 켜지면 깜빡이를 새로 켠 것처럼(기다림 다시 셈·취소 지움, 이미 선을 넘은 깜빡이는 다시 안 함).
+    self.renewed = False
+    if (one_blinker and not new_blinker and self.engaged and not engaged_before and self.judged() and
+        lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)):
+      self.blinker_frames, self.cancelled = 0, False
+      self.used = self.blinker_crossed
+      self.renewed = not self.blinker_crossed
     if one_blinker:
       self.blinker_frames += 1
       if CS.brakePressed or self.opposite_steer(direction):
         self.cancelled = True
+      self.watch_blinker_crossing(model)
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
@@ -1041,6 +1074,23 @@ class AutoLaneChange:
     CS = self.CS
     return bool(CS.steeringPressed) and ((direction == LaneChangeDirection.left and CS.steeringTorque < 0) or
                                          (direction == LaneChangeDirection.right and CS.steeringTorque > 0))
+
+  def watch_blinker_crossing(self, model) -> None:
+    """kova_blinkerresume_1204: this blinker's lane change crossed into the next lane, also one by hand that openpilot
+    does not follow: the model relabelled the lines towards the blinker side (CROSSED_JUMP) or the car centre is
+    CROSSED_PAST over the line on that side (the signs of track_crossing). Only the renew on engaging reads it."""
+    if getattr(model, "laneLines", None) is None:
+      return
+    offset = lane_centre_offset(model)
+    if offset is None:
+      return
+    towards = -1.0 if self.blinker_dir == LaneChangeDirection.left else 1.0  # blinker side, right positive
+    jumped = self.blinker_prev_offset is not None and (offset - self.blinker_prev_offset) * towards > CROSSED_JUMP
+    line = model.laneLines[2 if towards > 0 else 1]
+    past = len(line.y) > 0 and float(line.y[0]) * towards < -CROSSED_PAST
+    if jumped or past:
+      self.blinker_crossed = True
+    self.blinker_prev_offset = offset
 
   def opposite_steer_held(self) -> bool:
     """The driver steers against the lane change in progress with OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME."""
@@ -1137,6 +1187,12 @@ class AutoLaneChange:
 
   def speed_min(self, default: float) -> float:
     return min(default, AUTO_LANE_CHANGE_MIN_SPEED) if self.enabled and self.engaged else default
+
+  def blinker_renewed(self) -> bool:
+    """kova_blinkerresume_1204: engaged this model frame with one turn signal on (update): DesireHelper takes it as the
+    signal coming on (off to preLaneChange with its speed floor). False once this signal has crossed into the next lane,
+    on cars whose lane changes are not judged and during a lane change."""
+    return self.renewed
 
   def start_allowed(self, direction) -> bool:
     self.reason = self.block_reason(direction)
@@ -1280,6 +1336,8 @@ class AutoLaneChange:
         relabelled = jumped or offset * towards > CROSSED_OFFSET
         self.watch_new_lane(model, (1, 2) if relabelled else ((2, 3) if towards > 0 else (0, 1)))
       self.crossed = True
+      if self.active_dir == self.blinker_dir:
+        self.blinker_crossed = True  # kova_blinkerresume_1204: this blinker changes no lane again on engaging
     self.prev_offset = offset
 
   def update_return(self, model, CS) -> None:
