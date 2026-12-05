@@ -86,6 +86,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
     "navigation.road_speed_limit_sync": 0,  # kova_limitsync_1203, default off
     "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
+    "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -147,6 +148,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
       "navigation.road_speed_limit_sync": 0,
       "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
+      "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
     },
   }
   assert backend.put_calls[0][2] is True
@@ -276,14 +278,16 @@ def test_janpoo_comma_settings_need_no_write():
   # kova_lanemode2_1202 added steering.lane_centering, kova_clockimpl_1203 display.onroad_screen_mode, kova_limitsync_1203
   # navigation.road_speed_limit_sync, kova_laneguardfix_1203 steering.lane_camera_nav_edge (all default 0): that comma's
   # store gets these keys once, nothing else
+  # kova_lclowflag_1205 added steering.lane_centering_low (default 1)
   new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
-              "steering.lane_camera_nav_edge"}
+              "steering.lane_camera_nav_edge", "steering.lane_centering_low"}
   assert set(values) | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == 1
   assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
-                                    "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0}
+                                    "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0,
+                                    "steering.lane_centering_low": 1}
   writes = len(backend.put_calls)
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == writes

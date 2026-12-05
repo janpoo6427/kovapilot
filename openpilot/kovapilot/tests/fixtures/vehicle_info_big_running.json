@@ -45,6 +45,13 @@
       "guide": null
     },
     {
+      "id": "steering.lane_centering_low",
+      "name": "저속 가운데 맞춤",
+      "state": "supported",
+      "reason": null,
+      "guide": null
+    },
+    {
       "id": "steering.lane_change_mode",
       "name": "차선 변경",
       "state": "supported",
