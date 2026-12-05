@@ -498,6 +498,19 @@ Telemetry frames also carry, display only:
 - `autoLaneChange`: `setting` (`on`/`off`/`unknown`), `laneChange` (modelV2 lane change state),
   `direction`, `auto` (`modelV2.meta.kovaAutoLaneChange` when the build has it, else `unknown`),
   `blindSpotLeft`/`blindSpotRight` and `blindSpotFresh` (`null` when the build has no such field).
+- `clusterLaneChange` (kova_lcdisplay_1205, janpoo 2026-12-05): `{"leftArrow": bool, "rightArrow": bool,
+  "leftTargetLane": bool, "rightTargetLane": bool, "leftAvailable": bool, "rightAvailable": bool}`. The first four are the
+  lane change display the Hyundai CAN-FD cluster gets (`carControl.hudControl` `left/rightLaneChangeArrow` and
+  `left/rightLaneChangeTarget` as they are, decided once in `openpilot/kovapilot/hud/lane_change_display.py`): while
+  openpilot steers (`carControl.latActive`) the arrow on the side of the driver's turn signal (both with the hazard lights)
+  and the target lane of a started lane change (`laneChangeStarting`, its direction only; waiting, also while blocked, and
+  finishing show none); all false without openpilot steering. `leftAvailable`/`rightAvailable` (janpoo 2026-12-05 16:38,
+  the side lane color): a lane change to that side would be allowed now while openpilot steers, `carControl.latActive` and
+  `hudControl.left/rightLaneChangeAvailable` (the decision the cluster LCA icon shows, `kovapilot/hud/lane_display.py`
+  `lane_change_available`); false without openpilot steering. Sent only with a carControl under 0.5 s old and valid; a frame
+  without it comes from an older kovapilot or a stale carControl, so the app draws none of it then. Example:
+  `"clusterLaneChange": {"leftArrow": true, "rightArrow": false, "leftTargetLane": true, "rightTargetLane": false,
+  "leftAvailable": true, "rightAvailable": false}`.
 - `drivingModel` (kova_modelname_1202): `{"running": "big" | "local" | "none" | "unknown",
   "displayName": string | null, "nameStatus": "verified" | "unknown"}`, the running model of
   `GET /v1/vehicle-info` (same evidence and name table), worked out at most once a second. A frame

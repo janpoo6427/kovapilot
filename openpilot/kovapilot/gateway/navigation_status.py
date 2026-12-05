@@ -135,6 +135,25 @@ def auto_lane_change_fields(model, car, setting: int | None) -> dict:
                                "auto": "unknown"}}
 
 
+def cluster_lane_change_fields(car_control) -> dict:
+  """clusterLaneChange (kova_lcdisplay_1205): the cluster lane change display kovapilot sends the car, carControl.hudControl
+  left/rightLaneChangeArrow and left/rightLaneChangeTarget as they are (kovapilot/hud/lane_change_display.py decides them),
+  and leftAvailable / rightAvailable (janpoo 12/05 16:38 #kovalink, the side lane color): a lane change to that side is
+  allowed now while openpilot steers, carControl.latActive and hudControl.left/rightLaneChangeAvailable (the existing
+  decision, kovapilot/hud/lane_display.py lane_change_available, the same the cluster LCA icon shows). {} when this message
+  has none. Display only, never raises."""
+  try:
+    hud = car_control.hudControl
+    steering = bool(car_control.latActive)
+    return {"clusterLaneChange": {"leftArrow": bool(hud.leftLaneChangeArrow), "rightArrow": bool(hud.rightLaneChangeArrow),
+                                  "leftTargetLane": bool(hud.leftLaneChangeTarget),
+                                  "rightTargetLane": bool(hud.rightLaneChangeTarget),
+                                  "leftAvailable": steering and bool(hud.leftLaneChangeAvailable),
+                                  "rightAvailable": steering and bool(hud.rightLaneChangeAvailable)}}
+  except Exception:
+    return {}
+
+
 class AutoLaneChangeSetting:
   """The saved steering.lane_change_mode value, read at most once a second; None when this build has no such setting."""
 

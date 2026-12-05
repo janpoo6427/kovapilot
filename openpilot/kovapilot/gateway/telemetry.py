@@ -8,11 +8,15 @@ from openpilot.kovapilot.config.cruise_sync_settings import applied_cruise_sync
 from openpilot.kovapilot.config.curve_slowdown_settings import applied_curve_slowdown, applied_nav_turn_slowdown
 from openpilot.kovapilot.config.parked_setting import fresh_message, parked_and_disengaged, parked_for_settings as parked_for_settings
 from openpilot.kovapilot.gateway.navigation_status import (NAVIGATION_FRESH_NS, AutoLaneChangeSetting,
-                                                          auto_lane_change_fields, navigation_fields)
+                                                          auto_lane_change_fields, cluster_lane_change_fields,
+                                                          navigation_fields)
 from openpilot.kovapilot.gateway.radar_objects import RadarObjects
 
 
 LANE_MIN_PROB = 0.2  # below this the app hides even an already shown ego lane line
+# KOVA kova_lcdisplay_1205: clusterLaneChange only from a carControl this new and valid, the same 0.5 s as the other cereal
+# sources (parked_setting.fresh_message); a missing service (older test samples) is not fresh
+CAR_CONTROL_FRESH_NS = 500_000_000
 
 
 def _points(line, limit=33):
@@ -89,6 +93,9 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
     scene.update(navigation_fields(sm["kovaNavigation"], now_ns))
   scene.update(auto_lane_change_fields(sm["modelV2"] if fresh_message(sm, now_ns, "modelV2") else None, car,
                                        auto_lane_change_setting))
+  # KOVA kova_lcdisplay_1205: the cluster lane change display (carControl.hudControl), left out without a fresh carControl
+  if _fresh(sm, now_ns, "carControl", CAR_CONTROL_FRESH_NS):
+    scene.update(cluster_lane_change_fields(sm["carControl"]))
   # radar vehicles for the road view; left out without current, error free radar tracks (radar_objects.py)
   objects = radar_objects(sm, now_ns) if radar_objects is not None else None
   if objects is not None:

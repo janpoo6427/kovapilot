@@ -12,6 +12,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.bridges.always_lateral_runtime import steering_requested
 from openpilot.kovapilot.hud.navigation import navigation_active
+from openpilot.kovapilot.hud.lane_change_display import lane_change_display
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
 from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
@@ -215,6 +216,12 @@ class Controls:
     hudControl.laneCentering = self.lane_centering_icon.update(
       CC.latActive, self.sm.alive['modelV2'] and lka_icon_lines_seen(model.laneLineProbs))
     hudControl.rightLaneChangeAvailable = model.meta.kovaLaneChangeAvailableRight
+    # KOVA kova_lcdisplay_1205 (janpoo 12/05 15:52 '1. B', 16:13): the cluster lane change arrows and target lane while openpilot
+    # steers, from the same lane change state as CC.left/rightBlinker above (kovapilot/hud/lane_change_display.py); the KovaLink
+    # gateway sends these fields as they are (telemetry clusterLaneChange)
+    (hudControl.leftLaneChangeArrow, hudControl.rightLaneChangeArrow,
+     hudControl.leftLaneChangeTarget, hudControl.rightLaneChangeTarget) = lane_change_display(
+      CC.latActive, CS.leftBlinker, CS.rightBlinker, model.meta.laneChangeState, model.meta.laneChangeDirection)
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
