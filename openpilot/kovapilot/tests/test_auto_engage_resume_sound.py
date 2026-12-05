@@ -47,13 +47,14 @@ def _set_release(d, button, *events):
 
 def test_accelerator_resume_plays_no_engage_sound(monkeypatch, tmp_path):
   d = Drive(monkeypatch, tmp_path)
-  # braking with a blinker on: the release does not engage again (carrot), the next accelerator press does
-  d.cs.leftBlinker = True
+  # braking with the wheel at 75 degrees: the release does not engage again (kova_brakeblinker_1204: before, a turn signal
+  # on kept it from engaging, as in carrot; it no longer does), the next accelerator press does
+  d.cs.steeringAngleDeg = 75.0
   sounds, _ = d.brake()
   assert sounds == [AudibleAlert.none] * len(sounds)
   d.cs.brakePressed = False
   assert not d.step()
-  d.cs.leftBlinker = False
+  d.cs.steeringAngleDeg = 0.0
   assert not d.step()
   d.cs.gasPressed = True
   assert d.step()

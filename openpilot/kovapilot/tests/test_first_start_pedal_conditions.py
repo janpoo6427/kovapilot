@@ -3,7 +3,8 @@
 ("D 넣고 20초 지나기 전은 준비중 메시지가 끝날 때부터는 켜지는것으로").
 
 - At the start moment (press, ready while held, release): a lead closer than 0.8 s at the speed starts only below
-  1 m/s; a blinker blocks (that close lead check comes first, as in carrot and pedal resume).
+  1 m/s. A blinker no longer blocks it (kova_blinkerresume_1204, janpoo 12/04 20:46; before it blocked after that close
+  lead check, as in carrot and pedal resume).
 - A wheel turned 70 degrees or more blocks at every step of the start window.
 - The same functions as pedal resume (engagement/pedal_resume.py accelerator_start_allowed, steering_blocks).
 - Pedal resume: no start before comma is ready, one right after Drive once it is.
@@ -37,13 +38,14 @@ def _moving_in_drive(runtime, speed=10.0):
 
 def test_shared_conditions():
   assert accelerator_start_allowed(v_ego=10.0, v_ego_cluster=10.0, lead_distance=0.0, blinker=False)
-  assert not accelerator_start_allowed(v_ego=10.0, v_ego_cluster=10.0, lead_distance=0.0, blinker=True)
+  # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46): a blinker does not block (before: no start)
+  assert accelerator_start_allowed(v_ego=10.0, v_ego_cluster=10.0, lead_distance=0.0, blinker=True)
   assert not accelerator_start_allowed(v_ego=10.0, v_ego_cluster=10.0, lead_distance=7.9, blinker=False)
   assert accelerator_start_allowed(v_ego=10.0, v_ego_cluster=10.0, lead_distance=8.1, blinker=False)
   # below 1 m/s with a lead closer than 0.8 s: starts, also with a blinker (carrot order, unchanged; janpoo not
-  # decided). Standing still (0 m/s) the 0.8 s distance is 0, so the blinker blocks there.
+  # decided). Standing still (0 m/s) the 0.8 s distance is 0: the blinker blocked there before, now it starts
   assert accelerator_start_allowed(v_ego=0.9, v_ego_cluster=0.9, lead_distance=0.5, blinker=True)
-  assert not accelerator_start_allowed(v_ego=0.0, v_ego_cluster=0.0, lead_distance=0.5, blinker=True)
+  assert accelerator_start_allowed(v_ego=0.0, v_ego_cluster=0.0, lead_distance=0.5, blinker=True)
   assert steering_blocks(70.0) and steering_blocks(-70.0) and not steering_blocks(69.9)
   # pedal resume uses the very same functions
   assert pedal_resume.accelerator_start_allowed is accelerator_start_allowed
@@ -65,23 +67,27 @@ def test_first_start_blocked_at_the_press_and_the_release(monkeypatch, tmp_path,
     runtime.cs.steeringAngleDeg = -90.0
   else:
     _lead(runtime, 7.0)  # closer than 0.8 s at 10 m/s
+  # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46): a blinker does not block the first start (before: no
+  # start at the press or the release); the wheel and the close lead still block
+  starts = block in ("left", "right")
   runtime.cs.gasPressed = True
   for _ in range(20):
-    assert not runtime.step(GAS), block
+    assert runtime.step(GAS) == starts, block
   runtime.cs.gasPressed = False
   for _ in range(10):
-    assert not runtime.step(), block
+    assert runtime.step() == starts, block
 
 
 def test_first_start_when_the_condition_clears_at_the_release(monkeypatch, tmp_path):
-  # pressed with the blinker on (no start in that hold), blinker off before the release: the release starts
+  # pressed with a lead too close (no start in that hold), the lead far before the release: the release starts
+  # (kova_blinkerresume_1204: before, the blinker on in that hold kept the press from starting; it no longer blocks)
   runtime = _runtime(monkeypatch, tmp_path)
   _moving_in_drive(runtime)
-  runtime.cs.leftBlinker = True
+  _lead(runtime, 7.0)  # closer than 0.8 s at 10 m/s
   runtime.cs.gasPressed = True
   for _ in range(5):
     assert not runtime.step(GAS)
-  runtime.cs.leftBlinker = False
+  _lead(runtime, 30.0)
   for _ in range(5):
     assert not runtime.step(GAS)
   runtime.cs.gasPressed = False

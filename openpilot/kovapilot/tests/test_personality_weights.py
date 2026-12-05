@@ -77,7 +77,8 @@ def start_time(d, before=0.0):
 
 @pytest.mark.parametrize("personality,delay", [(P.aggressive, 0.7), (P.standard, 1.0), (P.relaxed, 1.3), (P.moreRelaxed, 1.5)])
 def test_lane_change_start_waits_by_personality(personality, delay):
-  assert start_time(PersonalityDrive(personality), before=2.0) == pytest.approx(delay, abs=DT_MDL)
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s, clear 2.0 s before the signal: it ends 1.0 s after it
+  assert start_time(PersonalityDrive(personality), before=2.0) == pytest.approx(max(delay, 1.0), abs=DT_MDL)
 
 
 def test_missing_or_unseen_personality_is_standard():
@@ -87,7 +88,8 @@ def test_missing_or_unseen_personality_is_standard():
 
 def test_safety_waits_do_not_follow_personality():
   # BLINDSPOT_CLEAR_TIME 2.0 s since 2026-11-29 (carrot; 1.0 s before)
-  assert (alc_mod.BLINDSPOT_CLEAR_TIME, alc_mod.SIDE_LANE_HOLD) == (2.0, 0.2)
+  # kova_bsmlcfix_1204 3 A (janpoo 2026-12-04 20:48): BLINDSPOT_CLEAR_TIME 3.0 s with and without radar data (the expected values below)
+  assert (alc_mod.BLINDSPOT_CLEAR_TIME, alc_mod.SIDE_LANE_HOLD) == (3.0, 0.2)
   # blind spot occupied for 2 s after the turn signal: every personality waits the same 2 s after it clears
   starts = []
   for personality in PERSONALITIES:
@@ -100,12 +102,12 @@ def test_safety_waits_do_not_follow_personality():
     d.cs.leftBlindspot = False
     d.seconds(3.0)
     starts.append(next(i - first + 1 for i, s in enumerate(d.states) if i >= first and s[0] == LCS.laneChangeStarting) * DT_MDL)
-  assert starts == pytest.approx([4.0] * 4, abs=DT_MDL)
+  assert starts == pytest.approx([5.0] * 4, abs=DT_MDL)
   # aggressive right after the drive starts: the 2 s blind-spot clear time still holds, not 0.7 s
-  assert start_time(PersonalityDrive(P.aggressive)) == pytest.approx(2.0, abs=DT_MDL)
+  assert start_time(PersonalityDrive(P.aggressive)) == pytest.approx(3.0, abs=DT_MDL)
   # without radar data the blind spot must have been clear 2 s, for every personality
-  assert alc_mod.BLINDSPOT_CLEAR_TIME_NO_RADAR == 2.0
-  assert [start_time(PersonalityDrive(p, radar=False)) for p in PERSONALITIES] == pytest.approx([2.0] * 4, abs=DT_MDL)
+  assert alc_mod.BLINDSPOT_CLEAR_TIME_NO_RADAR == 3.0
+  assert [start_time(PersonalityDrive(p, radar=False)) for p in PERSONALITIES] == pytest.approx([3.0] * 4, abs=DT_MDL)
 
 
 def _lead(time_s, distance=6.0, speed=0.0, track_id=3):

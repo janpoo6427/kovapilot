@@ -13,9 +13,10 @@ decision 2), so a press that missed its start (not ready, entry blocked in its w
 The 20 s wait after Drive of pedal resume does not apply to this first start.
 
 The first start uses pedal resume's conditions (janpoo 11/30 09:01 "앞차, 깜빡이, 핸들조건은 첫 출발에도 적용하자"):
-at the start moment (press, ready while held, release) a lead too close for the speed starts only when stopped and a
-blinker blocks it (pedal_resume.accelerator_start_allowed); a wheel turned 70 degrees or more blocks it at every step
-(pedal_resume.steering_blocks). The brake-release 20 degree and 20 m lead rule is for pedal resume's brake release only.
+at the start moment (press, ready while held, release) a lead too close for the speed starts only when stopped
+(pedal_resume.accelerator_start_allowed; a turn signal no longer blocks it since kova_blinkerresume_1204, janpoo 12/04
+20:46); a wheel turned 70 degrees or more blocks it at every step (pedal_resume.steering_blocks). The brake-release
+20 degree and 20 m lead rule is for pedal resume's brake release only.
 
 From ignition on the start waits (gray cruise display) and is made on the first press in Drive, also when
 pulling away from a stop (janpoo 11/27 23:12). Park must have been seen in this session; reversing or Neutral
@@ -59,7 +60,7 @@ class AutoEngageInputs:
   manual_engage: bool = False
   hard_stop: bool = False
   enabled: bool = False
-  accelerator_start_ok: bool = True   # pedal_resume.accelerator_start_allowed (lead, blinker) at this moment
+  accelerator_start_ok: bool = True   # pedal_resume.accelerator_start_allowed (lead, not the turn signal) at this moment
   steering_ok: bool = True            # not pedal_resume.steering_blocks (wheel angle) at this moment
 
 

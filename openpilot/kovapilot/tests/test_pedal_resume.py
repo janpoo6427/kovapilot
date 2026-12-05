@@ -86,11 +86,12 @@ def test_accelerator_press_engages_while_still_pressed():
 
 
 def test_accelerator_release_with_the_turn_signal_still_on_does_not_resume():
-  # a press that did not start (turn signal), then the release with the signal still on: no start
+  # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46 "깜빡이가 켜져있을 때 제한 되는 조건만 우선 빼면"): before, the
+  # press with the turn signal on did not start and neither did the release with the signal still on; now both start
   driver = Driver(v_ego=40 / 3.6, v_ego_cluster=40 / 3.6)
-  assert not driver.gas_press(blinker=True)
+  assert driver.gas_press(blinker=True)
   assert not any(driver.hold(100, gas_pressed=True, blinker=True))
-  assert not driver.step(blinker=True)
+  assert driver.step(blinker=True)
   assert not any(driver.hold(60))
 
 
@@ -108,6 +109,17 @@ def test_accelerator_tap_starts_at_the_press():
   {"cruise_available": False}, {"enabled": True},
 ])
 def test_blocks(block):
+  if block == {"blinker": True}:
+    # Intent changed (kova_brakeblinker_1204, janpoo 12/04 22:32 "브레이크를 뗄 때도 깜빡이랑 상관없이 악셀과 동일하게"): the
+    # turn signal no longer blocks the brake release either (before: no start)
+    assert Driver(**block).brake_tap()
+    # Intent changed (kova_blinkerresume_1204, janpoo 12/04 20:46): the accelerator press and its release start (before:
+    # gas_release below, no start at either)
+    driver = Driver(**block, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6)
+    assert driver.gas_press()
+    assert not any(driver.hold(99, gas_pressed=True))
+    assert driver.step()
+    return
   assert not Driver(**block).brake_tap()
   assert not Driver(**block, v_ego=40 / 3.6, v_ego_cluster=40 / 3.6).gas_release()
 
@@ -298,10 +310,11 @@ def _gas_override_events(runtime):
 
 def _disengaged_by_brake_without_start(runtime):
   _main_and_brake(runtime)
-  # the brake is released with a turn signal on, so the brake release does not start
-  runtime.cs.leftBlinker = True
+  # the brake is released with the wheel at 75 degrees, so the brake release does not start (kova_brakeblinker_1204:
+  # before, a turn signal on kept it from starting; it no longer does)
+  runtime.cs.steeringAngleDeg = 75.0
   assert not runtime.step()
-  runtime.cs.leftBlinker = False
+  runtime.cs.steeringAngleDeg = 0.0
   for _ in range(5):
     assert not runtime.step()
 
@@ -351,8 +364,9 @@ def test_slowing_with_a_light_accelerator_does_not_block():
   # accelerator press with every start condition met started nothing (panda allowed controls)
   driver = Driver()
   slow = {"v_ego": 14 / 3.6, "v_ego_cluster": 14 / 3.6}
-  # a turn signal keeps the press and its release from starting, as at 16:38:31 (the wheel turning)
-  assert not any(driver.hold(60, gas_pressed=True, blinker=True, a_ego=-1.0, **slow))
-  assert not any(driver.hold(50, blinker=True, **slow))
+  # a lead too close for the speed keeps the press and its release from starting (kova_blinkerresume_1204: before, the
+  # turn signal did, as at 16:38:31 with the wheel turning; it no longer blocks the accelerator)
+  assert not any(driver.hold(60, gas_pressed=True, lead_distance=2.0, a_ego=-1.0, **slow))
+  assert not any(driver.hold(50, lead_distance=2.0, **slow))
   assert not any(driver.hold(10, **slow))
   assert driver.gas_press(**slow)

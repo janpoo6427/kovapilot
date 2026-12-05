@@ -31,7 +31,8 @@ follow the personality) when
     only records it (modelV2.meta.kovaLaneCameraRelease); every other check here stays and R adds no block,
   * driver monitoring is off, or on and not warning,
   * the driver has not braked or steered the other way since the blinker came on, and this blinker has not already
-    started an automatic lane change (one automatic lane change per blinker).
+    started an automatic lane change (one automatic lane change per blinker) nor taken the car into the next lane
+    (by hand too; back in the original lane it is judged again, below).
 
 Vehicles without a blind-spot monitor keep the stock nudge in 1 and 2 (a radar object still blocks it, below). Before the
 car has crossed into the new lane, a blind-spot warning or a radar object on the target side, braking, steering the other
@@ -53,6 +54,32 @@ One lane per turn signal (janpoo 2026-11-30 21:13 1A, DesireHelper): when a lane
 (the stalk held), the car keeps the new lane with the signal on; the next lane change needs the signal off and on again,
 for the nudge and the automatic start alike (before: DesireHelper went straight back to preLaneChange and a held stalk
 changed lanes again; 2026-11-30 drive 000007ba segment 11, 676-703 s).
+
+Crossed with the signal on (kova_crossblinker_1204, janpoo 2026-12-04 22:32 'A', plan 22:40): a signal that has taken
+the car into the next lane while it waits in preLaneChange (the driver crossing by hand while a side car or the start
+delay holds the automatic start: blinker_crossed, watch_blinker_crossing) starts no automatic lane change any more
+(block_reason 'used', engaged as well as on engaging), so the car does not go on into the lane after it (before: on
+keeping the signal on, about 2 s after the blind-spot warning went off the automatic start took the car one lane more).
+The nudge that way is unchanged (the driver asks for it), and so are the signal off and on again (a new signal) and an
+automatic lane change the signal has already started (used). Back in the original lane (the same two signs the other
+way: no model relabelling towards the signal side left and the car centre CROSSED_PAST inside that line again) the
+signal is judged again: blinker_crossed clears, used does not.
+
+Engaging with the turn signal on (kova_blinkerresume_1204, janpoo 2026-12-04 20:47 "깜빡이를 켜둔 상태에서 다시 악셀을
+밟아 크루즈가 켜지면 자동 차선 변경조건를 확인하고 변경 가능하다면 진입", decision 2 A at 21:02; pedal_resume no longer keeps the
+accelerator from starting with the signal on): on cars whose lane changes are judged (1 and 2 with a blind-spot
+monitor) the model frame where openpilot engages (carControl.enabled false to true: the accelerator, SET / RES or the
+first start alike) with one turn signal on counts as that signal coming on (renew in update, blinker_renewed): the start
+delay counts again from then, a brake or opposite steering before it (cancelled) is forgotten, and DesireHelper goes
+from off to preLaneChange with the speed floor of the signal coming on (AUTO_LANE_CHANGE_MIN_SPEED engaged in 2,
+LANE_CHANGE_SPEED_MIN otherwise; below it this signal changes no lane, also when the car is faster later; the signal
+off and on again is a new one). A signal whose lane change has crossed into the next lane (automatic, nudge or by hand:
+track_crossing, or the model relabelling the lines towards it or the car centre CROSSED_PAST over that line,
+watch_blinker_crossing) changes no lane again then (used stays); one that started and ended before crossing (cancel,
+return), or that came back into the original lane before engaging (kova_crossblinker_1204), is judged again. Braking or
+steering the other way after engaging cancels as before; during a lane change,
+disengaging, the MAIN off, the setting 0, cars without the judged lane change and engaging without a turn signal are
+unchanged. The side-lane checks, the driver monitoring, the outermost lane and the setting 1 nudge are as above.
 
 The return to the original lane (janpoo 2026-11-30 21:13 2A, 21:19): one state from the cancel on (ReturnPath: where the
 original lane is; ReturnPlan: where the car should be over time) and one row of RETURN_PROFILES for all of it. Normally
@@ -97,6 +124,17 @@ driver held the wheel against it 3.65 s at up to 646 and the car still went 0.64
 000007cf segment 15 (07:35:59, 65 km/h, started 0.2 m from the line, no hands): 0.81 m past it, the probability back at
 0.95 after the lane change ended (kova_mergelc2_1204: the 3 lane changes started 0.15-0.38 m from the line all went on or
 were held by the driver, the 3 started 1.05-1.79 m from it settled).
+
+The blind-spot start (kova_bsmlcfix_1204 3 A, janpoo 2026-12-04 20:48; taken alone by kova_bsmlcstart_1205, janpoo
+2026-12-05 07:02 'A': the start only. Drive 000007d5 segment 74, 19:24:00: the automatic lane change started 1.95 s after the
+blind-spot warning went off, the car that had been in the blind spot 20 m behind in the rear cell, and its warning came back
+1.5 s later): a start, automatic or by the nudge, needs the blind spot clear for BLINDSPOT_CLEAR_TIME (3.0 s, was 2.0 s;
+BLINDSPOT_CLEAR_TIME_NO_RADAR the same) and, with trusted rear cells, no car in the rear cell of that side within
+REAR_CELL_FAR_DIST, closing or not (it waits, rear_cells_wait; with untrusted cells the blind spot alone, as before). The car
+within REAR_CELL_FAR_DIST does not cancel a lane change in progress. The cancel, the return (its rows, the driver's hand, the
+hand-back to the model), the lane change steering and one start per turn signal are as before. The speed side,
+kovapilot/longitudinal/lane_change_speed.py, is as before (kova_bsmlcstart2_1205, janpoo 2026-12-05 08:04): it slows
+only for a car in the side lane ahead, to go in behind it, also while the start waits for a car behind.
 
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
@@ -148,11 +186,15 @@ DmDisableReason = log.DriverMonitoringState.DisableReason
 
 AUTO_LANE_CHANGE_MIN_SPEED = 30 * CV.KPH_TO_MS  # one constant, to be tuned after car tests
 # s the blind spot must have been clear. 1.0 s until 2026-11-29; 2.0 s as carrot (desire_helper update_obstacles
-# bsd_hold_sec=2.0, carrot-wip befd9965) by the janpoo 2026-11-29 19:50 safety decision
-BLINDSPOT_CLEAR_TIME = 2.0
+# bsd_hold_sec=2.0, carrot-wip befd9965) by the janpoo 2026-11-29 19:50 safety decision; 3.0 s by kova_bsmlcfix_1204 (janpoo
+# 2026-12-04 20:48 3 A, kova_bsmlcstart_1205 janpoo 2026-12-05 07:02: drive 000007d5 segment 74, 19:24:00, the automatic lane
+# change started 1.95 s after the warning went off, the car that had been in the blind spot 20 m behind in the rear cell,
+# and its warning came back 1.5 s later)
+# KOVA: 후측방 경고가 꺼진 뒤 3초(2초에서 늘림) 지나야 시작.
+BLINDSPOT_CLEAR_TIME = 3.0
 # without radar data (CarParams.radarUnavailable, or stale or faulted radar tracks) nothing sees a car that has just left
-# the blind spot ahead of the mirror; the same 2.0 s since BLINDSPOT_CLEAR_TIME is 2.0 s
-BLINDSPOT_CLEAR_TIME_NO_RADAR = 2.0  # s
+# the blind spot ahead of the mirror; the same as BLINDSPOT_CLEAR_TIME
+BLINDSPOT_CLEAR_TIME_NO_RADAR = 3.0  # s
 # The driver keeps steering towards the lane change side: steeringPressed with that torque sign within this time (bridges
 # a short release of the steering-pressed flag while the driver holds the wheel)
 DRIVER_PUSH_HOLD_TIME = 0.2  # s
@@ -220,6 +262,13 @@ REAR_CELL_RATE_FRAMES = 10  # model frames (0.5 s)
 # after it (falling back); the 25.0 -> 20.1 m step read as closing at 9.8 m/s and cancelled the lane change.
 # KOVA: 뒤 칸 거리가 한 장에 2m 넘게 바뀌면 새 값으로 보고 가까워지는 속도를 다시 셈(10장 잇따라 맞아야 받음).
 REAR_CELL_JUMP = 2.0  # m per model frame
+# kova_bsmlcfix_1204 (janpoo 2026-12-04 20:48 3 A; kova_bsmlcstart_1205): a car in the trusted rear cell nearer than this
+# keeps a start waiting (rear_cells_wait) whether it closes in or not, for REAR_CELL_HOLD_FRAMES and REAR_CELL_KEEP_TIME
+# after, as the block above; it does not cancel a lane change in progress. The cell distance ends at 25.0 m: 25.0 is a car
+# that far or farther (received qlogs 000007d5 70-84: 57% of the left rear cell readings with a car were 25.0, and the
+# blind-spot warning came on with the cell at 25.0 for closing cars), so it does not keep the start waiting.
+# KOVA: 믿을 수 있는 뒤칸에 25m 안 차가 보이면 가까워지지 않아도 시작을 기다림(진행 중 취소는 안 함).
+REAR_CELL_FAR_DIST = 25.0  # m
 CROSSED_JUMP = 1.5  # m: the current-lane centre jumps by about a lane width when the model relabels the lines
 CROSSED_OFFSET = 0.5  # m past the line towards the target lane
 # m the car centre is past the line it crosses (the target-side line of the original lane) before the model relabels:
@@ -626,7 +675,8 @@ def rear_cell_fast(distances) -> bool:
 class RearCellSource:
   """The stock rear cells (carState.sideCells) on cars that send them. A side is occupied while its rear cell has blocked
   (rear_cell_blocks) for REAR_CELL_HOLD_FRAMES. Only blocks: an empty cell is not a clear side (ready follows the
-  other sources). Without trusted cells (side_cells_trusted) it has no data and changes no decision."""
+  other sources). Without trusted cells (side_cells_trusted) it has no data and changes no decision. A car in it nearer than
+  REAR_CELL_FAR_DIST for REAR_CELL_HOLD_FRAMES keeps a start waiting (not ready, REAR_CELL_KEEP_TIME after; no cancel)."""
   name = "rear_cells"
 
   def __init__(self):
@@ -636,11 +686,15 @@ class RearCellSource:
     self.keep = [0, 0]  # model frames left of REAR_CELL_KEEP_TIME
     self.occupied = [False, False]
     self.fast_frames = [0, 0]  # model frames in a row rear_cell_fast
+    # kova_bsmlcfix_1204 (3 A): a car within REAR_CELL_FAR_DIST keeps a start waiting (not ready), held and kept as the block
+    self.far_hold = [0, 0]
+    self.far_keep = [0, 0]
+    self.waiting = [False, False]
 
   def update(self, CS) -> None:
     self.available = side_cells_trusted(CS)
     for side in (0, 1):
-      blocks = fast = False
+      blocks = fast = far = False
       if self.available and rear_cell(CS, side).detected:
         distance = float(rear_cell(CS, side).distance)
         if self.distances[side] and abs(distance - self.distances[side][-1]) > REAR_CELL_JUMP:
@@ -648,6 +702,7 @@ class RearCellSource:
         self.distances[side].append(distance)
         blocks = rear_cell_blocks(self.distances[side])
         fast = rear_cell_fast(self.distances[side])
+        far = distance < REAR_CELL_FAR_DIST
       else:
         self.distances[side].clear()
       self.fast_frames[side] = self.fast_frames[side] + 1 if fast else 0
@@ -656,6 +711,11 @@ class RearCellSource:
         self.keep[side] = round(REAR_CELL_KEEP_TIME / DT_MDL)
       self.occupied[side] = self.keep[side] > 0
       self.keep[side] = max(self.keep[side] - 1, 0)
+      self.far_hold[side] = self.far_hold[side] + 1 if far else 0
+      if self.far_hold[side] >= REAR_CELL_HOLD_FRAMES:
+        self.far_keep[side] = round(REAR_CELL_KEEP_TIME / DT_MDL)
+      self.waiting[side] = self.far_keep[side] > 0
+      self.far_keep[side] = max(self.far_keep[side] - 1, 0)
 
   def fast(self, side: int) -> bool:
     """rear_cell_fast for REAR_CELL_HOLD_FRAMES in a row on that side (trusted cells only)."""
@@ -663,10 +723,13 @@ class RearCellSource:
 
   def report(self, CS, side: int) -> SideReport:
     occupied = self.occupied[side]
+    waiting = self.waiting[side]  # kova_bsmlcfix_1204: a car within REAR_CELL_FAR_DIST, not ready (no cancel)
     if not self.available:
       # untrusted now: a car the cell held just before still counts
-      return SideReport(self.name, True, True, False) if occupied else SideReport(self.name, False)
-    return SideReport(self.name, True, occupied, not occupied)
+      if occupied:
+        return SideReport(self.name, True, True, False)
+      return SideReport(self.name, True, False, False) if waiting else SideReport(self.name, False)
+    return SideReport(self.name, True, occupied, not occupied and not waiting)
 
 
 def side_lane_clear(reports) -> tuple[bool, str]:
@@ -907,6 +970,13 @@ class AutoLaneChange:
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, None)  # s after the blinker comes on
     self.used = False  # this blinker started an automatic lane change
     self.cancelled = False  # braking or opposite steering since this blinker came on
+    # kova_blinkerresume_1204: engaging with the turn signal on renews it (module docstring)
+    # this blinker's lane change crossed into the next lane (also by hand); kova_crossblinker_1204: the automatic start
+    # reads it as well and back in the original lane it clears (watch_blinker_crossing)
+    self.blinker_crossed = False
+    self.blinker_relabels = 0  # kova_crossblinker_1204: net model relabels towards this blinker's side since it came on
+    self.blinker_prev_offset: float | None = None  # lane_centre_offset of the last frame with this blinker on
+    self.renewed = False  # engaged this frame with this blinker on (DesireHelper: the signal coming on)
     self.reason = ""
     # the automatic lane change in progress
     self.active_dir = LaneChangeDirection.none
@@ -993,6 +1063,7 @@ class AutoLaneChange:
     self.lane_camera = self.read_lane_camera(sm, now_ns)
     self.lane_camera_release = LaneCameraRelease.none
     self.poll_setting(lane_change_state == LaneChangeState.off and not self.returning)
+    engaged_before = self.engaged
     self.engaged = bool(sm["carControl"].enabled)
     self.main_on = bool(CS.cruiseState.available)
     self.start_delay = personality_value(LANE_CHANGE_START_DELAY_S, current_personality(sm))
@@ -1012,11 +1083,24 @@ class AutoLaneChange:
     new_blinker = one_blinker and direction != self.blinker_dir  # the turn signal on again (kova_lcsettle_1204)
     if not one_blinker or direction != self.blinker_dir:
       self.blinker_frames, self.used, self.cancelled = 0, False, False
+      self.blinker_crossed, self.blinker_prev_offset, self.blinker_relabels = False, None, 0
     self.blinker_dir = direction
+    # kova_blinkerresume_1204 (janpoo 12/04 20:47, decision 2 A): engaging (carControl.enabled false -> true, by the
+    # accelerator, SET / RES or the first start) with this blinker on renews it as the signal coming on: the start delay
+    # counts again from now, a brake or opposite steering before is forgotten, and it may start a lane change again
+    # unless it has crossed into the next lane already (used stays then). A lane change in progress goes on as it was.
+    # KOVA: 깜빡이 켠 채 다시 켜지면 깜빡이를 새로 켠 것처럼(기다림 다시 셈·취소 지움, 이미 선을 넘은 깜빡이는 다시 안 함).
+    self.renewed = False
+    if (one_blinker and not new_blinker and self.engaged and not engaged_before and self.judged() and
+        lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)):
+      self.blinker_frames, self.cancelled = 0, False
+      self.used = self.blinker_crossed
+      self.renewed = not self.blinker_crossed
     if one_blinker:
       self.blinker_frames += 1
       if CS.brakePressed or self.opposite_steer(direction):
         self.cancelled = True
+      self.watch_blinker_crossing(model)
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
@@ -1041,6 +1125,35 @@ class AutoLaneChange:
     CS = self.CS
     return bool(CS.steeringPressed) and ((direction == LaneChangeDirection.left and CS.steeringTorque < 0) or
                                          (direction == LaneChangeDirection.right and CS.steeringTorque > 0))
+
+  def watch_blinker_crossing(self, model) -> None:
+    """kova_blinkerresume_1204: this blinker's lane change crossed into the next lane, also one by hand that openpilot
+    does not follow: the model relabelled the lines towards the blinker side (CROSSED_JUMP) or the car centre is
+    CROSSED_PAST over the line on that side (the signs of track_crossing). The renew on engaging and
+    (kova_crossblinker_1204) the automatic start (block_reason) read it. Back in the original lane it clears, by the
+    same two signs the other way: the relabels towards the blinker side are undone (blinker_relabels, relabels the
+    other way count back) and the car centre is CROSSED_PAST inside the blinker-side line of the model's current lane."""
+    if getattr(model, "laneLines", None) is None:
+      return
+    offset = lane_centre_offset(model)
+    if offset is None:
+      return
+    towards = -1.0 if self.blinker_dir == LaneChangeDirection.left else 1.0  # blinker side, right positive
+    step = None if self.blinker_prev_offset is None else (offset - self.blinker_prev_offset) * towards
+    jumped = step is not None and step > CROSSED_JUMP
+    if jumped:
+      self.blinker_relabels += 1
+    elif step is not None and step < -CROSSED_JUMP:
+      self.blinker_relabels -= 1
+    line = model.laneLines[2 if towards > 0 else 1]
+    inside = float(line.y[0]) * towards if len(line.y) > 0 else None  # m from the car centre in to that line
+    past = inside is not None and inside < -CROSSED_PAST
+    if jumped or past:
+      self.blinker_crossed = True
+    elif self.blinker_relabels <= 0 and inside is not None and inside > CROSSED_PAST:
+      # KOVA kova_crossblinker_1204: 넘었던 선 안쪽(원래 차로)으로 돌아오면 그 깜빡이로 다시 판단.
+      self.blinker_crossed = False
+    self.blinker_prev_offset = offset
 
   def opposite_steer_held(self) -> bool:
     """The driver steers against the lane change in progress with OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME."""
@@ -1138,6 +1251,12 @@ class AutoLaneChange:
   def speed_min(self, default: float) -> float:
     return min(default, AUTO_LANE_CHANGE_MIN_SPEED) if self.enabled and self.engaged else default
 
+  def blinker_renewed(self) -> bool:
+    """kova_blinkerresume_1204: engaged this model frame with one turn signal on (update): DesireHelper takes it as the
+    signal coming on (off to preLaneChange with its speed floor). False once this signal has crossed into the next lane,
+    on cars whose lane changes are not judged and during a lane change."""
+    return self.renewed
+
   def start_allowed(self, direction) -> bool:
     self.reason = self.block_reason(direction)
     return self.reason == ""
@@ -1149,7 +1268,10 @@ class AutoLaneChange:
       return "not_engaged"
     if direction == LaneChangeDirection.none or direction != self.blinker_dir:
       return "no_blinker"
-    if self.used:
+    if self.used or self.blinker_crossed:
+      # kova_crossblinker_1204 (janpoo 2026-12-04 22:32 'A'): a signal that has taken the car into the next lane (also
+      # by hand while waiting here) starts no automatic lane change; the nudge does not come here
+      # KOVA: 켜진 채 그 깜빡이로 옆 차로에 넘어갔으면(손 포함) 그 깜빡이로는 자동 시작 차단, 밀어서는 그대로.
       return "used"
     if self.cancelled:
       return "cancelled"
@@ -1280,6 +1402,8 @@ class AutoLaneChange:
         relabelled = jumped or offset * towards > CROSSED_OFFSET
         self.watch_new_lane(model, (1, 2) if relabelled else ((2, 3) if towards > 0 else (0, 1)))
       self.crossed = True
+      if self.active_dir == self.blinker_dir:
+        self.blinker_crossed = True  # kova_blinkerresume_1204: this blinker changes no lane again on engaging
     self.prev_offset = offset
 
   def update_return(self, model, CS) -> None:
@@ -1589,7 +1713,8 @@ class AutoLaneChange:
       return self.settle_state()
     if lane_change_state != LaneChangeState.preLaneChange:
       return AutoState.none
-    waits = (BlindSpotSource.name + "_wait", ModelLaneSource.name + "_wait", RadarTrackSource.name + "_wait")
+    waits = (BlindSpotSource.name + "_wait", ModelLaneSource.name + "_wait", RadarTrackSource.name + "_wait",
+             RearCellSource.name + "_wait")
     if self.enabled:
       reason = self.block_reason(self.blinker_dir)
       if reason in ("", "delay"):

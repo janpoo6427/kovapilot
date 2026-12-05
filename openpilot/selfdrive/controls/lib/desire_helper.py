@@ -37,7 +37,11 @@ class DesireHelper:
       if alc is not None:
         alc.stopped()
     else:
-      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not below_lane_change_speed \
+      # KOVA kova_blinkerresume_1204 (janpoo 2026-12-04 20:47): engaging with the turn signal on is that signal coming on
+      # (AutoLaneChange.blinker_renewed: carControl.enabled false -> true with one signal on, judged lane change cars,
+      # not once the signal has crossed into the next lane); the speed floor and the rest below are unchanged
+      blinker_came_on = not self.prev_one_blinker or (alc is not None and alc.blinker_renewed())
+      if self.lane_change_state == LaneChangeState.off and one_blinker and blinker_came_on and not below_lane_change_speed \
          and not lane_change_disabled:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_timer = 0.0
