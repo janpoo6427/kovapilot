@@ -147,7 +147,7 @@ def test_auto_start_waits_for_radar_object_beside():
   assert d.dh.lane_change_state == LCS.preLaneChange
   assert d.alc.block_reason(LCD.left) == "radar_tracks"
   assert d.alc.state == AutoState.none and d.blocked[-1]
-  d.points = [point(7, 6.0, LEFT_LANE_Y, 1.0)]  # moved ahead out of the near zone
+  d.points = [point(7, 30.0, LEFT_LANE_Y, 1.0)]  # moved ahead out of the near zone and of the side front gap (25 m at 25 m/s)
   d.seconds(RADAR_CLEAR_TIME - 0.1)
   assert d.dh.lane_change_state == LCS.preLaneChange and d.alc.state == AutoState.waiting
   assert not d.blocked[-1]
@@ -380,7 +380,9 @@ def test_radar_lost_far_or_ghost_does_not_block():
   d.points = [point(3, RADAR_LOST_NEAR_DIST + 5.0, LEFT_LANE_Y, 2.0)]  # moving away, far ahead
   d.seconds(0.5)
   d.points = []
-  d.seconds(0.6)
+  # kova_sidegap_1205: 15 m ahead at 25 m/s is within the side front gap (25 m), so the start waits RADAR_CLEAR_TIME after
+  # it is gone (not the lost keep of a near track, RADAR_LOST_KEEP_MIN 2 s)
+  d.seconds(RADAR_CLEAR_TIME + 0.1)
   assert d.alc.used  # the automatic lane change started
   d2 = RadarDrive()
   d2.blinker("left")
