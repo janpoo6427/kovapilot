@@ -2,7 +2,7 @@ from math import isfinite
 
 from openpilot.kovapilot.config.parked_setting import fresh_message
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, personality_value
-from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, turn_entered
 from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 
 
@@ -27,6 +27,27 @@ class LaunchRuntime:
   def __init__(self):
     self.profile: LaunchProfile | None = None
 
+  @property
+  def leaving_turn(self) -> bool:
+    """In a turn or after it until the state is done, as of the last constrain (kova_launchaccelpush_1205, janpoo 12/05 17:00
+    '2.B')."""
+    return self.profile is not None and self.profile.after_turn
+
+  def leaving_turn_now(self, sm, *, now_ns: int, reset_state: bool) -> bool:
+    """The same for this frame, before constrain runs (the planner sets the MPC weights first): as of the last constrain, or a
+    turn the state enters now (the inputs and the threshold of constrain), so the first frame of a turn counts too. The planner
+    then keeps the cruise limits (personality_weights.TURN_CRUISE_ACCEL_LIMITS) and the MPC acceleration change weight
+    (TURN_MPC_JERK_FACTOR) of before (kova_launchaccelpush2_1205, janpoo 12/05 18:40 '2.B')."""
+    if self.leaving_turn:
+      return True
+    if self.profile is None or not self._allowed(sm, now_ns, reset_state):
+      return False
+    state = sm["carState"]
+    if state.standstill and abs(state.vEgo) < 0.1:  # standing: no turn (constrain's `standing`)
+      return False
+    curvature = turn_curvature(sm)
+    return turn_entered(state.vEgo ** 2 * curvature, curvature)
+
   def select(self, personality) -> None:
     reaction = personality_value(LAUNCH_PROFILE, personality)
     if self.profile is None:
@@ -48,18 +69,23 @@ class LaunchRuntime:
       return None
     return LeadObservation(lead.radarTrackId, lead.dRel, lead.vLead, sm.logMonoTime["radarState"])
 
-  def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
-                previous_accel: float, dt: float) -> tuple[float, bool]:
-    if self.profile is None:
-      self.select(sm["selfdriveState"].personality)
+  @staticmethod
+  def _allowed(sm, now_ns: int, reset_state: bool) -> bool:
     state, control = sm["carState"], sm["carControl"]
     manual_resume = any(button.pressed and str(button.type) in ("accelCruise", "resumeCruise", "setCruise") for button in state.buttonEvents)
-    allowed = (
+    return (
       not reset_state and all(fresh_message(sm, now_ns, service) for service in ("carState", "carControl", "controlsState", "selfdriveState", "modelV2"))
       and sm["selfdriveState"].active and control.enabled and control.longActive
       and not sm["controlsState"].forceDecel and state.canValid and str(state.gearShifter) == "drive" and isfinite(state.vEgo)
       and not (state.brakePressed or state.regenBraking or state.parkingBrake or state.brakeHoldActive or state.gasPressed or state.accFaulted or manual_resume)
     )
+
+  def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
+                previous_accel: float, dt: float) -> tuple[float, bool]:
+    if self.profile is None:
+      self.select(sm["selfdriveState"].personality)
+    state = sm["carState"]
+    allowed = self._allowed(sm, now_ns, reset_state)
     standing = state.standstill and abs(state.vEgo) < 0.1
     curvature = turn_curvature(sm) if allowed else 0.0
     return self.profile.constrain(

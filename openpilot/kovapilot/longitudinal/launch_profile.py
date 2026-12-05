@@ -13,12 +13,16 @@ One state for every departure, with or without a lead ahead, and for every turn:
   also from idle). The ramp limits hold and the acceleration is also at most sqrt(TURN_TOTAL_ACCEL^2 - lateral^2), so
   acceleration and lateral acceleration together stay within TURN_TOTAL_ACCEL. Straight again for TURN_EXIT_NS: ramp
   (janpoo 3: as after a launch, the personality cap up to 20 km/h, released to ACCEL_MAX by 40 km/h, done at 40 km/h).
+  From the turn on until done the rise and the cap are the reaction's `turn` ones (TurnReaction) when it has them
+  (kova_launchaccelpush_1205, janpoo 2026-12-05 17:00 '2.B': leaving a turn keeps the values of before, apart from the
+  launch); the start hold, the lead hold and the creep cap stay the launch ones.
 - done: at RELEASE_SPEED_BP[-1] when not turning (after a turn: once the rise is no longer limited, no step at the end);
   again at the next standstill or turn.
 
 The result only ever lowers the planner target (min); the planner's stop decision, every deceleration and the lead
 MPC win as they are. Driver pedals, gear, disengaging and stale inputs end it at once (kovapilot/bridges/launch_runtime.py).
-The table is kovapilot/config/personality_weights.py LAUNCH_PROFILE (the same table for launches and turns).
+The table is kovapilot/config/personality_weights.py LAUNCH_PROFILE; its `turn` parts are TURN_PROFILE there (until
+kova_launchaccelpush_1205 launches and turns had the same rise and cap).
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -49,12 +53,19 @@ TURN_EXIT_NS = 500_000_000
 
 
 @dataclass(frozen=True)
+class TurnReaction:
+  jerk: float | None            # m/s^3 at most while rising in a turn and after it until done; None: no limit
+  accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0] in a turn and after it until done
+
+
+@dataclass(frozen=True)
 class LaunchReaction:
   start_hold_ns: int            # keep standing this long after the planner first wants to move
   lead_hold_ns: int | None      # after a stopped lead's confirmed departure; None: no wait on the lead
   creep_accel: float | None     # m/s^2 at most until the car moves; None: no limit
-  jerk: float | None            # m/s^3 at most while rising (launch and turn); None: no limit
-  accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0] (launch and turn)
+  jerk: float | None            # m/s^3 at most while rising (launch, and turn without `turn`); None: no limit
+  accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0] (launch, and turn without `turn`)
+  turn: TurnReaction | None = None  # the rise and cap from a turn on until done; None: the launch ones
 
 
 class LaunchPhase(IntEnum):
@@ -69,6 +80,13 @@ def turn_accel_limit(lat_accel: float) -> float:
   """The acceleration left for speeding up while the car takes `lat_accel` m/s^2 sideways (never negative)."""
   lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
   return sqrt(max(0.0, TURN_TOTAL_ACCEL ** 2 - lat ** 2))
+
+
+def turn_entered(lat_accel: float, curvature: float) -> bool:
+  """A turn starts (or goes on) at this lateral acceleration (m/s^2) or path curvature (1/m); an unusable value is none."""
+  lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
+  curv = abs(curvature) if isfinite(curvature) else 0.0
+  return lat >= TURN_ENTER_LAT_ACCEL or curv >= TURN_ENTER_CURVATURE
 
 
 class LaunchProfile:
@@ -103,7 +121,7 @@ class LaunchProfile:
   def _update_turn(self, lat_accel: float, curvature: float, now_ns: int) -> bool:
     lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
     curv = abs(curvature) if isfinite(curvature) else 0.0
-    if lat >= TURN_ENTER_LAT_ACCEL or curv >= TURN_ENTER_CURVATURE:
+    if turn_entered(lat, curv):
       self.turning, self.straight_since = True, None
     elif self.turning and lat < TURN_STRAIGHT_LAT_ACCEL and curv < TURN_STRAIGHT_CURVATURE:
       self.straight_since = now_ns if self.straight_since is None else self.straight_since
@@ -113,15 +131,23 @@ class LaunchProfile:
       self.straight_since = None
     return self.turning
 
+  def rise_and_cap(self) -> tuple[float | None, float]:
+    """(jerk, accel_cap) now: the reaction's `turn` ones from a turn on until done (after_turn), else the launch ones."""
+    r = self.reaction
+    if self.after_turn and r.turn is not None:
+      return r.turn.jerk, r.turn.accel_cap
+    return r.jerk, r.accel_cap
+
   def accel_limit(self, v_ego: float, previous_accel: float, dt: float, lat_accel: float | None = None) -> float:
     r = self.reaction
-    limit = float(np.interp(v_ego, RELEASE_SPEED_BP, (r.accel_cap, ACCEL_MAX)))
+    jerk, accel_cap = self.rise_and_cap()
+    limit = float(np.interp(v_ego, RELEASE_SPEED_BP, (accel_cap, ACCEL_MAX)))
     if r.creep_accel is not None and not self.moved:
       limit = min(limit, r.creep_accel)
     if lat_accel is not None:
       limit = min(limit, turn_accel_limit(lat_accel))
-    if r.jerk is not None:
-      limit = min(limit, max(previous_accel, 0.0) + r.jerk * dt)
+    if jerk is not None:
+      limit = min(limit, max(previous_accel, 0.0) + jerk * dt)
     return limit
 
   def _released(self, now_ns: int) -> bool:

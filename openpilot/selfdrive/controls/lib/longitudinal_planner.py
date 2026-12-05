@@ -9,7 +9,8 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
-from openpilot.kovapilot.config.personality_weights import cruise_accel_limits, received_personality
+from openpilot.kovapilot.config.personality_weights import (cruise_accel_limits, mpc_jerk_factor, received_personality,
+                                                            turn_cruise_accel_limits, turn_mpc_jerk_factor)
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -18,6 +19,8 @@ from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, get_T_FOLLOW
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (A_CHANGE_COST, A_EGO_COST, DANGER_ZONE_COST, J_EGO_COST,
+                                                                           LIMIT_COST, V_EGO_COST, X_EGO_COST, X_EGO_OBSTACLE_COST)
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
@@ -144,7 +147,25 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=personality)
+    # KOVA: the launch state (launch.constrain below) runs with openpilot longitudinal without PCM cruise. In a turn and after it
+    # until that state is done (also its first turn frame, kova_launchaccelpush2_1205) the MPC weight and the cruise limits are
+    # those of before (janpoo 12/05 17:00 / 18:40 '2.B'). KOVA: 회전 안·회전 뒤 풀릴 때까지(회전 첫 프레임부터)는 MPC 무게·크루즈 상한 지금 값.
+    launch_runs = (launch is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly
+                   and not self.CP.notCar)
+    leaving_turn = launch_runs and launch.leaving_turn_now(sm, now_ns=now_ns, reset_state=reset_state)
+
+    # KOVA kova_launchaccel_1205 (janpoo 12/05 16:14): the weights of LongitudinalMpc.set_weights, with the acceleration change
+    # factor of the driving personality table (personality_weights.MPC_JERK_FACTOR, unknown: standard) in place of
+    # long_mpc.get_jerk_factor. long_mpc.py is unchanged. KOVA: MPC 가속 변화 무게를 주행 성향 표에서 가져온다(나머지 무게 그대로).
+    # In a turn and after it until the launch state is done the factor of before (personality_weights.TURN_MPC_JERK_FACTOR,
+    # kova_launchaccelpush2_1205, janpoo 12/05 18:40 '2.B'), as the turn cruise limits below. KOVA: 회전 안·회전 뒤 풀릴 때까지는 지금 무게.
+    if leaving_turn:
+      jerk_factor = turn_mpc_jerk_factor(personality)
+    else:
+      jerk_factor = mpc_jerk_factor(personality)
+    a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
+    self.mpc.set_cost_weights([X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST],
+                              [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST])
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
     else:
@@ -179,12 +200,18 @@ class LongitudinalPlanner:
     a_cruise_prev = self.a_cruise
     # KOVA kova_personaccel_1204 (janpoo 12/04 00:48): the cruise candidate towards the set speed is clipped to the limits of the
     # driving personality (personality_weights.CRUISE_ACCEL_LIMITS: slowing down at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2, accelerating
-    # at most 2.0 / 2.0 / 1.2 to 0.8 / 0.9 to 0.6 m/s^2); standard is A_CRUISE_MIN and ACCEL_MAX as before, and so is the time
+    # at most 2.0 / 2.0 / 1.4 to 0.9 / 1.1 to 0.7 m/s^2 since kova_launchaccel_1205, before 1.2 to 0.8 / 0.9 to 0.6); standard is
+    # A_CRUISE_MIN and ACCEL_MAX as before, and so is the time
     # before selfdriveState is received. A forced deceleration (forceDecel: v_cruise 0) keeps A_CRUISE_MIN and ACCEL_MAX.
     # The cruise jerk limits below in get_cruise_accel are unchanged, so a level changed while driving is followed within them.
     # KOVA: 설정 속도에 맞추는 크루즈 후보의 감속·가속 한도가 주행 성향을 따른다(2칸·못 받음·강제 감속은 지금과 같음).
     if sm['controlsState'].forceDecel:
       a_cruise_min, a_cruise_max = A_CRUISE_MIN, ACCEL_MAX
+    elif leaving_turn:
+      # KOVA kova_launchaccelpush_1205 (janpoo 12/05 17:00 '2.B'): in a turn and after it until the launch state is done (see
+      # leaving_turn above), the cruise limits of before (personality_weights.TURN_CRUISE_ACCEL_LIMITS), as the turn limits themselves.
+      # KOVA: 회전 안·회전 뒤 풀릴 때까지는 크루즈 후보도 지금 값(3칸 1.2·4칸 0.9 등), 풀리면 위 성향 표.
+      a_cruise_min, a_cruise_max = turn_cruise_accel_limits(received_personality(sm), v_ego)
     else:
       a_cruise_min, a_cruise_max = cruise_accel_limits(received_personality(sm), v_ego)
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, a_cruise_prev, self.output_a_target, self.dt, a_cruise_min, a_cruise_max)
@@ -291,7 +318,7 @@ class LongitudinalPlanner:
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
     # only lowers the target and keeps the stop request while it holds, so stops, braking and the lead MPC win as they are.
-    if launch is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly and not self.CP.notCar:
+    if launch_runs:
       output_a_target, self.output_should_stop = launch.constrain(
         sm, now_ns=now_ns, reset_state=reset_state, should_stop=self.output_should_stop,
         target_accel=output_a_target, previous_accel=a_prev, dt=self.dt,

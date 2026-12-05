@@ -8,7 +8,7 @@ from typing import NamedTuple
 from opendbc.car.interfaces import ACCEL_MAX
 from openpilot.cereal import log
 from openpilot.kovapilot.config.longitudinal_personality import DEFAULT_PERSONALITY, VALID_PERSONALITIES
-from openpilot.kovapilot.longitudinal.launch_profile import LaunchReaction
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchReaction, TurnReaction
 
 P = log.LongitudinalPersonality
 
@@ -20,18 +20,44 @@ LANE_CHANGE_START_DELAY_S = {
   P.moreRelaxed: 1.5,
 }
 
-# Launch from a standstill and leaving a turn (openpilot longitudinal, janpoo 2026-11-30 "1 departs at once, 4 slowly",
-# turns follow the same rise and cap), see
+# Leaving a turn (openpilot longitudinal, janpoo 2026-11-30 1A, 2A, 3; kovapilot/longitudinal/launch_profile.py turn): the
+# acceleration rise (m/s^3 or None) and the cap below 20 km/h (m/s^2, opened to ACCEL_MAX at 40 km/h) from a turn on until the
+# state is done. Since kova_launchaccelpush_1205 (janpoo 2026-12-05 17:00 '2.B': the acceleration leaving a turn stays as it
+# is, apart from the launch) it is its own table, the launch values of before kova_launchaccel_1205; LAUNCH_PROFILE below
+# takes it as its `turn` part. While it lasts the planner cruise candidate also keeps the cruise limits of before
+# (TURN_CRUISE_ACCEL_LIMITS) and the lead MPC its acceleration change weight of before (TURN_MPC_JERK_FACTOR, since
+# kova_launchaccelpush2_1205, janpoo 2026-12-05 18:40 '2.B'), so leaving a turn is as before on every level, also behind a lead.
+# KOVA: 회전에서 나올 때(회전 안·회전 뒤 풀릴 때까지)는 출발 표와 따로 지금 값 — 1칸 저크 없음·상한 2.0, 2칸 1.6·1.6, 3칸 1.0·1.2, 4칸 0.6·0.9.
+# 그동안 크루즈 가속 상한(TURN_CRUISE_ACCEL_LIMITS)·앞차 따라가기 MPC 가속 변화 무게(TURN_MPC_JERK_FACTOR)도 지금 값.
+TURN_PROFILE = {
+  P.aggressive: TurnReaction(jerk=None, accel_cap=2.0),
+  P.standard: TurnReaction(jerk=1.6, accel_cap=1.6),
+  P.relaxed: TurnReaction(jerk=1.0, accel_cap=1.2),
+  P.moreRelaxed: TurnReaction(jerk=0.6, accel_cap=0.9),
+}
+
+# Launch from a standstill (openpilot longitudinal, janpoo 2026-11-30 "1 departs at once, 4 slowly"), see
 # kovapilot/longitudinal/launch_profile.py: (start hold after the planner wants to move, ns; hold after a stopped
 # lead's confirmed departure, ns or None; acceleration until the car moves, m/s^2 or None; acceleration rise, m/s^3 or
-# None; acceleration cap below 20 km/h, m/s^2, opened to ACCEL_MAX at 40 km/h). It only lowers the planner target, so
+# None; acceleration cap below 20 km/h, m/s^2, opened to ACCEL_MAX at 40 km/h; the rise and cap leaving a turn,
+# TURN_PROFILE). It only lowers the planner target, so
 # aggressive (no limits, cap ACCEL_MAX) departs exactly as before. The lead holds are those of the former lead restart
-# response (relaxed 0.3 s, moreRelaxed 0.65 s; aggressive and standard none).
+# response (relaxed 0.3 s, moreRelaxed 0.65 s; aggressive and standard none) until kova_launchaccel_1205 (janpoo 2026-12-05 13:26
+# "1칸은 민첩하게 4칸은 느긋하지만 지금보다는 좀 더 빠르게", 16:14 "1. A 2. A", 17:00 "1.B 2.B 3.A"): standard rises at 2.0 m/s^3 to 1.8 m/s^2 (was
+# 1.6, 1.6), relaxed holds 0.2 s / 0.2 s, creeps at 0.5 and rises at 1.3 to 1.4 (was 0.3 s / 0.3 s, 0.4, 1.0, 1.2), moreRelaxed
+# holds 0.45 s / 0.5 s, creeps at 0.4 and rises at 0.8 to 1.1 (was 0.6 s / 0.65 s, 0.3, 0.6, 0.9); aggressive as it was.
+# Leaving a turn keeps the values of before (TURN_PROFILE).
+# KOVA: 출발 표(정차에서 떠날 때만) — 2칸 저크 2.0·상한 1.8, 3칸 대기 0.2 s·앞차 0.2 s·처음 0.5·저크 1.3·상한 1.4, 4칸 0.45 s·0.5 s·0.4·0.8·1.1(1칸 그대로).
+# 회전에서 나올 때는 이 표가 아니라 TURN_PROFILE(지금 값)을 쓴다.
 LAUNCH_PROFILE = {
-  P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0),
-  P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.6, accel_cap=1.6),
-  P.relaxed: LaunchReaction(start_hold_ns=300_000_000, lead_hold_ns=300_000_000, creep_accel=0.4, jerk=1.0, accel_cap=1.2),
-  P.moreRelaxed: LaunchReaction(start_hold_ns=600_000_000, lead_hold_ns=650_000_000, creep_accel=0.3, jerk=0.6, accel_cap=0.9),
+  P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0,
+                               turn=TURN_PROFILE[P.aggressive]),
+  P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=2.0, accel_cap=1.8,
+                             turn=TURN_PROFILE[P.standard]),
+  P.relaxed: LaunchReaction(start_hold_ns=200_000_000, lead_hold_ns=200_000_000, creep_accel=0.5, jerk=1.3, accel_cap=1.4,
+                            turn=TURN_PROFILE[P.relaxed]),
+  P.moreRelaxed: LaunchReaction(start_hold_ns=450_000_000, lead_hold_ns=500_000_000, creep_accel=0.4, jerk=0.8, accel_cap=1.1,
+                                turn=TURN_PROFILE[P.moreRelaxed]),
 }
 
 
@@ -45,19 +71,60 @@ class CruiseAccelLimits(NamedTuple):
 # 따라 변화되지? 아니라면 변화될 수 있게 해줘. 추천 가속도는 너가 정해", kova_personaccel_1204): the limits the planner cruise candidate
 # towards carState.vCruise is clipped to (longitudinal_planner.get_cruise_accel a_min / a_max). Slowing down to a lower set speed
 # (a cruise button, road limit sync 2, a downhill that runs over it) at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2. Accelerating at most
-# ACCEL_MAX on levels 1 and 2; levels 3 and 4 go on with their launch caps (1.2, 0.9 m/s^2) past 40 km/h, eased linearly to
-# 0.8 / 0.6 m/s^2 by 80 km/h. Standard is A_CRUISE_MIN and ACCEL_MAX, exactly as before. The cruise candidate is in the planner
+# ACCEL_MAX on levels 1 and 2; levels 3 and 4 go on with their launch caps (1.4, 1.1 m/s^2) past 40 km/h, eased linearly to
+# 0.9 / 0.7 m/s^2 by 80 km/h (raised with the launch caps by kova_launchaccel_1205, janpoo 2026-12-05 16:14 '2. A'; were 1.2 to
+# 0.8 and 0.9 to 0.6). Standard is A_CRUISE_MIN and ACCEL_MAX, exactly as before. The cruise candidate is in the planner
 # minimum, so the acceleration cap also holds a lead followed by the MPC, the model and the lane change raise. The cruise jerk
 # limits and response time, the speed caps (camera, road limit, bump, curve, navigation turn, lane change) and their
 # deceleration, the free road raise, the launch profile and a forced deceleration (controlsState.forceDecel) do not follow it.
-# KOVA: 설정 속도에 맞추는 크루즈 후보의 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(1·2칸 2.0, 3칸 40 km/h까지 1.2 → 80 km/h부터 0.8,
-# 4칸 0.9 → 0.6)이 주행 성향을 따른다. 2칸은 지금과 같다.
+# KOVA: 설정 속도에 맞추는 크루즈 후보의 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(1·2칸 2.0, 3칸 40 km/h까지 1.4 → 80 km/h부터 0.9,
+# 4칸 1.1 → 0.7, 12/05 출발 상한과 같이 올림)이 주행 성향을 따른다. 2칸은 지금과 같다. 회전 안·회전 뒤 풀릴 때까지는 아래 지금 값.
 CRUISE_ACCEL_MAX_BP = (40.0 / 3.6, 80.0 / 3.6)  # m/s
 CRUISE_ACCEL_LIMITS = {
   P.aggressive: CruiseAccelLimits(a_min=-0.8, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),
   P.standard: CruiseAccelLimits(a_min=-0.5, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),  # 지금과 같음 / as before (A_CRUISE_MIN, ACCEL_MAX)
+  P.relaxed: CruiseAccelLimits(a_min=-0.4, a_max_low=1.4, a_max_high=0.9),
+  P.moreRelaxed: CruiseAccelLimits(a_min=-0.3, a_max_low=1.1, a_max_high=0.7),
+}
+
+# The cruise limits in a turn and after it until the launch state is done (kova_launchaccelpush_1205, janpoo 2026-12-05 17:00
+# '2.B', launch_profile.py after_turn, LaunchRuntime.leaving_turn_now in the planner): those of before kova_launchaccel_1205
+# (levels 3 and 4 1.2 to 0.8 and 0.9 to 0.6 m/s^2), so the cruise cap leaving a turn stays as it was. Once done (40 km/h, nothing cut any
+# more) the cruise candidate goes on with CRUISE_ACCEL_LIMITS, within the cruise jerk limits.
+# KOVA: 회전 안·회전 뒤 풀릴 때까지 크루즈 가속 상한은 지금 값(3칸 1.2 → 0.8, 4칸 0.9 → 0.6), 풀리면 위 표를 크루즈 저크 한도 안에서 따라감.
+TURN_CRUISE_ACCEL_LIMITS = {
+  P.aggressive: CruiseAccelLimits(a_min=-0.8, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),
+  P.standard: CruiseAccelLimits(a_min=-0.5, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),
   P.relaxed: CruiseAccelLimits(a_min=-0.4, a_max_low=1.2, a_max_high=0.8),
   P.moreRelaxed: CruiseAccelLimits(a_min=-0.3, a_max_low=0.9, a_max_high=0.6),
+}
+
+# The MPC acceleration change weight (kova_launchaccel_1205, janpoo 2026-12-05 16:14 "1. A 2. A"): the factor on the lead MPC
+# costs of the change of acceleration and of jerk (long_mpc A_CHANGE_COST, J_EGO_COST), taken by the planner in place of
+# long_mpc.get_jerk_factor (0.5 / 1.0 / 1.0 / 1.0; long_mpc.py itself is unchanged, it is in the acados build). A smaller
+# factor lets the plan change its acceleration sooner behind a lead that moves off, speeds up or slows down. The following
+# time (get_T_FOLLOW), the danger zone, the stop distance and the other MPC weights do not follow it. In a turn and after it
+# until the launch state is done the planner takes TURN_MPC_JERK_FACTOR below instead.
+# KOVA: MPC 가속 변화 무게 1~4칸 0.3 / 0.8 / 0.85 / 0.9(지금 0.5 / 1.0 / 1.0 / 1.0). 작을수록 앞차를 따라 가속·감속을 빨리 바꾼다.
+# 회전 안·회전 뒤 풀릴 때까지는 아래 TURN_MPC_JERK_FACTOR(지금 값).
+MPC_JERK_FACTOR = {
+  P.aggressive: 0.3,
+  P.standard: 0.8,
+  P.relaxed: 0.85,
+  P.moreRelaxed: 0.9,
+}
+
+# The MPC acceleration change weight in a turn and after it until the launch state is done (kova_launchaccelpush2_1205, janpoo
+# 2026-12-05 18:40 '2.B': leaving a turn stays as it is on every level, also behind a lead): the long_mpc.get_jerk_factor
+# values (0.5 / 1.0 / 1.0 / 1.0), taken by the planner while LaunchRuntime.leaving_turn_now (from the first frame of the turn),
+# like TURN_CRUISE_ACCEL_LIMITS.
+# Once the state is done (40 km/h, or a standstill) MPC_JERK_FACTOR above.
+# KOVA: 회전 안·회전 뒤 풀릴 때까지 MPC 가속 변화 무게는 지금 값(1~4칸 0.5 / 1.0 / 1.0 / 1.0), 풀리면 위 표.
+TURN_MPC_JERK_FACTOR = {
+  P.aggressive: 0.5,
+  P.standard: 1.0,
+  P.relaxed: 1.0,
+  P.moreRelaxed: 1.0,
 }
 
 
@@ -83,13 +150,31 @@ def received_personality(sm):
     return None
 
 
-def cruise_accel_limits(personality, v_ego: float) -> tuple[float, float]:
-  """(a_min, a_max) of the planner cruise candidate towards the set speed for this personality (unknown or None: standard)
-  at v_ego m/s: CRUISE_ACCEL_LIMITS, the acceleration cap linear between CRUISE_ACCEL_MAX_BP."""
-  limits = personality_value(CRUISE_ACCEL_LIMITS, personality)
+def _limits_at(limits: CruiseAccelLimits, v_ego: float) -> tuple[float, float]:
   a_max = limits.a_max_low
   low, high = CRUISE_ACCEL_MAX_BP
   if limits.a_max_high != limits.a_max_low and isfinite(v_ego) and v_ego > low:
     a_max = limits.a_max_high if v_ego >= high else \
             limits.a_max_low + (v_ego - low) / (high - low) * (limits.a_max_high - limits.a_max_low)
   return limits.a_min, a_max
+
+
+def cruise_accel_limits(personality, v_ego: float) -> tuple[float, float]:
+  """(a_min, a_max) of the planner cruise candidate towards the set speed for this personality (unknown or None: standard)
+  at v_ego m/s: CRUISE_ACCEL_LIMITS, the acceleration cap linear between CRUISE_ACCEL_MAX_BP."""
+  return _limits_at(personality_value(CRUISE_ACCEL_LIMITS, personality), v_ego)
+
+
+def turn_cruise_accel_limits(personality, v_ego: float) -> tuple[float, float]:
+  """The same in a turn and after it until the launch state is done: TURN_CRUISE_ACCEL_LIMITS (the values of before)."""
+  return _limits_at(personality_value(TURN_CRUISE_ACCEL_LIMITS, personality), v_ego)
+
+
+def mpc_jerk_factor(personality) -> float:
+  """The lead MPC acceleration change factor (MPC_JERK_FACTOR) for this personality (unknown: standard)."""
+  return personality_value(MPC_JERK_FACTOR, personality)
+
+
+def turn_mpc_jerk_factor(personality) -> float:
+  """The same in a turn and after it until the launch state is done: TURN_MPC_JERK_FACTOR (the values of before)."""
+  return personality_value(TURN_MPC_JERK_FACTOR, personality)
