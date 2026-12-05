@@ -13,8 +13,9 @@ has already started when the MAIN goes off is finished (decision 2 A): turning t
 (side_lane_clear): the car blind-spot monitor is present, its frame is fresh and that side has been clear for
 BLINDSPOT_CLEAR_TIME (BLINDSPOT_CLEAR_TIME_NO_RADAR without radar data), the model has seen a lane there for
 SIDE_LANE_HOLD, and on cars whose radar is used
-(CarParams.radarUnavailable False) the radar has seen no object in that lane near or closing (RadarTrackSource) for
-RADAR_CLEAR_TIME. 1 starts when the driver nudges the wheel that way, as stock openpilot. 2 also starts without the nudge
+(CarParams.radarUnavailable False) the radar has seen no object in that lane near or closing and no moving car ahead in
+it within the side front gap (RadarTrackSource, below) for RADAR_CLEAR_TIME. 1 starts when the driver nudges the wheel
+that way, as stock openpilot. 2 also starts without the nudge
 a start delay after the driver turns on one blinker (by driving personality, kovapilot/config/personality_weights.py
 LANE_CHANGE_START_DELAY_S: 0.7 / 1.0 / 1.3 / 1.5 s for distance levels 1-4, standard 1.0 s; the side-lane checks do not
 follow the personality) when
@@ -145,6 +146,18 @@ front of the car only; behind it is the blind-spot monitor. A side-lane track th
 beside the car, between the radar and the blind-spot monitor: the side stays occupied until the blind-spot warning on that
 side comes on or for the time it needs to fall behind (RADAR_LOST_*, 2026-11-29 IONIQ 9 drive 000007ab segment 18).
 
+The side front gap (kova_sidegap_1205; janpoo 2026-12-05 13:35: the car slowed for the car ahead in the side lane but
+started the lane change still close to it; 15:49 'A'): a start, automatic or by the nudge, also waits while a moving car
+ahead in that lane (not standing still, not coming the other way) is nearer than max(RADAR_FRONT_GAP_MIN,
+RADAR_FRONT_GAP_TIME x the own speed) now or RADAR_FRONT_GAP_HORIZON from now at its relative speed
+(radar_front_gap_short), for RADAR_HOLD_FRAMES, and RADAR_CLEAR_TIME after it no longer is (radar_tracks_wait; 80 km/h:
+22.2 m, 100 km/h: 27.8 m, 10 m below 36 km/h). Before, only the near or closing rule above (3 m, 3 s) held the start: at
+80 km/h a car 8 m ahead at the same speed (0.36 s) let it start 1 s after the turn signal. The gap only keeps the start
+waiting: the side is not occupied, so it shows no laneChangeBlocked alert, does not cancel a lane change in progress and
+is not the blind-spot input of DesireHelper. Objects standing still or coming the other way, cars without radar tracks
+and stale or faulted radar data are as before. The speed side, kovapilot/longitudinal/lane_change_speed.py, is as before:
+while the start waits it slows for that car, to go in behind it (openpilot longitudinal only; stock cruise does not).
+
 On cars that send the stock camera's surrounding-vehicle cells (carState.sideCells, Hyundai CAN-FD CCNC_0x162, flag
 CANFD_SIDE_CELLS) the rear cell of the target side also blocks like a blind-spot warning (RearCellSource): a car in it
 within REAR_CELL_NEAR_DIST at any speed, or closing in to REAR_CELL_CLOSE_DIST within REAR_CELL_HORIZON at the closing
@@ -238,6 +251,19 @@ RADAR_LOST_NEAR_DIST = 10.0  # m dRel at which a lost track has moved beside the
 RADAR_LOST_SEEN_FRAMES = RADAR_HOLD_FRAMES  # model frames in a row in the side lane before a loss counts (not one-frame ghosts)
 RADAR_LOST_PASS_DIST = 15.0  # m: the car length, its length and a margin
 RADAR_LOST_KEEP_MIN, RADAR_LOST_KEEP_MAX = 2.0, 8.0  # s
+# kova_sidegap_1205 (janpoo 2026-12-05 13:35 'the side front car is close and it still changes lanes', 15:49 'A'): the side
+# front gap. A moving car ahead in the side lane (not standing still, not coming the other way) nearer than
+# max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME x vEgo) now, or RADAR_FRONT_GAP_HORIZON from now at its relative speed,
+# for RADAR_HOLD_FRAMES keeps a start waiting until it has not been for RADAR_CLEAR_TIME (radar_front_gap_short). Not
+# occupied: no laneChangeBlocked alert, no cancel of a lane change in progress (abort_reason reads occupied only). Before
+# only RADAR_NEAR_DIST / RADAR_HORIZON (3 m, 3 s) held the start: at 80 km/h a car 8 m ahead at the same speed (0.36 s)
+# or 15 m ahead 1 m/s slower (0.68 s) let it start 1 s after the turn signal. 50 km/h: 13.9 m, 80 km/h: 22.2 m,
+# 100 km/h: 27.8 m, 10 m below 36 km/h; 80 km/h with a car 15 m ahead 3 m/s slower: 9 m 2 s from now, it waits.
+# KOVA: 옆 차로 앞차(움직이는 차)와의 간격이 지금이나 2초 뒤 max(10 m, 1.0초 x 내 속도)보다 짧으면 시작 차단(기다림), 벗어나고 1초 뒤 허용.
+# KOVA: 차 있음(occupied)이 아니라 경고·진행 중 취소는 그대로, 서 있는 물체·맞은편 차는 지금처럼 3 m 안일 때만.
+RADAR_FRONT_GAP_TIME = 1.0  # s at the own speed
+RADAR_FRONT_GAP_MIN = 10.0  # m from the front bumper to the car rear, as RADAR_NEAR_DIST
+RADAR_FRONT_GAP_HORIZON = 2.0  # s
 
 # Going back to the original lane
 # Stock rear cells (RearCellSource). The rear cell has no speed and its distance ends at 25.0 m; the closing speed is the
@@ -538,6 +564,16 @@ def radar_object_blocks(d_rel: float, v_rel: float, v_ego: float | None = None) 
   return v_rel < 0.0 and d_rel + v_rel * RADAR_HORIZON < RADAR_NEAR_DIST
 
 
+def radar_front_gap_short(d_rel: float, v_rel: float, v_ego: float | None) -> bool:
+  """kova_sidegap_1205: a moving side-lane car ahead too near to start towards it: min(d_rel, d_rel + v_rel x
+  RADAR_FRONT_GAP_HORIZON) below max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME x v_ego), d_rel from the front bumper to its
+  rear. Never without v_ego, nor for an object standing still (radar_object_stationary) or coming the other way
+  (radar_object_oncoming): those keep radar_object_blocks only."""
+  if v_ego is None or radar_object_stationary(v_rel, v_ego) or radar_object_oncoming(v_rel, v_ego):
+    return False
+  return min(d_rel, d_rel + v_rel * RADAR_FRONT_GAP_HORIZON) < max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME * v_ego)
+
+
 def _v_ego(sm) -> float | None:
   try:
     return float(sm["carState"].vEgo)
@@ -570,8 +606,10 @@ def radar_lost_keep(v_rel: float, v_ego: float | None) -> float:
 class RadarTrackSource:
   """Side-lane objects from the car radar (radarTracks) on cars whose radar is used. A side is occupied while one track
   in that lane has been near or closing (radar_object_blocks; near only when it stands still) for RADAR_HOLD_FRAMES;
-  ready once it has been clear for
-  RADAR_CLEAR_TIME. Without radar, or with stale or faulted radar data, it has no data and changes no decision."""
+  ready once it has been clear for RADAR_CLEAR_TIME and (kova_sidegap_1205) no track there has had a short side front gap
+  (radar_front_gap_short) for RADAR_HOLD_FRAMES within RADAR_CLEAR_TIME: that gap keeps the side not ready (a start
+  waits) but not occupied (no alert, no cancel). Without radar, or with stale or faulted radar data, it has no data and
+  changes no decision."""
   name = "radar_tracks"
 
   def __init__(self, has_radar: bool = False):
@@ -583,6 +621,10 @@ class RadarTrackSource:
     self.prev_blindspot = [False, False]
     self.occupied = [False, False]
     self.clear_frames = [0, 0]
+    # kova_sidegap_1205: the side front gap (radar_front_gap_short), held like the block and cleared like it, ready only
+    self.gap_hold: list[dict[int, int]] = [{}, {}]  # trackId -> model frames its gap has been short in a row
+    self.gap_wait = [False, False]
+    self.gap_clear_frames = [0, 0]
 
   def update(self, sm, model=None) -> None:
     points = radar_points(sm) if self.has_radar and model is not None else None
@@ -590,12 +632,14 @@ class RadarTrackSource:
     v_ego = _v_ego(sm)
     blindspot = _blindspot_on(sm)
     for side in (0, 1):
-      hold, seen = {}, {}
+      hold, seen, gap_hold = {}, {}, {}
       if points is not None:
         for track_id, d_rel, v_rel, _ in side_radar_objects(points, model, side):
           seen[track_id] = (d_rel, v_rel, self.seen[side].get(track_id, (0.0, 0.0, 0))[2] + 1)
           if radar_object_blocks(d_rel, v_rel, v_ego):
             hold[track_id] = self.hold[side].get(track_id, 0) + 1
+          if radar_front_gap_short(d_rel, v_rel, v_ego):
+            gap_hold[track_id] = self.gap_hold[side].get(track_id, 0) + 1
       # a near track gone this frame (also when the radar data stops) has moved beside the car
       for track_id, (d_rel, v_rel, frames) in self.seen[side].items():
         if track_id not in seen and d_rel < RADAR_LOST_NEAR_DIST and frames >= RADAR_LOST_SEEN_FRAMES:
@@ -609,13 +653,19 @@ class RadarTrackSource:
       self.lost_frames[side] = max(self.lost_frames[side] - 1, 0)
       self.occupied[side] = lost or any(frames >= RADAR_HOLD_FRAMES for frames in hold.values())
       self.clear_frames[side] = self.clear_frames[side] + 1 if self.available and not self.occupied[side] else 0
+      self.gap_hold[side] = gap_hold
+      self.gap_wait[side] = any(frames >= RADAR_HOLD_FRAMES for frames in gap_hold.values())
+      self.gap_clear_frames[side] = self.gap_clear_frames[side] + 1 if self.available and not self.gap_wait[side] else 0
 
   def report(self, CS, side: int) -> SideReport:
     occupied = self.occupied[side]
     if not self.available:
       # no radar data: only a track lost near just before still counts
       return SideReport(self.name, True, True, False) if occupied else SideReport(self.name, False)
-    return SideReport(self.name, True, occupied, not occupied and self.clear_frames[side] * DT_MDL >= RADAR_CLEAR_TIME)
+    # kova_sidegap_1205: the side front gap keeps it not ready (radar_tracks_wait), never occupied
+    ready = (not occupied and self.clear_frames[side] * DT_MDL >= RADAR_CLEAR_TIME and
+             self.gap_clear_frames[side] * DT_MDL >= RADAR_CLEAR_TIME)
+    return SideReport(self.name, True, occupied, ready)
 
 
 def side_cells_trusted(CS) -> bool:
