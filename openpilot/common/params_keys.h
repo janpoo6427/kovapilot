@@ -74,6 +74,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"KovaDashcamMode", {PERSISTENT, BOOL}},
     {"KovaGapFourLevelCar", {PERSISTENT, STRING}},
     {"KovaGitUpdateRequest", {PERSISTENT, JSON}},
+    // what steering.lane_centering_low learned, for one car and one model (kovapilot/lateral/lane_centering.py)
+    {"KovaLaneCenteringLearned", {PERSISTENT, JSON}},
     {"KovaLinkGatewayEnabled", {PERSISTENT, BOOL, "0"}},
     // what modeld loaded and runs, for the KovaLink vehicle info (kovapilot/vehicle/model_provenance.py)
     {"KovaModelProvenance", {CLEAR_ON_MANAGER_START, JSON}},

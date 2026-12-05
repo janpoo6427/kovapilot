@@ -326,6 +326,44 @@
       "availability": "available"
     },
     {
+      "key": "steering.lane_centering_low",
+      "statusTitle": {"ko": "저속 가운데 맞춤", "en": "Low-speed lane centering"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.lane_centering"],
+      "groupId": "steering",
+      "order": 109,
+      "type": "enum",
+      "control": "switch",
+      "options": [
+        0,
+        1
+      ],
+      "optionTitles": {
+        "0": {
+          "ko": "끔",
+          "en": "Off"
+        },
+        "1": {
+          "ko": "켬",
+          "en": "On"
+        }
+      },
+      "defaultValue": 1,
+      "title": {
+        "ko": "저속 가운데 맞춤",
+        "en": "Low-speed lane centering"
+      },
+      "description": {
+        "ko": "조향(openpilot, 크루즈가 꺼진 항시 조향 포함) 중 시속 30 km 밑에서, 차가 차로 가운데에서 한쪽으로 머무는 만큼을 달리며 배워 모델 경로의 목표를 그만큼 가운데 쪽으로 옮깁니다(최대 30 cm, 1초에 1 cm씩 천천히). 양쪽 차선이 보이는 곧은 길을 시속 5~30 km로 달릴 때만 천천히 배우고, 배운 값은 차와 모델마다 저장해 다음 주행에 이어 쓰며, 모델이나 차가 바뀌면 0부터 다시 배웁니다. 옮긴 목표는 차로 가운데를 넘어 중앙선 쪽이나 커브 바깥쪽으로 가지 않습니다. 3초에 걸쳐 들어가고 빠지며, 서 있을 때(시속 3 km 밑)는 그대로 두고, 시속 25~30 km에서 줄어 시속 30 km부터는 0입니다(그 위는 '차로 가운데 보정' 설정). 핸들을 직접 돌리는 동안과 놓은 뒤 1초, 방향지시등·차선 변경(대기 포함)·자동 차선 변경·취소 뒤 복귀·내비 회전 방향지시등 동안과 끝난 뒤 2초에는 빠지고, 차선을 10초 넘게 못 보면 5초에 걸쳐 빠집니다. '차로 가운데 보정'과 따로 켜고 끕니다. 끄면 지금과 똑같습니다(배우지도 저장하지도 않음). 바로 적용됩니다(1초 안).",
+        "en": "While openpilot steers (also always-on steering without cruise) below 30 km/h, learns how far the car stays to one side of the lane centre while driving and moves the model path target that much toward the centre (at most 30 cm, slowly at 1 cm per second). It learns only on a straight road with both lane lines seen at 5-30 km/h, slowly, keeps what it learned for the car and the model for the next drives and starts from 0 again when the model or the car changes. The moved target never goes past the lane centre to the centre line side or to the outside of a curve. It ramps in and out over 3 s, holds as it is while standing (under 3 km/h) and fades between 25 and 30 km/h to 0 from 30 km/h (above that the Lane centering setting applies). Not while you steer and 1 s after, not with the turn signal, a lane change (also waiting), an automatic lane change, the return after a cancel or a navigation turn signal and 2 s after; with the lane lines lost for more than 10 s it ramps out over 5 s. Switched on and off apart from Lane centering. Off is exactly as before (nothing learned or saved). Applies at once (within 1 s)."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "steering.lane_change_mode",
       "statusTitle": {"ko": "차선 변경", "en": "Lane change"},
       "offValue": 0,

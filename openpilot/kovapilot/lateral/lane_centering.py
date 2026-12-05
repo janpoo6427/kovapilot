@@ -43,6 +43,23 @@ so a lane centre right of the path gives a curvature to the right, as in carrot.
 modeld adds the correction to modelV2.action.desiredCurvature after the model curvature and before the return after a
 cancelled lane change (AutoLaneChange.return_curvature), which still overwrites it; the model's own curvature
 (prev_action) stays uncorrected. With the setting 0 the correction is exactly 0 and the curvature is not touched.
+
+KOVA low-speed lane centering (steering.lane_centering_low, kova_lclowflag_1205; janpoo 2026-12-05 22:50 "make the
+correction a switch, I take it out if it is not needed", 23:05 "put it in switched on": default 1, on). Below 30 km/h and
+apart from the setting above (that one acts from 30 km/h) it learns where the car stays in the lane and moves the model's
+target that much toward the lane centre (LowLearner, the kova_centerpath2_1205 prototype lc_L2): a learned value s per
+speed band (7.5, 15, 25 km/h, linear between, + when the car stays right of the centre), at most 0.30 m, learned only on a
+straight road at 5-30 km/h with both lines seen and 3 s after it came on, with the growing time constant (LOW_LEARN_T_GROW:
+60 s + 0.9 x the seconds learned in the band, 60-600 s; or LOW_LEARN_T_S fixed); the shift used follows s at 1 cm/s and from the
+first frame never moves the target past the
+lane centre to the left (the centre line side) or to the outside of a curve (the model path offset filtered over 17 s for
+that bound). It ramps in and out over 3 s (out over 5 s once the lines were lost for 10 s), holds as it is while standing
+(under 3 km/h; it starts above 5 km/h) and hands over between 25 and 30 km/h: 0.0 from 30 km/h, the same bytes as without
+it there. The KOVA conditions above (driver steering, turn signals, lane changes, returns, settles, navigation turn
+signals, desires and their holds) and broken model output ramp it out over 3 s. What it learned is kept for one car and
+model like the sr learner (Params KovaLaneCenteringLearned, every minute and when steering ends): another car, model or
+LEARNED_VERSION starts from 0, and nothing is learned or used before modeld knows its model (model_key()). With the
+setting 0 none of it runs: the same bytes as before at every speed, and the saved values are not touched.
 """
 from dataclasses import dataclass
 import math
@@ -105,6 +122,36 @@ DESIRE_MIN = 0.2  # carrot: model desire 1-4 (turn and lane change) summed
 # janpoo 12/03 10:35 plan A; from kova_lanemode2_1202 it showed this correction acting, so always gray with the setting off)
 ICON_HOLD_S = 1.0
 
+# KOVA steering.lane_centering_low (kova_lclowflag_1205, the kova_centerpath2_1205 prototype lc_L2, one set of numbers)
+LOW_KEY = "steering.lane_centering_low"
+LOW_DEFAULT = SETTING_ON
+LEARNED_PARAM = "KovaLaneCenteringLearned"  # Params, persistent JSON: what was learned, for one car and one model
+LEARNED_VERSION = 1  # bump this to start every car from 0 again
+LOW_BANDS_KPH = (7.5, 15., 25.)  # learned value per band centre, linear between, the end value outside
+LOW_SHIFT_MAX = 0.30  # m
+LOW_SHIFT_RATE = 0.01  # m/s: the shift used follows the learned one this fast
+LOW_RAMP_S = 3.
+LOW_ON_KPH = 5.  # starts above this (at first and after steering came back)
+LOW_OFF_KPH = 3.  # holds as it is below this (standing)
+LOW_LEARN_KPH_MIN = 5.
+LOW_LEARN_KPH_MAX = 30.
+LOW_LEARN_DELAY_S = 3.  # learns only this long after it came on, unblocked and with the lines measured
+LOW_ROAD_CURVATURE_MAX = 1. / 300.  # learns only on a straight road (the lane centre fitted over LOW_ROAD_FIT_X)
+LOW_ROAD_FIT_X = 30.  # m
+LOW_LOST_S = 10.  # the lines lost longer than this: out over LOW_LOST_RAMP_S
+LOW_LOST_RAMP_S = 5.
+LOW_HANDOVER_KPH = (25., 30.)  # all of it below 25 km/h, none from 30 km/h
+LOW_CURVATURE_SANE = 0.2  # 1/m: a model curvature beyond this is broken output
+LOW_CLAMP_TAU_S = 17.  # the bound 'not past the centre' takes the model path offset filtered over this
+# the learning time constant: with LOW_LEARN_T_GROW 60 s + 0.9 x the seconds learned in the band (60-600 s: quick at first,
+# slower once learned, like the sr learner; janpoo 2026-12-06 01:14 "B"), else LOW_LEARN_T_S fixed
+LOW_LEARN_T_GROW = True
+LOW_LEARN_T_S = 300.
+LOW_T_GROW_BASE_S = 60.
+LOW_T_GROW_GAIN = 0.9
+LOW_T_GROW_MAX_S = 600.
+LOW_SAVE_S = 60.  # saved every minute (and when steering ends), like the sr learner
+
 
 class State:
   """modelV2.meta.kovaLaneCentering (log.KovaLaneCentering)."""
@@ -125,6 +172,30 @@ def read_setting(params) -> int:
     return value if type(value) is int and value in (SETTING_OFF, SETTING_ON) else SETTING_DEFAULT
   except Exception:
     return SETTING_DEFAULT
+
+
+def read_low_setting(params) -> int:
+  """steering.lane_centering_low: never raises, a missing or broken store means LOW_DEFAULT (on)."""
+  try:
+    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LOW_KEY]
+    return value if type(value) is int and value in (SETTING_OFF, SETTING_ON) else LOW_DEFAULT
+  except Exception:
+    return LOW_DEFAULT
+
+
+def model_key(chestnut: bool, selected_sha: str | None, provenance) -> str | None:
+  """modeld: the model it runs, for steering.lane_centering_low ('big:<sha256>' or 'local:<sha256>'): the chosen eGPU
+  model's sha256 (helpers.selected_big_model(), checked at its load), else the whole sha256 of the file it runs from the
+  KovaModelProvenance record (provenance: ModelProvenance.record(), hashed after the loads). None before that hash."""
+  slot = "big" if chestnut else "local"
+  if chestnut and selected_sha:
+    return f"{slot}:{selected_sha}"
+  try:
+    sha = provenance[slot]["sha256Full"]
+  except Exception:
+    return None
+  return f"{slot}:{sha}" if isinstance(sha, str) and len(sha) == 64 else None
 
 
 @dataclass
@@ -317,11 +388,266 @@ def _arr(values) -> np.ndarray:
   return np.asarray(list(values), dtype=float)
 
 
+def model_shape_ok(model) -> bool:
+  """modelV2 as the driving model fills it: 4 lane lines and their probabilities, 2 road edges, 33 points."""
+  try:
+    lines = model.laneLines
+    return (len(lines) == 4 and len(model.laneLineProbs) == 4 and len(model.roadEdges) == 2 and len(model.position.x) == 33 and
+            len(model.position.y) == 33 and all(len(line.x) == 33 and len(line.y) == 33 for line in lines))
+  except Exception:
+    return False
+
+
+# ---- KOVA steering.lane_centering_low: the learner (kova_centerpath2_1205 prototype lc_L2 Learner, mode 'LA') -----------
+def band_weights(bands, kph: float) -> list[float]:
+  n = len(bands)
+  w = [0.] * n
+  if n == 1 or kph <= bands[0]:
+    w[0] = 1.
+    return w
+  if kph >= bands[-1]:
+    w[-1] = 1.
+    return w
+  for k in range(n - 1):
+    if bands[k] <= kph < bands[k + 1]:
+      f = (kph - bands[k]) / (bands[k + 1] - bands[k])
+      w[k], w[k + 1] = 1. - f, f
+      return w
+  w[-1] = 1.
+  return w
+
+
+def road_curvature(sample: Sample) -> float | None:
+  """The lane centre's curvature from a quadratic fit over 0..LOW_ROAD_FIT_X m (1/m, + right), None without both lines."""
+  xs = np.asarray(sample.lane_x, dtype=float)
+  if len(xs) < 3 or len(sample.left_y) != len(xs) or len(sample.right_y) != len(xs):
+    return None
+  m = (xs >= 0.) & (xs <= LOW_ROAD_FIT_X)
+  if m.sum() < 3:
+    return None
+  c = (np.asarray(sample.left_y, dtype=float)[m] + np.asarray(sample.right_y, dtype=float)[m]) / 2.
+  if not np.all(np.isfinite(c)):
+    return None
+  a = np.polyfit(xs[m], c, 2)[0]
+  return float(2. * a)
+
+
+def geometry_low(sample: Sample, shift: float):
+  """offsets() without its speed and allowed tests, with the model path point shifted by -shift (the target after the
+  shift): (car offset 5 m, path offset after the shift at the lookahead, width, ok of the base car/path/width/curvature
+  limits, model path point - lane centre at the lookahead). None without the lane lines or the path at the points."""
+  sure = sample.left_prob >= CONFIDENT_PROB and sample.right_prob >= CONFIDENT_PROB
+  curvature_max = CURVATURE_MAX_CONFIDENT if sure else CURVATURE_MAX
+  near = centre(sample, CAR_POINT)
+  car = car_offset(sample)
+  look = lookahead(sample.speed)
+  far = centre(sample, look)
+  point = at(sample.path_x, sample.path_y, look)
+  if near is None or car is None or far is None or point is None:
+    return None
+  width = near[1]
+  path_shifted = far[0] - (point - shift)
+  curve = min(curve_accel(sample) / CURVE_FULL, 1.)
+  if sure:
+    path_max = PATH_OFFSET_MAX + (PATH_OFFSET_MAX_CONFIDENT - PATH_OFFSET_MAX) * curve
+    car_max = CAR_OFFSET_MAX + (CAR_OFFSET_MAX_CONFIDENT - CAR_OFFSET_MAX) * curve
+  else:
+    path_max = PATH_OFFSET_MAX + (PATH_OFFSET_MAX_CURVE - PATH_OFFSET_MAX) * curve
+    car_max = CAR_OFFSET_MAX
+  ok = (abs(sample.model_curvature) <= curvature_max and WIDTH_MIN <= width <= WIDTH_MAX and abs(car) <= car_max and
+        abs(path_shifted) <= path_max)
+  return car, path_shifted, width, ok, (point - far[0])
+
+
+class LowLearner:
+  """steering.lane_centering_low below 30 km/h. s: the learned shift per LOW_BANDS_KPH band (m, + when the car stays right of
+  the lane centre: the target moves left by s), n: the seconds learned per band (the growing time constant), both kept
+  for the car and the model by LaneCentering. update() gives the curvature to add (0.0 from 30 km/h)."""
+
+  def __init__(self, dt: float = DT, s=None, n=None, t_learn: float | None = None, t_grow: bool | None = None):
+    self.bands = LOW_BANDS_KPH
+    self.t_learn = float(LOW_LEARN_T_S if t_learn is None else t_learn)
+    self.t_grow = bool(LOW_LEARN_T_GROW if t_grow is None else t_grow)
+    self.s = [float(x) for x in s] if s is not None else [0.] * len(self.bands)
+    self.n = [float(x) for x in n] if n is not None else [0.] * len(self.bands)
+    self.dt = dt
+    self.s_use: float | None = None
+    self.g = 0.
+    self.on = False
+    self.on_t = 0.  # s since this unblocked, measured, moving stretch began
+    self.lost_t = 0.
+    self.last_car: float | None = None
+    self.jump_hold = 0.
+    self.dk = 0.
+    self.learning = False
+    self.clamped = 0  # -1 / +1: the side the shift was held at the centre this frame
+    self.held = ''
+    self.bad = 0
+    self.e0: float | None = None
+    self.at_cap = False
+    self.p_f: float | None = None  # filtered model path - lane centre at the lookahead (+ right) for the bound
+    self.p_last: float | None = None
+
+  def disengage(self) -> None:
+    """latActive off: nothing added, the learned values stay."""
+    self.g = 0.
+    self.on = False
+    self.on_t = 0.
+    self.lost_t = 0.
+    self.s_use = None
+    self.dk = 0.
+    self.learning = False
+    self.last_car = None
+    self.jump_hold = 0.
+    self.p_f = None
+
+  def shift_target(self, kph: float) -> float:
+    w = band_weights(self.bands, max(kph, LOW_LEARN_KPH_MIN))
+    return float(np.clip(sum(wk * sk for wk, sk in zip(w, self.s, strict=True)), -LOW_SHIFT_MAX, LOW_SHIFT_MAX))
+
+  def handover(self, kph: float) -> float:
+    lo, hi = LOW_HANDOVER_KPH
+    return float(np.clip((hi - kph) / (hi - lo), 0., 1.))
+
+  def update(self, sample: Sample, blocked: bool, shape_ok: bool) -> float:
+    dt = self.dt
+    v = sample.speed
+    kph = v * 3.6
+    self.learning = False
+    self.clamped = 0
+    self.held = ''
+    lane_ok = sample.left_prob >= LINE_PROB_MIN and sample.right_prob >= LINE_PROB_MIN
+    finite = (shape_ok and math.isfinite(sample.model_curvature) and abs(sample.model_curvature) <= LOW_CURVATURE_SANE and
+              math.isfinite(v) and all(np.all(np.isfinite(np.asarray(a, dtype=float))) for a in
+                                       (sample.lane_x, sample.left_y, sample.right_y, sample.path_x, sample.path_y)))
+    car5 = car_offset(sample) if finite else None
+    if car5 is not None and self.last_car is not None and abs(car5 - self.last_car) > LANE_JUMP:
+      self.jump_hold = LANE_JUMP_HOLD_S
+    self.last_car = car5
+    jumped = self.jump_hold > 0.
+    self.jump_hold = max(self.jump_hold - dt, 0.)
+    if self.s_use is None:
+      self.s_use = self.shift_target(kph)
+    s_t = self.shift_target(kph)
+    geo = geometry_low(sample, self.s_use) if finite else None
+    c0 = centre(sample, 0.) if finite else None
+    self.e0 = None if c0 is None else -c0[0]
+    measured = finite and lane_ok and geo is not None and WIDTH_MIN <= geo[2] <= WIDTH_MAX and not jumped
+    if not finite:
+      self.bad += 1
+    # on / off / hold
+    target_g = None  # None: hold g as it is
+    if not finite or blocked:
+      target_g = 0.
+      self.on_t = 0.
+    elif kph < LOW_OFF_KPH:
+      self.held = 'stopped'
+      self.on_t = 0.
+    elif not self.on and kph < LOW_ON_KPH:
+      target_g = 0.
+    else:
+      self.on = True
+      if not measured:
+        self.held = 'lines'
+        self.lost_t += dt
+        self.on_t = 0.
+        if self.lost_t > LOW_LOST_S:
+          target_g = 0.
+      elif not geo[3]:
+        target_g = 0.
+        self.lost_t = 0.
+        self.on_t = 0.
+      else:
+        target_g = 1.
+        self.lost_t = 0.
+        self.on_t += dt
+    if target_g is not None:
+      ramp = LOW_LOST_RAMP_S if (self.held == 'lines' and target_g == 0.) else LOW_RAMP_S
+      if target_g > self.g:
+        self.g = min(self.g + dt / LOW_RAMP_S, 1.)
+      elif target_g < self.g:
+        self.g = max(self.g - dt / ramp, 0.)
+        if self.g < 1e-9:
+          self.g = 0.
+    # outer sides on the shifted target (left = centre line side always, the curve outside above 0.5 m/s^2)
+    outside = -math.copysign(1., sample.model_curvature) if (finite and abs(sample.model_curvature * v * v) > OUTSIDE_CURVE_ACCEL) else 0.
+    if geo is not None:
+      p = geo[4]  # model path point - lane centre at the lookahead (+ right)
+      self.p_last = p
+      # the bound takes p filtered (first order, LOW_CLAMP_TAU_S); the first frame after (re)engagement takes p as it is
+      self.p_f = p if self.p_f is None else self.p_f + (p - self.p_f) * min(dt / LOW_CLAMP_TAU_S, 1.)
+    pf = self.p_f
+    if pf is not None:
+      if s_t > 0. and pf - s_t < 0.:  # the target moved left past the centre: left is always an outer side
+        s_t = max(pf, 0.)
+        self.clamped = -1
+      elif s_t < 0. and outside > 0. and pf - s_t > 0.:  # moved right past the centre to a right outside (left curve)
+        s_t = min(pf, 0.)
+        self.clamped = 1
+    step = LOW_SHIFT_RATE * dt
+    self.s_use += float(np.clip(s_t - self.s_use, -step, step))
+    if pf is not None:  # the shift used inside the bound from the first frame, every frame: cut at once (regrows 1 cm/s above)
+      if self.s_use > 0. and pf - self.s_use < 0.:
+        self.s_use = max(pf, 0.)
+        self.clamped = -1
+      elif self.s_use < 0. and outside > 0. and pf - self.s_use > 0.:
+        self.s_use = min(pf, 0.)
+        self.clamped = 1
+    # learn
+    rc = road_curvature(sample) if measured else None
+    lo_ok = kph >= LOW_LEARN_KPH_MIN and kph < LOW_LEARN_KPH_MAX
+    if (measured and geo[3] and not blocked and lo_ok and self.on and target_g == 1. and self.on_t >= LOW_LEARN_DELAY_S and
+        rc is not None and abs(rc) <= LOW_ROAD_CURVATURE_MAX and self.e0 is not None):
+      e = self.e0
+      w = band_weights(self.bands, kph)
+      for k, wk in enumerate(w):
+        if wk <= 0.:
+          continue
+        t_k = self.t_learn
+        if self.t_grow:  # growing time constant: quick at first, slow once learned (like the sr learner)
+          t_k = float(np.clip(LOW_T_GROW_BASE_S + LOW_T_GROW_GAIN * self.n[k], LOW_T_GROW_BASE_S, LOW_T_GROW_MAX_S))
+        ds = wk * dt / t_k * e
+        if self.clamped == -1 and ds > 0. or self.clamped == 1 and ds < 0.:
+          continue  # no growth toward an outer side the shift is held at
+        self.s[k] = float(np.clip(self.s[k] + ds, -LOW_SHIFT_MAX, LOW_SHIFT_MAX))
+        self.n[k] += wk * dt
+      self.learning = True
+    self.at_cap = any(abs(x) >= LOW_SHIFT_MAX - 1e-9 for x in self.s)
+    h = self.handover(kph)
+    if self.g <= 0. or h <= 0. or self.s_use == 0.:
+      self.dk = 0.
+      return 0.
+    look = lookahead(v)
+    self.dk = float(-2. * self.g * h * self.s_use / look ** 2)
+    return self.dk
+
+
+def learned_values(record, car, key) -> tuple[list[float], list[float]] | None:
+  """The saved s and n when the record is this version, car and model and every |s| is at most LOW_SHIFT_MAX, else None."""
+  try:
+    if (not isinstance(record, dict) or record.get("version") != LEARNED_VERSION or record.get("carFingerprint") != car or
+        key is None or record.get("modelKey") != key):
+      return None
+    s = [float(x) for x in record["s"]]
+    n = [float(x) for x in record["n"]]
+  except Exception:
+    return None
+  bands = len(LOW_BANDS_KPH)
+  if len(s) != bands or len(n) != bands:
+    return None
+  if not all(math.isfinite(x) and abs(x) <= LOW_SHIFT_MAX for x in s) or not all(math.isfinite(x) and x >= 0. for x in n):
+    return None
+  return s, n
+
+
 class LaneCentering:
   """modeld: update_modeld() once per model frame after DesireHelper.update() and NavBlinker.update(), before
-  AutoLaneChange.return_curvature(). Returns the curvature to add (exactly 0.0 when off)."""
+  AutoLaneChange.return_curvature(). Returns the curvature to add (exactly 0.0 when off). KOVA kova_lclowflag_1205: with
+  steering.lane_centering_low on (low) and the model known (set_model_key()) the LowLearner part is added below 30 km/h,
+  whatever steering.lane_centering is."""
 
-  def __init__(self, params=None, setting: int | None = None, dt: float = DT_MDL):
+  def __init__(self, params=None, setting: int | None = None, dt: float = DT_MDL, low: int | None = None,
+               car: str | None = None, model_key: str | None = None):
     self.params = params
     self.fixed = setting
     self.setting = setting if setting is not None else (read_setting(params) if params is not None else SETTING_DEFAULT)
@@ -335,36 +661,95 @@ class LaneCentering:
     self.state = State.off if self.setting != SETTING_ON else State.idle
     self.accel = 0.  # lateral acceleration added this frame (m/s^2, + right)
     self.reason = ""
+    # steering.lane_centering_low: low fixes it (tests), else it is read with the setting above
+    self.low_fixed = low
+    self.low = low if low is not None else (read_low_setting(params) if params is not None else LOW_DEFAULT)
+    self.car = car  # CarParams.carFingerprint: what was learned belongs to this car
+    self.model_key: str | None = None  # model_key(): nothing is learned or used before modeld knows its model
+    self.learner = LowLearner(dt)
+    self.low_dk = 0.  # the curvature steering.lane_centering_low added this frame
+    self.cond_reason = ""  # block_reason() without the setting above and latActive
+    self.shape_ok = True  # the model output has its shape (update_modeld)
+    self.stored: dict | None = None  # the record last read or saved (LEARNED_PARAM)
+    self.stored_read = False
+    self.save_frames = 0
+    self.save_every = int(round(LOW_SAVE_S / dt))
+    self.was_lat = False
+    if model_key is not None:
+      self.set_model_key(model_key)
 
   def poll_setting(self) -> None:
-    if self.fixed is not None or self.params is None:
+    if self.params is None or (self.fixed is not None and self.low_fixed is not None):
       return
     self.poll_frame += 1
     if self.poll_frame >= SETTING_POLL_FRAMES:
       self.poll_frame = 0
-      self.setting = read_setting(self.params)
+      if self.fixed is None:
+        self.setting = read_setting(self.params)
+      if self.low_fixed is None:
+        self.set_low(read_low_setting(self.params))
 
-  def block_reason(self, i: Inputs) -> str:
-    """The KOVA condition that blocks the correction this frame ('' none), with the holds after it."""
-    # the holds count the frames after the condition: DRIVER_STEER_HOLD_S = 20 frames blocked after the last pressed one
-    steer_held = False
-    if i.steering_pressed:
-      self.steer_hold = self.steer_hold_frames
-    elif self.steer_hold > 0:
-      self.steer_hold -= 1
-      steer_held = True
-    change = (i.driver_blinker or i.lane_change or i.auto_lane_change or i.returning or i.nav_turn_signal or
-              i.desire >= DESIRE_MIN)
-    change_held = False
-    if change:
-      self.change_hold = self.change_hold_frames
-    elif self.change_hold > 0:
-      self.change_hold -= 1
-      change_held = True
-    if self.setting != SETTING_ON:
-      return "off"
-    if not i.lat_active:
-      return "lat"
+  def low_active(self) -> bool:
+    """steering.lane_centering_low runs: the setting on and the model known."""
+    return self.low == SETTING_ON and self.model_key is not None
+
+  def set_low(self, value: int) -> None:
+    if value != SETTING_ON and self.low == SETTING_ON:
+      self.learner.disengage()  # 0 at once; what was learned stays (not saved with the setting off)
+      self.low_dk = 0.
+    self.low = value
+
+  def stored_record(self):
+    """LEARNED_PARAM as read once (or as last saved), None when there is none or it cannot be read."""
+    if not self.stored_read:
+      self.stored_read = True
+      try:
+        self.stored = self.params.get(LEARNED_PARAM) if self.params is not None else None
+      except Exception:
+        self.stored = None
+    return self.stored
+
+  def set_model_key(self, key: str | None) -> None:
+    """modeld: the model it runs (model_key()). Another model saves what the last one learned, then takes what was learned
+    with this one on this car (LEARNED_PARAM, learned_values()) or starts from 0; None learns and uses nothing."""
+    if key == self.model_key:
+      return
+    self.save_learned()
+    self.model_key = key
+    saved = learned_values(self.stored_record(), self.car, key) if key is not None else None
+    s, n = saved if saved is not None else (None, None)
+    self.learner = LowLearner(self.dt, s=s, n=n)
+    self.low_dk = 0.
+    self.save_frames = 0
+
+  def learned_record(self) -> dict:
+    return {"version": LEARNED_VERSION, "carFingerprint": self.car, "modelKey": self.model_key,
+            "s": [float(x) for x in self.learner.s], "n": [float(x) for x in self.learner.n]}
+
+  def save_learned(self) -> None:
+    """LEARNED_PARAM (sr learner style): nothing with the setting off, without a model or when nothing changed."""
+    if self.params is None or self.low != SETTING_ON or self.model_key is None:
+      return
+    record = self.learned_record()
+    if record == self.stored_record():
+      return
+    try:
+      self.params.put(LEARNED_PARAM, record)
+    except Exception:
+      return
+    self.stored = record
+
+  def store_tick(self, lat_active: bool) -> None:
+    """Every frame steering.lane_centering_low runs: saves every LOW_SAVE_S and when steering ends."""
+    self.save_frames += 1
+    if self.save_frames >= self.save_every or (self.was_lat and not lat_active):
+      self.save_frames = 0
+      self.save_learned()
+    self.was_lat = lat_active
+
+  @staticmethod
+  def condition_reason(i: Inputs, change_held: bool, steer_held: bool) -> str:
+    """The KOVA condition alone (no setting, no latActive) with the holds counted by block_reason()."""
     if i.returning:
       return "returning"
     if i.lane_change or i.auto_lane_change:
@@ -383,7 +768,40 @@ class LaneCentering:
       return "steering_hold"
     return ""
 
+  def block_reason(self, i: Inputs) -> str:
+    """The KOVA condition that blocks the correction this frame ('' none), with the holds after it."""
+    # the holds count the frames after the condition: DRIVER_STEER_HOLD_S = 20 frames blocked after the last pressed one
+    steer_held = False
+    if i.steering_pressed:
+      self.steer_hold = self.steer_hold_frames
+    elif self.steer_hold > 0:
+      self.steer_hold -= 1
+      steer_held = True
+    change = (i.driver_blinker or i.lane_change or i.auto_lane_change or i.returning or i.nav_turn_signal or
+              i.desire >= DESIRE_MIN)
+    change_held = False
+    if change:
+      self.change_hold = self.change_hold_frames
+    elif self.change_hold > 0:
+      self.change_hold -= 1
+      change_held = True
+    self.cond_reason = self.condition_reason(i, change_held, steer_held)
+    if self.setting != SETTING_ON:
+      return "off"
+    if not i.lat_active:
+      return "lat"
+    return self.cond_reason
+
   def step(self, i: Inputs) -> float:
+    base = self.step_base(i)
+    if not self.low_active():
+      return base
+    out = self.step_low(i, base)
+    self.store_tick(i.lat_active)
+    return out
+
+  def step_base(self, i: Inputs) -> float:
+    """steering.lane_centering (from 30 km/h)."""
     self.reason = self.block_reason(i)
     if self.setting != SETTING_ON or not i.lat_active:
       # carrot resets the centring outside laneless lateral control; the setting off zeroes it at once too
@@ -407,11 +825,31 @@ class LaneCentering:
       self.state = State.idle
     return float(correction)
 
+  def step_low(self, i: Inputs, base: float) -> float:
+    """steering.lane_centering_low on top of base (the prototype LaneCenteringL.step, mode 'LA')."""
+    if not i.lat_active:
+      self.learner.disengage()
+      self.low_dk = 0.
+      return base
+    sample = Sample(strength=1.0, allowed=True, speed=i.v_ego, model_curvature=i.model_curvature, lane_x=i.lane_x,
+                    left_y=i.left_y, right_y=i.right_y, left_prob=i.left_prob, right_prob=i.right_prob, path_x=i.path_x,
+                    path_y=i.path_y)
+    dk = self.learner.update(sample, self.cond_reason != "", self.shape_ok)
+    if not math.isfinite(dk):
+      self.learner.disengage()
+      dk = 0.
+    self.low_dk = dk
+    if dk == 0.:
+      return base
+    if self.learner.g > 0.:
+      self.state = State.active
+    return float(base + dk)
+
   def update_modeld(self, sm, model, CS, lane_change_state, alc, v_ego: float) -> float:
     """model: this frame's modelV2 builder (action, laneLines, position, meta filled); CS: carState with the lamp openpilot
     lights taken out (NavBlinker.driver_blinkers); alc: AutoLaneChange after DesireHelper.update()."""
     self.poll_setting()
-    if self.setting != SETTING_ON:
+    if self.setting != SETTING_ON and not self.low_active():
       return self.step_off()
     from openpilot.cereal import log
     meta = model.meta
@@ -420,6 +858,8 @@ class LaneCentering:
     desire_state = list(meta.desireState)
     if len(lines) < 3 or len(probs) < 3:
       return self.step_off(lat_active=bool(sm["carControl"].latActive))
+    # steering.lane_centering_low: broken model output ramps it out over 3 s (as the prototype replay checked it)
+    self.shape_ok = model_shape_ok(model) if self.low_active() else True
     i = Inputs(
       lat_active=bool(sm["carControl"].latActive),
       v_ego=float(v_ego),

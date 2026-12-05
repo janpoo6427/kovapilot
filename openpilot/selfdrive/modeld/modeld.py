@@ -38,6 +38,7 @@ from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.kovapilot.lateral.auto_lane_change import AutoLaneChange
 from openpilot.kovapilot.lateral.lane_centering import LaneCentering, corrected_curvature
+from openpilot.kovapilot.lateral.lane_centering import model_key as lane_centering_model_key
 from openpilot.kovapilot.navigation.nav_blinker import NavBlinker
 from openpilot.kovapilot.hud.lane_display import lane_change_available
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
@@ -382,7 +383,10 @@ def main(demo=False):
   DH = DesireHelper()
   ALC = AutoLaneChange(CP, params)
   NB = NavBlinker(CP, params)
-  LCN = LaneCentering(params)  # KOVA steering.lane_centering (kovapilot/lateral/lane_centering.py)
+  # KOVA steering.lane_centering (kovapilot/lateral/lane_centering.py); steering.lane_centering_low learns for this car and
+  # the model running (kova_lclowflag_1205)
+  LCN = LaneCentering(params, car=CP.carFingerprint)
+  lcn_chestnut = None  # model.chestnut when LCN last took its model
   last_curvature = None  # modelV2.action.desiredCurvature sent the frame before (the return limits its change)
 
   while True:
@@ -517,6 +521,11 @@ def main(demo=False):
       modelv2_send.modelV2.meta.kovaLaneChangeAvailableRight = lane_change_available(ALC, sm['carState'], log.LaneChangeDirection.right)
       # KOVA steering.lane_centering: a small curvature toward the ego lane centre on top of the model curvature (prev_action
       # keeps the model's own); 0.0 and the curvature untouched with the setting off; the return below still overwrites it
+      # KOVA steering.lane_centering_low: what it learns belongs to the model running, known once its sha256 is (the chosen
+      # eGPU model's at once, else the file hash KovaModelProvenance takes after the loads); a fallback is another model
+      if LCN.model_key is None or model.chestnut != lcn_chestnut:
+        lcn_chestnut = model.chestnut
+        LCN.set_model_key(lane_centering_model_key(model.chestnut, big_sha, provenance.record()))
       centering = LCN.update_modeld(sm, modelv2_send.modelV2, driver_cs, DH.lane_change_state, ALC, v_ego)
       LCN.publish(modelv2_send.modelV2.meta)
       if centering != 0.0:
