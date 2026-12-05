@@ -62,8 +62,8 @@ def test_turn_cap_by_level(level):
 
 @pytest.mark.parametrize("level", (P.standard, P.relaxed, P.moreRelaxed))
 def test_turn_rise_by_level(level):
-  r = LAUNCH_PROFILE[level]
-  profile = LaunchProfile(r)
+  r = LAUNCH_PROFILE[level].turn
+  profile = LaunchProfile(LAUNCH_PROFILE[level])
   prev, outs = 0.0, []
   for i in range(60):
     prev, _ = drive(profile, i, v=kph(12), radius=20, prev=prev)

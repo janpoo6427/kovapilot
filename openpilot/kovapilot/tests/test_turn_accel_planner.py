@@ -121,14 +121,22 @@ def test_planner_rise_in_and_after_the_turn(level):
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_planner_lead_braking_in_the_turn_still_wins(level):
+def test_planner_lead_braking_in_the_turn_still_wins(level, monkeypatch):
   # a lead 20 m ahead at 15 km/h brakes to a stop at 1.5 m/s^2 in the turn: never closer than the planner without the limit
   def lead(t):
     v_lead = max(0.0, kph(15) - 1.5 * max(0.0, t - 1.0))
     t_stop = 1.0 + kph(15) / 1.5
     x = 20.0 + kph(15) * min(t, 1.0) + (kph(15) * (min(t, t_stop) - 1.0) - 0.75 * (min(t, t_stop) - 1.0) ** 2 if t > 1.0 else 0.0)
     return x, v_lead
-  new, base = corner_drive(level, lead=lead), corner_drive(level, launch=False, lead=lead)
+  # kova_launchaccelpush3_1205 (janpoo 2026-12-05 19:40 'A'): in a turn the planner with the launch state takes the lead MPC
+  # weight of before (personality_weights.TURN_MPC_JERK_FACTOR, janpoo 18:40 '2.B'), so the planner without it, compared
+  # with, takes that weight too; the scene, the lead and the thresholds are as they were.
+  # KOVA: 회전 안 MPC 무게가 지금 값이라 견주는 '성향 상태 없는 플래너'도 같은 무게로 돈다(장면·앞차·문턱 그대로).
+  import openpilot.kovapilot.config.personality_weights as pw
+  new = corner_drive(level, lead=lead)
+  with monkeypatch.context() as m:
+    m.setattr(pw, "MPC_JERK_FACTOR", dict(pw.TURN_MPC_JERK_FACTOR))
+    base = corner_drive(level, launch=False, lead=lead)
   assert min(d for *_, d in new) >= min(d for *_, d in base) - 1e-6
   assert min(d for *_, d in new) > 2.0
 

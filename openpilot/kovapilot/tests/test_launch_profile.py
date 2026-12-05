@@ -12,7 +12,8 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
-from openpilot.kovapilot.longitudinal.launch_profile import GO_FORGET_NS, RELEASE_SPEED_BP, LaunchPhase, LaunchProfile, LaunchReaction
+from openpilot.kovapilot.longitudinal.launch_profile import (GO_FORGET_NS, RELEASE_SPEED_BP, LaunchPhase, LaunchProfile, LaunchReaction,
+                                                             TurnReaction)
 from openpilot.kovapilot.longitudinal.lead_restart import DEPARTURE_CONFIRM_NS, LeadObservation
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.kovapilot.tests.test_personality_cruise_accel import as_before
@@ -36,17 +37,19 @@ def held_frames(profile, start=0, target=1.0):
 
 
 def test_table_is_the_approved_one():
+  # kova_launchaccel_1205 / kova_launchaccelpush_1205 (janpoo 2026-12-05 16:14 '1. A 2. A', 17:00 '1.B 2.B 3.A'): levels 2-4
+  # launch faster; leaving a turn keeps the values of before (the `turn` part)
   assert LAUNCH_PROFILE == {
-    P.aggressive: LaunchReaction(0, None, None, None, 2.0),
-    P.standard: LaunchReaction(0, None, None, 1.6, 1.6),
-    P.relaxed: LaunchReaction(300_000_000, 300_000_000, 0.4, 1.0, 1.2),
-    P.moreRelaxed: LaunchReaction(600_000_000, 650_000_000, 0.3, 0.6, 0.9),
+    P.aggressive: LaunchReaction(0, None, None, None, 2.0, TurnReaction(None, 2.0)),
+    P.standard: LaunchReaction(0, None, None, 2.0, 1.8, TurnReaction(1.6, 1.6)),
+    P.relaxed: LaunchReaction(200_000_000, 200_000_000, 0.5, 1.3, 1.4, TurnReaction(1.0, 1.2)),
+    P.moreRelaxed: LaunchReaction(450_000_000, 500_000_000, 0.4, 0.8, 1.1, TurnReaction(0.6, 0.9)),
   }
   assert LAUNCH_PROFILE[P.aggressive].accel_cap == ACCEL_MAX
   assert RELEASE_SPEED_BP == pytest.approx((20 / 3.6, 40 / 3.6))
 
 
-@pytest.mark.parametrize("level,frames", [(P.aggressive, 0), (P.standard, 0), (P.relaxed, 6), (P.moreRelaxed, 12)])
+@pytest.mark.parametrize("level,frames", [(P.aggressive, 0), (P.standard, 0), (P.relaxed, 4), (P.moreRelaxed, 9)])
 def test_start_hold_by_level(level, frames):
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   step(profile, 0, target=-0.3, should_stop=True)  # stopped, planner still stops

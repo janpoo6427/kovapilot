@@ -28,7 +28,7 @@ def test_weight_tables():
   assert [LANE_CHANGE_START_DELAY_S[p] for p in PERSONALITIES] == [0.7, 1.0, 1.3, 1.5]
   # waiting on a stopped lead's departure: none for aggressive and standard, the old Normal / Slow holds for relaxed and
   # moreRelaxed (their ramps are now the launch table, test_launch_profile.py)
-  assert [LAUNCH_PROFILE[p].lead_hold_ns for p in PERSONALITIES] == [None, None, 300_000_000, 650_000_000]
+  assert [LAUNCH_PROFILE[p].lead_hold_ns for p in PERSONALITIES] == [None, None, 200_000_000, 500_000_000]
   # unknown or missing personality falls back to standard
   for value in (None, 7, -1, True, "relaxed"):
     assert personality_value(LANE_CHANGE_START_DELAY_S, value) == 1.0
@@ -228,10 +228,11 @@ def test_personality_change_while_stopped_follows_new_level(monkeypatch):
   trace, restarts = run_replay(monkeypatch, P.standard, change_to=P.moreRelaxed, change_at=10)
   assert restarts[-1] == LAUNCH_PROFILE[P.moreRelaxed]
   assert launch(trace) == launch(run_replay(monkeypatch, P.moreRelaxed)[0])
-  # moreRelaxed held after the lead left, then standard: released at once (frame 30 rises to 0.08 m/s^2 at the standard
-  # 1.6 m/s^3 with the stop request kept under the 0.1 m/s^2 stop line, the next frame goes), earlier than moreRelaxed
+  # moreRelaxed held after the lead left, then standard: released at once (frame 30 rises to 0.10 m/s^2 at the standard
+  # 2.0 m/s^3 since kova_launchaccel_1205, no longer under the 0.1 m/s^2 stop line, and goes; before, 0.08 at 1.6 m/s^3 kept
+  # the stop request and the next frame went), earlier than moreRelaxed
   trace, _ = run_replay(monkeypatch, P.moreRelaxed, change_to=P.standard, change_at=30)
-  assert launch(trace) == 31 < launch(run_replay(monkeypatch, P.moreRelaxed)[0])
+  assert launch(trace) == 30 < launch(run_replay(monkeypatch, P.moreRelaxed)[0])
 
 
 def test_stock_longitudinal_ignores_personality_weight(monkeypatch):
