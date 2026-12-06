@@ -16,7 +16,8 @@ distance and speed,
      CLOSING_SPEED_MARGIN (a car closing in) is within max(CLOSING_DIST_REL x its distance, CLOSING_DIST_MIN) for SCC_LEAD_HOLD
      in a row, and from then on
   d  while it continues (within HOLD_MAX_JUMP of the frame before, standing), with or without that camera lead, until radard
-     matches a radar track to the model lead, a takes it or the SCC point goes (ClosingScc).
+     matches a radar track to the model lead, a takes it or the SCC point goes (ClosingScc) — gone for up to HOLD_MISS_FRAMES
+     frames in a row it is held as last seen (kova_hold_1206).
   b  The SCC point slower than SCC_MAX_VLEAD with the camera lead supporting it for TWO_CONFIRM_FRAMES (gaps of up to
      TWO_SUPPORT_HOLD_FRAMES held, SccLeadTwo: carrot's SCC leadTwo) is leadTwo when it is more than TWO_CLOSER_MARGIN nearer than
      leadOne and not leadOne itself, unless leadTwo is nearer already.
@@ -25,6 +26,7 @@ c and d: the camera can read a standing car as a moving one, so a never matches 
 km/h (prob 0.1-0.6); the driver braked at 57 m with -5.0 m/s^2.
 KOVA: 레이더로 맞춘 앞차가 없을 때만 순정 카메라 SCC 물체를 — 카메라 앞차와 거리·속도가 맞으면(a, carrot 2번) 또는 서 있는데 카메라가
 다가오는 차로 보면(c, KOVA) 첫째 앞차, c로 잡은 뒤엔 이어지는 동안 쥠(d, KOVA), 카메라가 받쳐 주면 둘째 앞차(b, carrot 2번).
+d 는 SCC 점이 0.1초(2프레임)까지 빠져도 마지막 값으로 쥠(kova_hold_1206, 정할 것 1 B).
 
 E1 — braking for that lead when it is close to a collision. With the SCC lead (leadOne from a, c or d), the deceleration that
 stops the car BRAKE_STOP_MARGIN before it, (vEgo - vLead)^2 / (2 (dRel - BRAKE_STOP_MARGIN)), at BRAKE_ON_DECEL or more starts
@@ -97,6 +99,7 @@ CLOSING_DIST_REL = 0.25  # of the SCC distance
 CLOSING_DIST_MIN = 10.0  # m
 SCC_LEAD_HOLD = 0.25  # s in a row (radard frames)
 HOLD_MAX_JUMP = 3.0  # m from the frame before
+HOLD_MISS_FRAMES = 2  # d holds through this many frames in a row without its SCC point (0.10 s; kova_hold_1206, 정할 것 1 B)
 
 # E1
 BRAKE_STOP_MARGIN = 2.0  # m before the lead
@@ -194,7 +197,9 @@ class SccFill:
 
 
 class ClosingScc:
-  """c and d (KOVA): a standing SCC point the camera sees a car closing in near, SCC_LEAD_HOLD in a row; then held while it continues."""
+  """c and d (KOVA): a standing SCC point the camera sees a car closing in near, SCC_LEAD_HOLD in a row; then held while it continues,
+  also through up to HOLD_MISS_FRAMES frames in a row without it: leadOne as last seen (as SccLeadTwo goes on with its object through
+  up to TWO_SUPPORT_HOLD_FRAMES frames without support), the c count kept (kova_hold_1206)."""
 
   def __init__(self, dt: float = DT_MDL):
     self.need = max(1, round(SCC_LEAD_HOLD / dt))
@@ -203,18 +208,27 @@ class ClosingScc:
   def reset(self):
     self.frames = 0
     self.held = None  # dRel of the held SCC point the frame before
+    self.track = None  # the held SCC point (as last seen while it is missing)
+    self.missed = 0  # frames in a row without the held SCC point
 
   def update(self, track, cam: CameraLead | None, v_ego: float) -> bool:
+    if track is None and self.held is not None and self.missed < HOLD_MISS_FRAMES:
+      self.missed += 1
+      return True
+    self.missed = 0
     standing = track is not None and track.dRel > CLOSING_MIN_DREL and abs(track.vLead) < CLOSING_MAX_VLEAD
     ok = (standing and cam is not None and cam.prob >= CLOSING_MIN_PROB and cam.v < v_ego - CLOSING_SPEED_MARGIN and
           abs(track.dRel - cam.d_rel) <= max(CLOSING_DIST_REL * track.dRel, CLOSING_DIST_MIN))
     self.frames = self.frames + 1 if ok else 0
     if self.held is not None and standing and abs(track.dRel - self.held) <= HOLD_MAX_JUMP:
       self.held = float(track.dRel)
+      self.track = track
       return True
     self.held = None
+    self.track = None
     if ok and self.frames >= self.need:
       self.held = float(track.dRel)
+      self.track = track
       return True
     return False
 
@@ -299,7 +313,7 @@ class SccLead:
     if self.fill.update(track, cam):
       self.closing.reset()
       return track
-    return track if self.closing.update(track, cam, v_ego) else None
+    return self.closing.track if self.closing.update(track, cam, v_ego) else None
 
   def lead_two(self, track, lead_msg, lead_one: dict) -> bool:
     """True when the SCC track may be leadTwo (radard keeps a nearer leadTwo)."""
