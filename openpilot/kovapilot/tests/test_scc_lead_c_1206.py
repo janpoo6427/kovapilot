@@ -310,8 +310,8 @@ def held_scene(n=16, at=10, jump=0.0, v_lead_after=0.0, gone=False, extra=lambda
 
 def test_hold_while_the_scc_point_continues():
   assert scc(run_radard(held_scene(), 17.0)) == [False] * 4 + [True] * 12
-  # the SCC point not there at frame 6 (the camera lead gone too): no lead from then on
-  assert scc(run_radard(held_scene(at=6, gone=True), 17.0))[6:] == [False] * 10
+  # the SCC point not there at frame 6 (the camera lead gone too): held through that one frame and on (HOLD_MISS_FRAMES)
+  assert scc(run_radard(held_scene(at=6, gone=True), 17.0))[6:] == [True] * 10
 
 
 @pytest.mark.parametrize("jump,held", [(3.0, True), (-3.0, True), (3.1, False), (-3.1, False)])
@@ -337,8 +337,8 @@ def test_hold_ends_with_a_radar_lead_or_without_the_scc_point():
   assert scc(out)[4:10] == [True] * 6
   assert [ld["radarTrackId"] for ld in lead_one(out)[10:13]] == [5] * 3
   assert not any(scc(out)[13:])
-  # no SCC point for one frame: no hold after it
-  assert not any(scc(run_radard(held_scene(gone=True), 17.0))[10:])
+  # no SCC point for one frame: held through it and after it (HOLD_MISS_FRAMES; the 3rd frame without it ends the hold)
+  assert scc(run_radard(held_scene(gone=True), 17.0))[10:] == [True] * 6
 
 
 def test_hold_ends_when_the_fill_takes_it():
