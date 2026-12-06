@@ -4,6 +4,7 @@ A radar track that is entering our path from a side lane is used as the lead bef
 so the normal longitudinal planner (MPC) starts following it earlier. radard only uses it when it is nearer than the
 lead it already has. Nothing changes without radar tracks, with faulted radar data, while a lane change is running,
 or below CUT_IN_MIN_EGO_SPEED (radard keeps its own low speed radar lead there).
+A new pick must be at most CUT_IN_MAX_SLOWER slower than us (median strip ghost points read as slow objects); a car already picked stays when it brakes.
 
 Lateral positions are measured from the model plan (modelV2.position) at the object distance, so curves and the
 driver steering within the lane do not look like the object moving. Radar yRel grows to the left, modelV2 y to the
@@ -19,6 +20,10 @@ RADAR_TO_CAMERA = 1.52  # m, as selfdrive/controls/radard.py
 
 CUT_IN_MIN_EGO_SPEED = 4.0  # m/s, radard V_EGO_STATIONARY: slower, its low speed radar lead handles objects in front
 CUT_IN_MIN_LEAD_SPEED = 2.0  # m/s over ground: moving traffic only (no guard rails, poles or parked cars)
+# KOVA kova_cutinslow_1207 (janpoo 12/07 06:51:14 'A'): a track more than this slower than us is not newly selected. Median strip and
+# reflector ghost points read as slow objects (000007e6 06:04:27 and 06:07:04 at 77 km/h: 5.2-5.9 m/s, about 16 m/s slower, plan -3.5).
+# KOVA: 우리보다 이만큼 넘게 느린 물체는 끼어드는 차로 새로 고르지 않음 — 중앙분리대·반사판 헛점이 '느리게 가는 물체'로 읽힘.
+CUT_IN_MAX_SLOWER = 8.0  # m/s
 CUT_IN_MAX_DIST = 40.0  # m: radar angle noise and the plan stay within a lane level position up to here (logs: 50 m more false leads)
 CUT_IN_LATERAL_MARGIN = 0.8  # m: the object centre is at most this far outside our half lane width (a 0.9 m half car reaches the line)
 CUT_IN_MIN_INWARD_SPEED = 0.4  # m/s towards our path
@@ -90,7 +95,10 @@ class RadarCutIn:
       state[track_id] = (offset, half_width)
 
       inward = self._inward_speed(history)
+      # KOVA kova_cutinslow_1207 (janpoo 12/07 06:51:14 'A'): CUT_IN_MAX_SLOWER only for a new pick; the kept check below is unchanged.
+      # KOVA: 새로 고를 때만 — 이미 고른 차는 아래에서 그대로 둠(그 뒤 세게 서도 앞차로).
       entering = (0.0 < track.dRel <= CUT_IN_MAX_DIST and v_ego + track.vRel >= CUT_IN_MIN_LEAD_SPEED and
+                  track.vRel >= -CUT_IN_MAX_SLOWER and
                   offset <= half_width + CUT_IN_LATERAL_MARGIN and inward is not None and
                   CUT_IN_MIN_INWARD_SPEED <= inward <= CUT_IN_MAX_INWARD_SPEED)
       self.entering[track_id] = self.entering.get(track_id, 0) + 1 if entering else 0
