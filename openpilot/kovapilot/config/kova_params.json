@@ -418,6 +418,40 @@
       "availability": "available"
     },
     {
+      "key": "steering.lane_change_one_touch_hold",
+      "statusTitle": {"ko": "원터치 유지", "en": "One-touch hold"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
+      "dependencies": [
+        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
+        {"setting": "steering.lane_change_mode", "equals": 2, "title": {"ko": "차선 변경 '자동'", "en": "Lane change 'Automatic'"}},
+        {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
+      ],
+      "optionRequires": {
+        "1": {
+          "requires": [{"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}}],
+          "fallback": 0
+        }
+      },
+      "groupId": "steering",
+      "order": 111,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "차선 변경 시도 대기시 원터치 방향지시등 유지", "en": "Keep a one-touch turn signal on while a lane change waits"},
+      "description": {
+        "ko": "차선 변경 '자동'에서 방향지시등 레버를 살짝 눌렀다 놓아(원터치, 0.5초 안에 돌아옴) 차선 변경을 기다리는 동안, 순정 원터치 깜박임(7번, 약 5초)이 끝나도 openpilot이 그쪽 방향지시등을 이어 켜서 옆 차로가 빌 때까지 기다림을 이어 갑니다. 원터치를 알아본 바로 뒤부터 켜고, 차선 변경이 시작되면 차선 변경 방향지시등으로 넘어갑니다. 레버를 누른 때부터 20초가 지나거나, 브레이크·반대 방향 핸들·크루즈 해제·MAIN 끔·D가 아님, 레버를 다시 건드림(같은 쪽 원터치면 그때부터 새로 기다림, 반대쪽은 짧게 건드려도 끝), 반대쪽 방향지시등, 손으로 옆 차로에 넘어감이면 우리 방향지시등을 끄고 다시 켜지 않습니다(순정 원터치 깜빡임이 아직 남아 있으면 그 동안은 지금처럼 기다림). 레버를 붙잡고 켜 방향지시등·내비 방향지시등·비상등은 지금과 같습니다. 자동 방향지시등이 '내비 회전·진출입 램프 + 차선 변경'일 때만 켤 수 있고, openpilot이 방향지시등을 켤 수 있는 차에서만 동작합니다. 끄면 지금과 똑같습니다. 바로 적용됩니다(1초 안).",
+        "en": "With the lane change 'Automatic', while a lane change waits after a one-touch of the turn signal stalk (pushed and back within 0.5 s), openpilot keeps that turn signal on after the stock one-touch flashes (7, about 5 s) end, so the wait goes on until the side lane is clear. It comes on right after the one-touch is recognised and goes over to the lane change turn signal when the lane change starts. It goes off and does not come back 20 s after the stalk was pushed, on braking, steering the other way, cruise disengaging, the MAIN off, leaving Drive, touching the stalk again (a one-touch the same way waits anew from then; the other way ends it, also briefly), the other turn signal or crossing into the next lane by hand (while the stock one-touch still flashes, the wait goes on as before until it ends). A turn signal held on with the stalk, the navigation turn signal and the hazard lights are as before. It can be turned on only with the automatic turn signal 'Navigation turns, ramps and lane changes' and works only on vehicles whose turn signal openpilot can turn on. Off is exactly as before. Applies at once (within 1 s)."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "steering.auto_blinker",
       "statusTitle": {"ko": "방향지시등", "en": "Turn signal"},
       "offValue": 0,

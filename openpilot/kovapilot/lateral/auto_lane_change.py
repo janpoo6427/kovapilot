@@ -137,6 +137,24 @@ hand-back to the model), the lane change steering and one start per turn signal 
 kovapilot/longitudinal/lane_change_speed.py, is as before (kova_bsmlcstart2_1205, janpoo 2026-12-05 08:04): it slows
 only for a car in the side lane ahead, to go in behind it, also while the start waits for a car behind.
 
+The one-touch hold (kova_lcfix_1206, steering.lane_change_one_touch_hold, off by default; janpoo 2026-12-06 lcclear: with
+a one-touch turn signal the car waited and the signal went off before the side lane was clear; plan 3/3 11:39,
+decisions 3 B and 4 A with no answer): with it running (selectable only with the lane change 2 and the automatic turn
+signal 2 on a car with the blind-spot monitor whose turn signal openpilot lights, config/setting_conditions.py; and this
+session can light it, nav_blinker.nav_blinker_session_output) a one-touch (the driver's stalk back within
+ONE_TOUCH_STALK_S, carState.blinkerStalkFresh) towards an automatic lane change waiting in preLaneChange (engaged, this
+signal not cancelled, used or crossed, in Drive) makes openpilot keep that turn signal on at once (one_touch_hold,
+nav_blinker.NavBlinker: the request starts before the stock 7 flashes end and the lamp stays the driver's for
+DesireHelper and this class, so the wait goes on with its start delay, used and cancelled). It ends when the lane change
+starts (the lane change turn signal goes on from there), ONE_TOUCH_HOLD_MAX_S after the one-touch press, or on anything
+that ends the wait: braking or steering the other way (cancelled), disengaging, the MAIN off, the setting or the mode,
+out of Drive, the stalk value unknown, the stalk touched again (the same side: a one-touch holds anew; the other side,
+also briefly, ends it: drive 000007df 20:36:32.45), the other turn signal, a crossing by hand (used) or the wait ending.
+Then the request ends: past the stock flashes its dying lamp is openpilot's (nav_blinker mask tail), DesireHelper goes
+off and no new turn signal comes from it; sooner (nav_blinker ONE_TOUCH_LAMP_S) the stock one-touch may still flash and
+that lamp is the driver's as without the hold, the wait going on as before until it is off. A held stalk, a lamp without the
+driver's stalk (the navigation turn signal), hazards, the setting off and cars that cannot light it are as before.
+
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
 whose radar is used. An object standing still (RADAR_STATIONARY_SPEED: guard rails, tunnel walls, parked cars) blocks only
@@ -184,7 +202,7 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
 from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
-from openpilot.kovapilot.navigation.nav_blinker import nav_edge, nav_lane
+from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_session_output, nav_edge, nav_lane
 from openpilot.kovapilot.vision.lane_camera import MODE_OFF as LANE_CAMERA_OFF, MODE_RELEASE as LANE_CAMERA_RELEASE
 from openpilot.kovapilot.vision.lane_camera import dashed_on_side, lane_camera_counts, read_lane_camera_mode
 
@@ -318,6 +336,17 @@ CROSSED_PAST = 0.3
 OPPOSITE_STEER_TORQUE = 300
 OPPOSITE_STEER_TIME = 0.5  # s
 
+# kova_lcfix_1206 steering.lane_change_one_touch_hold (module docstring; janpoo 2026-12-06 lcclear, plan 3/3 11:39, decisions
+# 3 B and 4 A with no answer, kova_lcclear2_1206 RESULT2 8-3 A: on at once after the one-touch). Received rlogs (RESULT2 6
+# [measured]): the stalk (0x3C1) of a one-touch is back after 0.11-0.27 s (27 times), a held one after 3.45-47.7 s (18
+# times); the stock one-touch flashes 7 times, 5.2 s from the first flash (carState 5.64-5.70 s).
+# KOVA: 원터치(레버가 0.5초 안에 돌아옴)로 자동 차선 변경을 기다리면 우리 방향지시등으로 이어 켜 기다림을 이어 감(최대 20초, 기본 끔).
+ONE_TOUCH_HOLD_KEY = "steering.lane_change_one_touch_hold"
+ONE_TOUCH_STALK_S = 0.5  # s: the driver's stalk back within this is a one-touch
+ONE_TOUCH_STALK_FRAMES = round(ONE_TOUCH_STALK_S / DT_MDL)
+ONE_TOUCH_HOLD_MAX_S = 20.0  # s from the one-touch press (decision 3 B)
+ONE_TOUCH_HOLD_MAX_FRAMES = round(ONE_TOUCH_HOLD_MAX_S / DT_MDL)
+
 # kova_lcfix_1203 (janpoo 12/03 09:27, curve A): before the car crosses, in a curve, a curvature toward the centre of the
 # target lane is added to the model's, only where the model steers less that way than pure pursuit to the target lane
 # centre ASSIST_LOOKAHEAD_S ahead would (never against the model, never more than ASSIST_LAT_ACCEL_MAX, changing at most
@@ -420,6 +449,36 @@ def read_lane_change_mode(params) -> int:
     return value if type(value) is int and value in (MODE_OFF, MODE_NUDGE, MODE_AUTO) else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT
+
+
+def read_one_touch_hold(params) -> int:
+  """kova_lcfix_1206: the saved steering.lane_change_one_touch_hold (0 off, 1 on). Never raises: a missing or broken store
+  means 0."""
+  try:
+    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
+    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[ONE_TOUCH_HOLD_KEY]
+    return value if type(value) is int and value in (0, 1) else 0
+  except Exception:
+    return 0
+
+
+def running_one_touch_hold(params, CP) -> bool:
+  """kova_lcfix_1206: the hold runs on this car: the saved value while its conditions hold, by the one judgement of the
+  definition (config/setting_conditions.py: the blind-spot monitor, the lane change 'Automatic' (2), turn signal output, and
+  the value 1 only with the automatic turn signal 2), as KovaLink shows it. Never raises: off then."""
+  try:
+    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend, bundled_setting
+    from openpilot.kovapilot.config.setting_conditions import car_effective
+    values = KovaParamsStore(ParamsKovaParamsBackend(params)).values()
+    return car_effective(bundled_setting(ONE_TOUCH_HOLD_KEY), values, CP, params) == 1
+  except Exception:
+    return False
+
+
+def _in_drive(CS) -> bool:
+  """carState.gearShifter is Drive (True without the field: tests)."""
+  gear = getattr(CS, "gearShifter", None)
+  return gear is None or str(gear) == "drive"
 
 
 def current_personality(sm):
@@ -997,8 +1056,10 @@ def lane_change_assist(model, direction, v_ego: float, model_curvature: float) -
 class AutoLaneChange:
   """State for DesireHelper. update() once per model frame before DesireHelper.update()."""
 
-  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None, lane_camera: int | None = None):
+  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None, lane_camera: int | None = None,
+               one_touch_hold: int | None = None):
     # mode fixes the setting (tests, replays); enabled is the old on / off: on = MODE_AUTO, off = MODE_NUDGE
+    # one_touch_hold fixes steering.lane_change_one_touch_hold as it runs (tests, replays: 1 on, 0 off)
     if mode is None and enabled is not None:
       mode = MODE_AUTO if enabled else MODE_NUDGE
     self.params = params
@@ -1089,6 +1150,19 @@ class AutoLaneChange:
     self.lane_camera = None  # (left, right) dashed results in a row of a kovaLaneLine within 0.8 s, None otherwise
     self.lane_camera_release = LaneCameraRelease.none  # modelV2.meta.kovaLaneCameraRelease of this frame
     self.state = AutoState.none
+    # kova_lcfix_1206 steering.lane_change_one_touch_hold (module docstring)
+    self.hold_cp = CP
+    self.hold_fixed = one_touch_hold
+    if one_touch_hold is not None:
+      self.hold_on = one_touch_hold == 1
+    else:
+      self.hold_on = running_one_touch_hold(params, CP) if params is not None else False
+    self.blinker_output = nav_blinker_session_output(CP)  # this session can light the turn signal (nav_blinker)
+    self.stalk_frames = [0, 0]  # model frames in a row the driver's stalk has been on that side (blinkerStalkFresh)
+    self.hold_dir = LaneChangeDirection.none  # the one-touch turn signal openpilot keeps on while the start waits
+    self.hold_frames = 0  # model frames since its one-touch was pressed
+    self.hold_end = ""  # why the last hold ended (replays, tests)
+    self.hold_ended = False  # it ended this model frame: no automatic start in that frame
 
   # ---- inputs
   def poll_setting(self, lane_change_off: bool) -> None:
@@ -1100,6 +1174,8 @@ class AutoLaneChange:
       self.setting = read_lane_change_mode(self.params)
       if self.lane_camera_fixed is None:  # steering.lane_camera_nav_edge applies at once
         self.lane_camera_mode = read_lane_camera_mode(self.params)
+      if self.hold_fixed is None:  # kova_lcfix_1206: steering.lane_change_one_touch_hold applies at once
+        self.hold_on = running_one_touch_hold(self.params, self.hold_cp)
     if lane_change_off:  # a change applies outside a lane change
       self.mode = self.setting
       self.enabled = self.supported and self.mode == MODE_AUTO
@@ -1157,6 +1233,7 @@ class AutoLaneChange:
       if CS.brakePressed or self.opposite_steer(direction):
         self.cancelled = True
       self.watch_blinker_crossing(model)
+    self.update_one_touch_hold(CS, lane_change_state, direction)  # kova_lcfix_1206
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.push_frames[side] = 0 if (CS.steeringPressed and pushes) else min(self.push_frames[side] + 1, hold + 1)
@@ -1210,6 +1287,75 @@ class AutoLaneChange:
       # KOVA kova_crossblinker_1204: 넘었던 선 안쪽(원래 차로)으로 돌아오면 그 깜빡이로 다시 판단.
       self.blinker_crossed = False
     self.blinker_prev_offset = offset
+
+  # ---- kova_lcfix_1206: the one-touch turn signal kept on while the start waits (module docstring)
+  def update_one_touch_hold(self, CS, lane_change_state, direction) -> None:
+    """Counts the driver's stalk, ends a hold that no longer holds and starts one on a one-touch towards a waiting
+    automatic lane change. lane_change_state is DesireHelper's of the frame before, direction this frame's turn signal."""
+    self.hold_ended = False
+    fresh = bool(getattr(CS, "blinkerStalkFresh", False))
+    stalks = (fresh and bool(getattr(CS, "leftBlinkerStalk", False)), fresh and bool(getattr(CS, "rightBlinkerStalk", False)))
+    presses = list(self.stalk_frames)
+    for side in (0, 1):
+      self.stalk_frames[side] = self.stalk_frames[side] + 1 if stalks[side] else 0
+    if self.hold_dir != LaneChangeDirection.none:
+      self.hold_frames += 1
+      why = self.hold_stop_reason(CS, lane_change_state, direction, fresh, stalks)
+      if why:
+        self.end_hold(why)
+    for side, tapped in ((0, LaneChangeDirection.left), (1, LaneChangeDirection.right)):
+      # a one-touch: the stalk let go after ONE_TOUCH_STALK_S at most
+      if (fresh and not stalks[side] and 0 < presses[side] <= ONE_TOUCH_STALK_FRAMES and
+          self.hold_may_start(CS, lane_change_state, direction, tapped)):
+        self.hold_dir, self.hold_frames, self.hold_end = tapped, presses[side], ""
+
+  def hold_may_start(self, CS, lane_change_state, direction, tapped) -> bool:
+    """A one-touch towards tapped may keep its turn signal on: the hold runs here, the automatic lane change waits that way
+    with this signal (not cancelled, used, crossed or returning), engaged with the MAIN on, in Drive."""
+    return (self.hold_on and self.enabled and self.blinker_output and self.engaged and self.main_on and
+            lane_change_state == LaneChangeState.preLaneChange and direction == tapped and
+            not (self.cancelled or self.used or self.blinker_crossed or self.returning) and _in_drive(CS))
+
+  def hold_stop_reason(self, CS, lane_change_state, direction, fresh, stalks) -> str:
+    """Why the hold ends this frame ('' = it goes on)."""
+    side = _side(self.hold_dir)
+    if not (self.hold_on and self.enabled and self.blinker_output):
+      return "setting"
+    if lane_change_state != LaneChangeState.preLaneChange:
+      return "started" if lane_change_state == LaneChangeState.laneChangeStarting else "not_waiting"
+    if not self.engaged:
+      return "not_engaged"
+    if not self.main_on:
+      return "main_off"
+    if not fresh:
+      return "stalk_unknown"
+    if stalks[side]:
+      return "stalk"  # touched again: a one-touch holds anew once it is let go
+    if stalks[1 - side]:
+      return "opposite_stalk"  # also briefly (drive 000007df 20:36:32.45)
+    if direction != self.hold_dir:
+      return "blinker"
+    if self.cancelled:
+      return "cancelled"
+    if self.used or self.blinker_crossed:
+      return "used"
+    if not _in_drive(CS):
+      return "gear"
+    if self.hold_frames >= ONE_TOUCH_HOLD_MAX_FRAMES:
+      return "time"
+    return ""
+
+  def end_hold(self, why: str) -> None:
+    if self.hold_dir != LaneChangeDirection.none:
+      self.hold_end = why
+      self.hold_ended = why != "started"
+    self.hold_dir = LaneChangeDirection.none
+    self.hold_frames = 0
+
+  def one_touch_hold(self):
+    """The side whose one-touch turn signal openpilot keeps on now (LaneChangeDirection.none: none); modeld gives it to
+    NavBlinker (driver_blinkers, update)."""
+    return self.hold_dir
 
   def opposite_steer_held(self) -> bool:
     """The driver steers against the lane change in progress with OPPOSITE_STEER_TORQUE for OPPOSITE_STEER_TIME."""
@@ -1283,6 +1429,7 @@ class AutoLaneChange:
     """A lane change started by the nudge: watched until it crosses like an automatic one (abort_reason), on cars whose
     lane changes are judged (1 and 2 with a blind-spot monitor); stock otherwise."""
     self.reset()
+    self.end_hold("started")  # kova_lcfix_1206
     if self.judged():
       self.active_dir = direction
       self.active_auto = False
@@ -1331,6 +1478,9 @@ class AutoLaneChange:
       return "used"
     if self.cancelled:
       return "cancelled"
+    if self.hold_ended:
+      # kova_lcfix_1206: the one-touch hold ended this frame (its turn signal goes off): no start in that frame
+      return "hold_end"
     if self.returning:
       return "returning"
     if self.v_ego < AUTO_LANE_CHANGE_MIN_SPEED:
@@ -1350,6 +1500,7 @@ class AutoLaneChange:
 
   def started(self, direction, model=None) -> None:
     self.end_settle("new_lane_change")
+    self.end_hold("started")  # kova_lcfix_1206: the lane change turn signal goes on from here
     self.used = True
     self.active_dir = direction
     self.active_auto = True
@@ -1418,6 +1569,7 @@ class AutoLaneChange:
     self.finished()
     self.assist_out = 0.0  # lateral control paused or off: nothing to ramp out
     self.end_settle("stopped")  # kova_lcsettle_1204: lateral control off ends the new-lane settle
+    self.end_hold("stopped")  # kova_lcfix_1206
 
   def finished(self) -> None:
     # kova_lcsettle_1204: a lane change that crossed may still start the new-lane settle SETTLE_WINDOW_S after it ends

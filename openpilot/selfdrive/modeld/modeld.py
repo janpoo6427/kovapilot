@@ -383,6 +383,9 @@ def main(demo=False):
   DH = DesireHelper()
   ALC = AutoLaneChange(CP, params)
   NB = NavBlinker(CP, params)
+  # KOVA kova_lcfix_1206: NavBlinker reads the one-touch hold of AutoLaneChange as it is (none with the setting off; None
+  # where a test stands in for AutoLaneChange)
+  NB.hold_source = getattr(ALC, "one_touch_hold", None)
   # KOVA steering.lane_centering (kovapilot/lateral/lane_centering.py); steering.lane_centering_low learns for this car and
   # the model running (kova_lclowflag_1205)
   LCN = LaneCentering(params, car=CP.carFingerprint)

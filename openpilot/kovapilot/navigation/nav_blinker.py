@@ -41,6 +41,15 @@ panda would pass no SPAS frame, the lamp would stay off while the request masked
 The lamp openpilot lights is not the driver's turn signal: DesireHelper and AutoLaneChange see driver_blinkers(), the lamp
 without the side openpilot lights (and MASK_TAIL_S after, while the lamp still flashes), unless the driver touched the
 stalk on that side, which hands the lamp back to the driver.
+
+The one-touch hold (kova_lcfix_1206, steering.lane_change_one_touch_hold, AutoLaneChange.one_touch_hold read through
+hold_source, which modeld sets): with 2, while an
+automatic lane change waits (preLaneChange) after a one-touch towards it, that side is lit too (the 'hold', allowed as the
+lane change turn signal is and not with the other side's lamp on) and the lamp stays the driver's for DesireHelper and
+AutoLaneChange (the wait goes on). Once the hold ends without a lane change its dying lamp is openpilot's (MASK_TAIL_S, as
+after a lane change); within ONE_TOUCH_LAMP_S of the hold's start the stock one-touch may still flash, and that lamp is the
+driver's again, as without the hold (replay 000007db 16:36:39: a one-frame crossing sign ended a hold at 4.95 s and the
+masked stock lamp ended a wait the code before went on with to a lane change at 5.7 s).
 """
 import math
 from dataclasses import dataclass
@@ -81,6 +90,9 @@ STANDSTILL_MS = 0.3  # controlsd: latActive is false at or below max(CarParams.m
 SAME_POINT_M = 50.0  # a guide point within this of the previous one is the same point (the guide distance jumps a little)
 TURN_MAX_S = 300.0  # carrot blink_turn_journey
 MASK_TAIL_S = 3.0  # the lamp may keep flashing after the request ends [unverified on the car]
+# kova_lcfix_1206: the stock one-touch lamp lasts 5.64-5.70 s in carState (received rlogs, kova_lcclear2_1206 RESULT2 6);
+# a hold begins within 0.5 s of the press: one ending sooner than this after it began hands the lamp back to the driver
+ONE_TOUCH_LAMP_S = 6.0
 SETTING_POLL_FRAMES = int(1.0 / DT_MDL)
 
 LaneChangeState = log.LaneChangeState
@@ -195,6 +207,10 @@ def nav_edge(lane, direction) -> bool:
   return (direction == LaneChangeDirection.left and current == 1) or (direction == LaneChangeDirection.right and current == count)
 
 
+def _direction_side(direction) -> str | None:
+  return LEFT if direction == LaneChangeDirection.left else RIGHT if direction == LaneChangeDirection.right else None
+
+
 def _signal(side) -> int:
   return TurnSignal.left if side == LEFT else TurnSignal.right if side == RIGHT else TurnSignal.none
 
@@ -231,6 +247,8 @@ class NavBlinker:
     self.mask_side: str | None = None  # the side whose lamp is openpilot's (lit now or MASK_TAIL_S after)
     self.mask_frames = 0
     self.driver_took = False  # the driver touched the stalk on the masked side: the lamp is the driver's
+    self.hold_lit = 0  # model frames lit in a row for a one-touch hold (kova_lcfix_1206)
+    self.hold_source = None  # AutoLaneChange.one_touch_hold (modeld sets it; None: no hold)
     self.enabled_prev = False
     self.v_prev = math.inf  # carState.vEgo at the previous model frame
     # the turn journey
@@ -256,10 +274,17 @@ class NavBlinker:
       self.mode = read_auto_blinker(self.params)
 
   # ---- the lamp seen by DesireHelper and AutoLaneChange
+  def hold_dir(self):
+    """kova_lcfix_1206: the side of the one-touch hold now (hold_source), None without one."""
+    return self.hold_source() if self.hold_source is not None else None
+
   def driver_blinkers(self, CS):
-    """carState with openpilot's lamp taken out; carState itself when openpilot lights nothing."""
+    """carState with openpilot's lamp taken out; carState itself when openpilot lights nothing. kova_lcfix_1206: the lamp of
+    a one-touch hold (hold_dir) stays the driver's."""
     side = self.mask_side
     if side is None:
+      return CS
+    if _direction_side(self.hold_dir()) == side:
       return CS
     stalk = CS.leftBlinkerStalk if side == LEFT else CS.rightBlinkerStalk
     if stalk or self.driver_took:
@@ -311,14 +336,22 @@ class NavBlinker:
     if side is None:
       side = self._lane(CS, lane_blocked == "" and self.mode >= MODE_LANE, lane_change_state, lane_change_direction)
       reason = "lane" if side is not None else ""
+    hold = self.hold_dir()  # kova_lcfix_1206
+    if side is None and hold is not None:
+      side = self._hold(CS, blocked == "" and self.mode >= MODE_LANE, lane_change_state, lane_change_direction, hold)
+      reason = "hold" if side is not None else ""
     self.side, self.reason = side, reason
 
     # the lamp of this side is openpilot's while lit and MASK_TAIL_S after
     if side is not None:
-      if side != self.mask_side:
+      if side != self.mask_side or (reason == "hold" and not self.hold_lit):
         self.driver_took = False
+      self.hold_lit = self.hold_lit + 1 if reason == "hold" else 0
       self.mask_side, self.mask_frames = side, 0
     elif self.mask_side is not None:
+      if self.hold_lit:  # kova_lcfix_1206: a hold just ended; while the stock one-touch may still flash its lamp is the driver's
+        self.driver_took = self.driver_took or self.hold_lit * DT_MDL < ONE_TOUCH_LAMP_S
+        self.hold_lit = 0
       self.mask_frames += 1
       lamp = CS.leftBlinker if self.mask_side == LEFT else CS.rightBlinker
       if self.mask_frames * DT_MDL >= MASK_TAIL_S or (not lamp and self.mask_frames * DT_MDL >= 1.0):
@@ -388,6 +421,16 @@ class NavBlinker:
     self.turn_side, self.turn_point, self.turned, self.turn_frames = guidance.side, point, False, 0
     self.turn_rotation, self.heading_prev = 0.0, car_heading(CC)
     return self.turn_side
+
+  def _hold(self, CS, allowed: bool, lane_change_state, lane_change_direction, hold) -> str | None:
+    """kova_lcfix_1206: the side of a one-touch hold while the lane change waits towards it (preLaneChange), allowed as the
+    lane change turn signal (Drive, steering, the stalk at rest and known, no cancel) and not with the other side's lamp on."""
+    side = _direction_side(hold)
+    if side is None or lane_change_state != LaneChangeState.preLaneChange or lane_change_direction != hold:
+      return None
+    if not allowed or (CS.rightBlinker if side == LEFT else CS.leftBlinker):
+      return None
+    return side
 
   def _lane(self, CS, allowed: bool, lane_change_state, lane_change_direction) -> str | None:
     if lane_change_state != LaneChangeState.laneChangeStarting or lane_change_direction == LaneChangeDirection.none:
