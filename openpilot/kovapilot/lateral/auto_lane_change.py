@@ -202,6 +202,7 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
 from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
+from openpilot.kovapilot.longitudinal.stopped_scc_lead import is_scc_track, without_scc_points
 from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_session_output, nav_edge, nav_lane
 from openpilot.kovapilot.vision.lane_camera import MODE_OFF as LANE_CAMERA_OFF, MODE_RELEASE as LANE_CAMERA_RELEASE
 from openpilot.kovapilot.vision.lane_camera import dashed_on_side, lane_camera_counts, read_lane_camera_mode
@@ -587,7 +588,8 @@ def radar_points(sm):
   errors = tracks.errors
   if errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary:
     return None
-  return tracks.points
+  # kova_stopaeb2_1206: without the stock camera SCC point (straight ahead at yRel 0, radard's standing lead only)
+  return without_scc_points(tracks.points)
 
 
 def side_radar_objects(points, model, side: int) -> list[tuple[int, float, float, float]]:
@@ -599,6 +601,8 @@ def side_radar_objects(points, model, side: int) -> list[tuple[int, float, float
   towards = -1.0 if side == 0 else 1.0
   objects = []
   for point in points:
+    if is_scc_track(point.trackId):  # kova_stopaeb2_1206: the stock camera SCC point is not a side lane object
+      continue
     x = point.dRel + RADAR_TO_CAMERA
     left, right = float(np.interp(x, lines[1].x, lines[1].y)), float(np.interp(x, lines[2].x, lines[2].y))
     width = float(np.clip(abs(right - left), RADAR_LANE_WIDTH_MIN, RADAR_LANE_WIDTH_MAX))

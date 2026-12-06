@@ -118,6 +118,9 @@ class Controls:
                    not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or (self.CP.steerAtStandstill and ss.active))
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
+    # KOVA kova_stopaeb2_1206 E1: the planner brakes for a standing lead it may hit; with longitudinal active (no accelerator, no
+    # brake, engaged) the car controller sends that request down at jerk 10 (opendbc hyundaicanfd.py STOPPED_LEAD_JERK)
+    CC.kovaStoppedLeadBrake = CC.longActive and bool(getattr(long_plan, "kovaStoppedLeadBrake", False))
 
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state

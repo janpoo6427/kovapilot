@@ -1317,6 +1317,10 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   shouldStop @37: Bool;
   allowThrottle @38: Bool;
   allowBrake @39: Bool;
+  # KOVA kova_stopaeb2_1206 (janpoo 12/05 23:49:19, E1): braking for a standing or slow lead that the stock camera SCC object and
+  # the driving model both see and that needs 2.5 m/s^2 or more to stop 2 m before it (kovapilot/longitudinal/stopped_scc_lead.py):
+  # fcw is set and ACCEL_MIN is a candidate; controlsd sets carControl.kovaStoppedLeadBrake with longActive
+  kovaStoppedLeadBrake @41 :Bool;
 
 
   solverExecutionTime @35 :Float32;

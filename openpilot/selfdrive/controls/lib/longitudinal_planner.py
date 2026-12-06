@@ -13,6 +13,7 @@ from openpilot.kovapilot.config.personality_weights import (cruise_accel_limits,
                                                             turn_cruise_accel_limits, turn_mpc_jerk_factor)
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
+from openpilot.kovapilot.longitudinal.stopped_scc_lead import StoppedLeadBrake
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -99,6 +100,8 @@ class LongitudinalPlanner:
     self.a_lane_change_raise = None
     self.lane_change_plan = None
     self.free_raise = FreeRoadRaise(dt)
+    self.stopped_lead_brake = StoppedLeadBrake(dt)  # KOVA kova_stopaeb2_1206 E1
+    self.stopped_lead_braking = False
     self.output_a_target = init_a
     self.output_should_stop = False
 
@@ -178,6 +181,13 @@ class LongitudinalPlanner:
 
     # TODO counter is only needed because radar is glitchy, remove once radar is gone
     self.fcw = self.mpc.crash_cnt > 2 and not sm['carState'].standstill
+    # KOVA kova_stopaeb2_1206 E1 (janpoo 12/05 23:49:19): the SCC lead (radard leadOne from the stock camera SCC object,
+    # kova_sccport_1206 C a, c, d) needing 2.5 m/s^2 or more to stop 2 m before it raises this same forward collision warning
+    # (selfdrived: with openpilot engaged) and brakes at ACCEL_MIN below (kovapilot/longitudinal/stopped_scc_lead.py). The MPC
+    # warning is unchanged; leadTwo never starts it (janpoo 12/06 13:29:52 2 A).
+    # KOVA: SCC 앞차(첫째) 2 m 앞에 서는 데 2.5 m/s² 넘게 필요하면 같은 충돌 경고 + 아래 -3.5 후보.
+    stopped_lead_brake = self.stopped_lead_brake.update(sm['radarState'].leadOne, v_ego, sm['carState'].standstill)
+    self.fcw = self.fcw or stopped_lead_brake
     if self.fcw:
       cloudlog.info("FCW triggered")
 
@@ -314,6 +324,11 @@ class LongitudinalPlanner:
     if a_approach is not None:
       candidates.append((a_approach, LongitudinalPlanSource.lead0, False))
 
+    # KOVA kova_stopaeb2_1206 E1: straight to the deceleration limit, past the MPC's gentle ramp, with openpilot longitudinal only
+    self.stopped_lead_braking = stopped_lead_brake and self.CP.openpilotLongitudinalControl and not reset_state
+    if self.stopped_lead_braking:
+      candidates.append((ACCEL_MIN, LongitudinalPlanSource.lead0, False))
+
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
@@ -386,6 +401,7 @@ class LongitudinalPlanner:
     longitudinalPlan.hasLead = sm['radarState'].leadOne.present
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
+    longitudinalPlan.kovaStoppedLeadBrake = bool(self.stopped_lead_braking)
 
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
