@@ -35,8 +35,10 @@ MODE_CACHE_S = 1.0  # the manager reads the setting at most once a second
 def read_lane_camera_mode(params) -> int:
   """Never raises: a missing or broken store, or a value outside 0 / 1 / 2, means MODE_DEFAULT (0 off)."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LANE_CAMERA_KEY]
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LANE_CAMERA_KEY]
     return value if type(value) is int and value in MODES else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT

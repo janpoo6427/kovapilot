@@ -445,8 +445,10 @@ def auto_lane_change_supported(CP) -> bool:
 def read_lane_change_mode(params) -> int:
   """Display and runtime reader: never raises, a missing or broken store means MODE_DEFAULT."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LANE_CHANGE_MODE_KEY]
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LANE_CHANGE_MODE_KEY]
     return value if type(value) is int and value in (MODE_OFF, MODE_NUDGE, MODE_AUTO) else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT
@@ -468,9 +470,12 @@ def running_one_touch_hold(params, CP) -> bool:
   definition (config/setting_conditions.py: the blind-spot monitor, the lane change 'Automatic' (2), turn signal output, and
   the value 1 only with the automatic turn signal 2), as KovaLink shows it. Never raises: off then."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend, bundled_setting
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params import bundled_setting
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
     from openpilot.kovapilot.config.setting_conditions import car_effective
-    values = KovaParamsStore(ParamsKovaParamsBackend(params)).values()
+    values = kova_values(params)
     return car_effective(bundled_setting(ONE_TOUCH_HOLD_KEY), values, CP, params) == 1
   except Exception:
     return False

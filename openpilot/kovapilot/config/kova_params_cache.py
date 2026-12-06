@@ -102,3 +102,17 @@ def cached_values(params: Any) -> CachedKovaValues:
     if _shared is None or _shared[0] is not params:
       _shared = (params, CachedKovaValues(params))
     return _shared[1]
+
+
+def kova_values(params: Any) -> dict[str, Any]:
+  """KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): what KovaParamsStore(ParamsKovaParamsBackend(params)).values()
+  returns, through the one CachedKovaValues of this Params (cached_values). modeld reads six settings every second (the
+  readers of lane_centering, auto_lane_change, lane_camera and nav_blinker, all with modeld's one Params) and each read made
+  a new store, which loads and checks the catalog twice (on the comma that frame took 36.7 ms besides the model, 12/07
+  06:20:02). Now the catalog is loaded once (again when kova_params.json changed) and the saved values are decoded only
+  when their bytes changed, so a saved change applies at the next read as before. params None (a new Params() at every
+  read) is read the old way."""
+  # KOVA: 1초마다 여섯 번 읽던 것을 이 Params 의 캐시 하나로 — 값·잘못·기본값은 앞과 같음, 저장 값이 바뀌면 다음 읽기에 적용
+  if params is None:
+    return KovaParamsStore(ParamsKovaParamsBackend(params)).values()
+  return cached_values(params).values()

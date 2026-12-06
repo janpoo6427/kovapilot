@@ -167,8 +167,10 @@ STATE_NAMES = {State.off: "off", State.idle: "idle", State.active: "active", Sta
 def read_setting(params) -> int:
   """Runtime reader: never raises, a missing or broken store means SETTING_DEFAULT."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LANE_CENTERING_KEY]
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LANE_CENTERING_KEY]
     return value if type(value) is int and value in (SETTING_OFF, SETTING_ON) else SETTING_DEFAULT
   except Exception:
     return SETTING_DEFAULT
@@ -177,8 +179,10 @@ def read_setting(params) -> int:
 def read_low_setting(params) -> int:
   """steering.lane_centering_low: never raises, a missing or broken store means LOW_DEFAULT (on)."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LOW_KEY]
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LOW_KEY]
     return value if type(value) is int and value in (SETTING_OFF, SETTING_ON) else LOW_DEFAULT
   except Exception:
     return LOW_DEFAULT

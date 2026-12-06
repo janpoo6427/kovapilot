@@ -120,8 +120,10 @@ def nav_blinker_session_output(CP) -> bool:
 def read_auto_blinker(params) -> int:
   """Runtime reader: never raises, a missing or broken store means off."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[AUTO_BLINKER_KEY]
+    # KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): one cache per Params (kova_params_cache.kova_values), same values
+    # KOVA: Params 하나에 캐시 하나(설정 목록은 한 번, 저장 값은 바뀔 때만 풂), 값은 앞과 같음
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[AUTO_BLINKER_KEY]
     return value if type(value) is int and value in (MODE_OFF, MODE_TURN, MODE_LANE) else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT
