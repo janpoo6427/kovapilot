@@ -32,9 +32,14 @@ it; it ends when that stays under BRAKE_OFF_DECEL for BRAKE_OFF_TIME, the lead i
 (StoppedLeadBrake). While it is on, the planner raises the existing forward collision warning (longitudinalPlan.fcw: the
 same alert and rules as the MPC warning) and puts ACCEL_MIN (-3.5 m/s^2) into its candidates, and with longitudinal active
 controlsd sets carControl.kovaStoppedLeadBrake: the Hyundai CAN-FD SCC request then goes down at jerk 10 with
-JerkLowerLimit 10 (opendbc hyundaicanfd.py). Limits, panda, the MPC warning, the MPC and the settings are unchanged.
+JerkLowerLimit 10 (opendbc hyundaicanfd.py). When it ends, the warning and that flag go at once and the plan goes from its E1
+value to the ordinary plan in a straight line over BRAKE_RELEASE_TIME, never above the ordinary plan (BrakeRelease). Limits, panda,
+the MPC warning, the MPC and the settings are unchanged.
+kova_e1side_1206 (janpoo 2026-12-06 15:06:03 '5. B'): BrakeRelease (before, the plan went up
+by 0.9-1.2 m/s^2 in the frame E1 ended, kova_stopaeb2_1206 simulation).
 KOVA: SCC 앞차(첫째 앞차) 2 m 앞에 서는 데 2.5 m/s² 넘게 필요하면 기존 충돌 경고 + -3.5 후보 + 그때만 저크 10(2.0 밑 0.5초·SCC 앞차
-아님·섬이면 풀림). 둘째 앞차(b)로는 안 켬, 시속 10 km 밑에서도 켬.
+아님·섬이면 풀림). 풀리면 경고·깃발은 그 프레임에 끄고 계획은 0.2초에 걸쳐 보통 계획으로(보통 계획보다 덜 줄이지 않음). 둘째
+앞차(b)로는 안 켬, 시속 10 km 밑에서도 켬.
 """
 import math
 from typing import NamedTuple
@@ -98,6 +103,7 @@ BRAKE_STOP_MARGIN = 2.0  # m before the lead
 BRAKE_ON_DECEL = 2.5  # m/s^2
 BRAKE_OFF_DECEL = 2.0  # m/s^2
 BRAKE_OFF_TIME = 0.5  # s
+BRAKE_RELEASE_TIME = 0.2  # s from the E1 plan to the ordinary plan once E1 ends (kova_e1side_1206, janpoo 15:06:03 '5. B')
 
 
 def is_scc_track(track_id) -> bool:
@@ -338,3 +344,34 @@ class StoppedLeadBrake:
       self.active = True
       self.below = 0
     return self.active
+
+
+class BrakeRelease:
+  """kova_e1side_1206 (janpoo 2026-12-06 15:06:03 '5. B'): E1 released over BRAKE_RELEASE_TIME. From the frame E1 ends (time 0)
+  the plan is min(ordinary, at_end + time / BRAKE_RELEASE_TIME x (ordinary - at_end)) — at_end the plan of the last E1 frame,
+  ordinary the lowest other planner candidate of the frame — and from BRAKE_RELEASE_TIME on the ordinary plan: never less braking
+  than the ordinary plan, E1 again at once (its ACCEL_MIN candidate), on to the end without a lead. Nothing without openpilot
+  longitudinal or with the planner reset (E1 puts no candidate then either).
+  KOVA: E1 이 풀린 프레임(0초)부터 0.2초 동안 계획 = min(보통 계획, 풀릴 때 값 + 지난 시간 / 0.2초 x (보통 계획 - 풀릴 때 값))."""
+
+  def __init__(self, dt: float = DT_MDL):
+    self.frames = max(1, round(BRAKE_RELEASE_TIME / dt))
+    self.braking = False
+    self.at_end = None  # the plan of the last E1 frame, while releasing
+    self.frame = 0  # frames since E1 ended
+
+  def update(self, braking: bool, a_prev: float, a_ordinary: float, planned: bool) -> float | None:
+    """braking: E1 puts ACCEL_MIN in this frame; a_prev: the plan of the frame before; a_ordinary: the lowest other candidate;
+    planned: openpilot longitudinal without a planner reset. The release candidate, None without one."""
+    if braking or not planned:
+      self.at_end = None
+    elif self.braking:  # E1 ended this frame
+      self.at_end, self.frame = float(a_prev), 0
+    elif self.at_end is not None:
+      self.frame += 1
+      if self.frame >= self.frames:
+        self.at_end = None
+    self.braking = braking and planned
+    if self.at_end is None:
+      return None
+    return min(a_ordinary, self.at_end + self.frame / self.frames * (a_ordinary - self.at_end))

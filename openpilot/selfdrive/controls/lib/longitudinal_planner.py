@@ -13,7 +13,7 @@ from openpilot.kovapilot.config.personality_weights import (cruise_accel_limits,
                                                             turn_cruise_accel_limits, turn_mpc_jerk_factor)
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
-from openpilot.kovapilot.longitudinal.stopped_scc_lead import StoppedLeadBrake
+from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -102,6 +102,7 @@ class LongitudinalPlanner:
     self.free_raise = FreeRoadRaise(dt)
     self.stopped_lead_brake = StoppedLeadBrake(dt)  # KOVA kova_stopaeb2_1206 E1
     self.stopped_lead_braking = False
+    self.stopped_lead_release = BrakeRelease(dt)  # KOVA kova_e1side_1206: E1 released over 0.2 s
     self.output_a_target = init_a
     self.output_should_stop = False
 
@@ -328,6 +329,13 @@ class LongitudinalPlanner:
     self.stopped_lead_braking = stopped_lead_brake and self.CP.openpilotLongitudinalControl and not reset_state
     if self.stopped_lead_braking:
       candidates.append((ACCEL_MIN, LongitudinalPlanSource.lead0, False))
+    # KOVA kova_e1side_1206 (janpoo 12/06 15:06:03 '5. B'): once E1 ends, from its plan to the lowest other candidate over 0.2 s
+    # (BrakeRelease: never above that candidate, E1 again at once, also without a lead); the warning and the flag end at once.
+    # KOVA: E1 이 풀리면 0.2초에 걸쳐 보통 계획으로(경고·깃발은 그 프레임에 끔).
+    a_release = self.stopped_lead_release.update(self.stopped_lead_braking, a_prev, min(c[0] for c in candidates),
+                                                 self.CP.openpilotLongitudinalControl and not reset_state)
+    if a_release is not None:
+      candidates.append((a_release, LongitudinalPlanSource.lead0, False))
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
