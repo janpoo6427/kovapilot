@@ -72,6 +72,16 @@
       }
     },
     {
+      "id": "steering.lane_change_one_touch_hold",
+      "name": "차선 변경 시도 대기시 원터치 방향지시등 유지",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 후측방 경고(BSM) 지원, 방향지시등 켜기 지원",
+      "guide": {
+        "ko": "'차선 변경 시도 대기시 원터치 방향지시등 유지': 이 차는 지원 안 함(후측방 경고(BSM) 없음, openpilot이 방향지시등을 켤 수 없는 차)",
+        "en": "'Keep a one-touch turn signal on while a lane change waits': not supported on this car (no blind-spot monitor, openpilot cannot turn on the turn signal on this car)"
+      }
+    },
+    {
       "id": "steering.auto_blinker",
       "name": "자동 방향지시등",
       "state": "unsupported",
