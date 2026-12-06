@@ -16,6 +16,11 @@ speed is set to the limit number, so the cluster and the comma screen show that 
 - Driving: engaged (the accelerator does not matter), valid inputs, not braking, stopped or faulted, and no cruise button
   pressed or held; the limit has to last SYNC_HOLD_NS while driving, so a short other value (a junction, rlog 7d1 19:52:05)
   and the first seconds after an engagement change nothing.
+- A raise goes only up to RAISE_REACH_KPH over the current cluster speed (kova_setspd120_1207, janpoo 2026-12-07 05:51 "서행
+  중이었고 시동 후 30kmh를 넘긴적이 없는데 계기판에 설정속도가 120kmh"): the v2 app sent 120 at the end of a route, in
+  parking lots and on a free drive (rlog 7d7, 7d9, 7e4: 120 only at 0-59 km/h, never faster), and the sync raised 28 to 120
+  at 26 km/h (qlog 7e5 05:49:10). A higher limit waits, held, until the car is that fast; lowering (2) is not bound. In the
+  recorded raises the largest gap of a right limit was 52.3 km/h (67 to 100 at 47.7), the smallest of a 120 73.9 (at 46.1).
 - A lost limit (0 or none) changes nothing, the set speed stays; the same value coming back is no change (the last valid
   value counts).
 - The driver: a set speed changed while engaged by anything but the sync (the cruise buttons, or the accelerator with the
@@ -30,6 +35,8 @@ speed is set to the limit number, so the cluster and the comma screen show that 
 
 KOVA: 도로 제한 속도 동기화 — 크루즈가 켜져 달리는 동안 같은 도로 제한이 3초 이어지면 설정 속도를 제한 숫자로 맞춘다(1 올리기만,
 2 올리고 내리기). 제한이 끊기면 그대로, 운전자가 바꾸면 그 제한 동안 그대로(제한이 바뀌거나 새로 켜면 다시).
+올릴 때는 '지금 계기 속도 + 60 km/h'까지만(kova_setspd120_1207): 앱이 주차장·경로 끝에서 보낸 120을 서행 중에 따르지 않고,
+차가 그만큼 빨라지면 그때 올린다. 내리기는 그대로.
 도로 제한속도 프로필(상한)은 2(올리고 내리기)에서 숫자가 그 제한을 따르는 동안만 줄인다(follows, kova_speedfix_1204).
 """
 from dataclasses import dataclass
@@ -42,6 +49,8 @@ from openpilot.selfdrive.car.cruise import IMPERIAL_INCREMENT, V_CRUISE_MAX, V_C
 OFF, RAISE_ONLY, RAISE_AND_LOWER = 0, 1, 2
 SYNC_HOLD_NS = 3_000_000_000
 SET_EPS_KPH = 0.05  # set speeds are on the 1 km/h (or IMPERIAL_INCREMENT) grid
+# kova_setspd120_1207: a raise goes to a limit at most this much over the current cluster speed (the docstring above)
+RAISE_REACH_KPH = 60.0
 
 
 def limit_number(limit_kph: float | None, is_metric: bool) -> int | None:
@@ -57,10 +66,12 @@ def limit_set_kph(number: int, is_metric: bool) -> float:
   return min(max(kph, float(V_CRUISE_MIN)), float(V_CRUISE_MAX))
 
 
-def sync_set_speed(mode: int, set_kph: float, target_kph: float) -> float | None:
-  """The one place that decides a change of the set speed: the limit set speed when the set speed is below it, and with
-  RAISE_AND_LOWER also when it is above; else None."""
-  if set_kph < target_kph - SET_EPS_KPH or (mode == RAISE_AND_LOWER and set_kph > target_kph + SET_EPS_KPH):
+def sync_set_speed(mode: int, set_kph: float, target_kph: float, speed_kph: float | None = None) -> float | None:
+  """The one place that decides a change of the set speed: the limit set speed when the set speed is below it and the
+  limit is within RAISE_REACH_KPH of the current cluster speed speed_kph (kova_setspd120_1207), and with RAISE_AND_LOWER
+  also when it is above; else None. card always gives speed_kph; None (a caller without a speed) bounds no raise."""
+  reachable = speed_kph is None or target_kph <= speed_kph + RAISE_REACH_KPH
+  if (set_kph < target_kph - SET_EPS_KPH and reachable) or (mode == RAISE_AND_LOWER and set_kph > target_kph + SET_EPS_KPH):
     return target_kph
   return None
 
@@ -75,8 +86,10 @@ class RoadLimitSync:
   set_prev_kph: float | None = None  # the set speed after the last engaged step
 
   def update(self, *, now_ns: int, mode: int, limit_kph: float | None, is_metric: bool, engaged: bool, driving: bool,
-             new_engagement: bool, buttons: bool, set_kph: float) -> float | None:
-    """One card step after the cruise buttons and the accelerator sync. Returns the set speed to use, or None."""
+             new_engagement: bool, buttons: bool, set_kph: float, speed_kph: float | None = None) -> float | None:
+    """One card step after the cruise buttons and the accelerator sync. Returns the set speed to use, or None.
+
+    speed_kph: the current cluster speed in km/h (the raise bound of sync_set_speed)."""
     number = limit_number(limit_kph, is_metric)
     if number is not None and number != self.limit:
       self.limit, self.limit_since_ns = number, now_ns
@@ -92,7 +105,7 @@ class RoadLimitSync:
     target = None
     if (mode in (RAISE_ONLY, RAISE_AND_LOWER) and driving and number is not None and held and not buttons and not self.declined
         and now_ns - max(self.limit_since_ns, self.driving_since_ns) >= SYNC_HOLD_NS):
-      target = sync_set_speed(mode, set_kph, limit_set_kph(number, is_metric))
+      target = sync_set_speed(mode, set_kph, limit_set_kph(number, is_metric), speed_kph)
     self.set_prev_kph = (set_kph if target is None else target) if engaged else None
     return target
 

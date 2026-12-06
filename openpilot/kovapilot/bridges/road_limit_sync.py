@@ -12,9 +12,11 @@ KOVA: card이 동기화 상태를 매 걸음 kovaRoadLimitSync로 보내고, pla
 from capnp import KjException
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CRUISE_BUTTONS, stopped_or_braking
 from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_SYNC_KEY, KovaParamsError
+from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed
 from openpilot.kovapilot.longitudinal.resume_set_speed import Start
 from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, RAISE_AND_LOWER, RAISE_ONLY, RoadLimitSync
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
@@ -93,7 +95,7 @@ class RoadLimitSyncBridge:
     limit_kph = self.limit(now_ns)
     target = self.policy.update(now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric, engaged=engaged,
                                 driving=driving, new_engagement=engaging and start not in BRAKE_RESUMES, buttons=buttons,
-                                set_kph=set_kph)
+                                set_kph=set_kph, speed_kph=cluster_speed(CS) * CV.MS_TO_KPH)
     if target is not None:
       self.cruise.v_cruise_kph = self.cruise.v_cruise_cluster_kph = target
       cloudlog.event("road_limit_sync", mode=mode, set_kph=float(set_kph), target_kph=float(target), limit_kph=float(limit_kph))
