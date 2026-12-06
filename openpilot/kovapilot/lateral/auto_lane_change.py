@@ -294,7 +294,13 @@ REAR_CELL_JUMP = 2.0  # m per model frame
 # that far or farther (received qlogs 000007d5 70-84: 57% of the left rear cell readings with a car were 25.0, and the
 # blind-spot warning came on with the cell at 25.0 for closing cars), so it does not keep the start waiting.
 # KOVA: 믿을 수 있는 뒤칸에 25m 안 차가 보이면 가까워지지 않아도 시작을 기다림(진행 중 취소는 안 함).
-REAR_CELL_FAR_DIST = 25.0  # m
+# kova_lcfix_1206 (janpoo 2026-12-06 lcclear 'the side lane was clear and it did not change lanes'; decision 1 with no answer
+# -> A of the plan 3/3 11:39): 24.9 m (raw 249) is an end value as well. In the received rlogs 25.0 m (raw 250) is the
+# largest reading and 24.9 m stays fixed up to 28.5 s (07db right rear; no other reading over 2.94 s), while a car closing
+# in passes 24.9 m in 0.1 s (median, 0.3 s at most, 97 times): kova_lcclear2_1206 RESULT2 1 [measured]. So 24.8 m (raw 248)
+# and nearer keep the start waiting as before, 24.9 and 25.0 m do not (a closing car is held 0.3 s later at most).
+# KOVA: 뒤칸 24.9 m(원값 249)도 끝값으로 봄 — 24.8 m 이하만 기다림(janpoo 정할 것 1 답 없음 → A, 근거 lcclear2 RESULT2 1절).
+REAR_CELL_FAR_DIST = 24.85  # m: 24.9 and 25.0 m are far, 24.8 m waits
 CROSSED_JUMP = 1.5  # m: the current-lane centre jumps by about a lane width when the model relabels the lines
 CROSSED_OFFSET = 0.5  # m past the line towards the target lane
 # m the car centre is past the line it crosses (the target-side line of the original lane) before the model relabels:
