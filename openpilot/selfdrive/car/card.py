@@ -16,7 +16,7 @@ from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, rea
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues
+from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
@@ -86,6 +86,10 @@ class Car:
   # KOVA kova_limitsync_1203: the road speed limit sync (navigation.road_speed_limit_sync); a Car made without __init__ has none
   road_limit_sync: RoadLimitSyncBridge | None = None
   road_limit_sync_mode: int = 0
+  # KOVA kova_cpuopt4_1207: _cruise_inputs_valid of this step (SubMaster.frame, can_rcv_valid), its CS and value
+  _inputs_valid_step: tuple | None = None
+  _inputs_valid_cs = None
+  _inputs_valid = False
 
   def __init__(self, CI=None, RI=None, decode_radar: bool | None = None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
@@ -284,9 +288,18 @@ class Car:
 
   def _cruise_inputs_valid(self, CS, can_rcv_valid: bool) -> bool:
     """CAN, card and selfdrived as the set speed syncs need them: fresh, valid and no disable event."""
-    return (can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
-            self.sm.all_checks(['carControl', 'onroadEvents']) and
-            not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+    # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): both syncs ask in the same step with the same CS; worked out once per
+    # step (SubMaster.frame counts the steps), the same value. A stand-in SubMaster without frame asks every time.
+    # KOVA: 두 동기화가 한 걸음에 같은 것을 물어 한 번만 셈(값 그대로).
+    frame = getattr(self.sm, 'frame', None)
+    if frame is not None and self._inputs_valid_step == (frame, can_rcv_valid) and self._inputs_valid_cs is CS:
+      return self._inputs_valid
+    valid = (can_rcv_valid and CS.canValid and not self.CP.passive and self.initialized_prev and
+             self.sm.all_checks(['carControl', 'onroadEvents']) and
+             not any(e.userDisable or e.softDisable or e.immediateDisable for e in self.sm['onroadEvents']))
+    if frame is not None:
+      self._inputs_valid_step, self._inputs_valid_cs, self._inputs_valid = (frame, can_rcv_valid), CS, valid
+    return valid
 
   def _update_cruise_accelerator_sync(self, CS, CC, can_rcv_valid: bool, is_metric: bool):
     enabled, stock_shadow, disengage_on_accelerator = self.cruise_sync_settings
@@ -378,26 +391,29 @@ class Car:
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       sync_before = self.cruise_sync_settings[0]
-      self._read_cruise_sync_settings()
+      # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): the saved settings read once for the three readers of this pass
+      # (each read the KovaParams file again), the same values or the same error. KOVA: 한 바퀴에 설정 파일 한 번.
+      store = OnceValues(self.kova_params)
+      self._read_cruise_sync_settings(store=store)
       if self.cruise_sync_settings[0] != sync_before and not REPLAY:
         # the value card uses now, for the gateway (KovaLink applied / applying), only when it changes
         try:
           publish_applied_cruise_sync(self.cruise_sync_settings[0])
         except OSError:
           cloudlog.warning("Unable to report the applied cruise sync setting")
-      self._read_road_limit_sync()
-      self._update_stock_auto_cruise()
+      self._read_road_limit_sync(store)
+      self._update_stock_auto_cruise(store)
       time.sleep(0.1)
 
-  def _update_stock_auto_cruise(self):
+  def _update_stock_auto_cruise(self, store=None):
     # automatic cruise with stock longitudinal: turning the setting off (or DisengageOnAccelerator on) stops the presses
     # at once, the panda flag stays until the next start
     controller = getattr(self.CI, "CC", None)
     if controller is not None and hasattr(controller, "stock_auto_cruise_allowed"):
-      controller.stock_auto_cruise_allowed = read_auto_cruise(self.params) and not self.cruise_sync_settings[2]
+      controller.stock_auto_cruise_allowed = read_auto_cruise(self.params, store) and not self.cruise_sync_settings[2]
 
-  def _read_cruise_sync_settings(self, *, starting: bool = False):
-    enabled, stock_shadow = read_cruise_sync_settings(self.kova_params)
+  def _read_cruise_sync_settings(self, *, starting: bool = False, store=None):
+    enabled, stock_shadow = read_cruise_sync_settings(self.kova_params if store is None else store)
     if not starting and enabled != self.cruise_sync_settings[0] and self._accelerator_pressed():
       # KOVA kova_settingsapply_1203 (janpoo 12/03 21:50): cruise.accelerator_sync applies while driving (until then it
       # was taken at the card start, 7f0389c55, with no panda flag or other reason found), but not in the middle of an
@@ -405,8 +421,9 @@ class Car:
       enabled = self.cruise_sync_settings[0]
     self.cruise_sync_settings = enabled, stock_shadow, self.params.get_bool("DisengageOnAccelerator")
 
-  def _read_road_limit_sync(self):
-    self.road_limit_sync_mode = read_road_limit_sync(self.kova_params) if self.road_limit_sync is not None else 0
+  def _read_road_limit_sync(self, store=None):
+    self.road_limit_sync_mode = (read_road_limit_sync(self.kova_params if store is None else store)
+                                 if self.road_limit_sync is not None else 0)
 
   def _accelerator_pressed(self) -> bool:
     CS = getattr(self, "CS_prev", None)

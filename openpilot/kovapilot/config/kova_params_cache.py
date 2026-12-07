@@ -91,6 +91,24 @@ class CachedKovaValues:
       return dict(self._values)
 
 
+class OnceValues:
+  """KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): one values() of a store (CachedKovaValues) for the readers of one pass
+  (card's params_thread asks three settings every 0.1 s, and each asked read the KovaParams file again). Each reader gets
+  those values (a new dict) or the same error, as from its own read at that moment.
+  KOVA: 한 바퀴에 설정 파일을 한 번만 읽어 세 읽기가 같이 씀(못 읽으면 셋 다 같은 오류)."""
+
+  def __init__(self, store: Any) -> None:
+    try:
+      self._values, self._error = store.values(), None
+    except Exception as error:  # each reader handles it as before
+      self._values, self._error = None, error
+
+  def values(self) -> dict[str, Any]:
+    if self._error is not None:
+      raise self._error
+    return dict(self._values)
+
+
 _shared_lock = Lock()
 _shared: tuple[Any, CachedKovaValues] | None = None
 

@@ -7,13 +7,14 @@ from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY, KovaParamsEr
 from openpilot.kovapilot.config.kova_params_cache import cached_values
 
 
-def read_auto_cruise(params) -> bool:
+def read_auto_cruise(params, store=None) -> bool:
   """engagement.auto_cruise (automatic cruise, formerly the automatic engagement).
 
   card asks every 0.1 s and selfdrived every second: the catalog and the saved values are read again only when their
-  files changed (kova_params_cache.py, kova_cpu50_1202)."""
+  files changed (kova_params_cache.py, kova_cpu50_1202). store (kova_cpuopt4_1207): values already read for this pass
+  (OnceValues), else this Params' cache."""
   try:
-    return cached_values(params).values()[AUTO_CRUISE_KEY] == 1
+    return (cached_values(params) if store is None else store).values()[AUTO_CRUISE_KEY] == 1
   except (KovaParamsError, RuntimeError, OSError):
     return False
 
