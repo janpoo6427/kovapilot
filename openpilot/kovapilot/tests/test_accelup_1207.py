@@ -1,8 +1,9 @@
 """kova_accelup_1207 (janpoo 2026-12-07 11:58:11 '전체적으로 각 운전 성향별 가속도를 조금씩 올렸으면해 목표 속도까지 도달하기에
 4단계에서도 너무 느린 느낌', 12:48:08 '1. A'): every driving personality accelerates a little more towards the set speed.
 
-- Free road raise (free_accel.RAISE_ACCEL, with navigation guidance) 1.0 / 0.7 / 0.55 / 0.45 m/s^2 on levels 1-4 (before
-  0.8 / 0.5 / 0.3 / 0.3); without guidance half of it, 0.5 / 0.35 / 0.275 / 0.225 (before 0.4 / 0.25 / 0.15 / 0.15).
+- Free road raise (free_accel.RAISE_ACCEL) 1.0 / 0.7 / 0.55 / 0.45 m/s^2 on levels 1-4 (before 0.8 / 0.5 / 0.3 / 0.3), the
+  same with or without navigation guidance (kova_accelup_push_1207, janpoo 14:01:23 decision 5 = A; before, half of it
+  without guidance, 0.4 / 0.25 / 0.15 / 0.15).
 - Cruise acceleration cap (personality_weights.CRUISE_ACCEL_LIMITS) of levels 3 and 4: 1.6 to 1.1 and 1.3 to 0.9 m/s^2 between
   40 and 80 km/h (before 1.4 to 0.9 and 1.1 to 0.7); levels 1 and 2 ACCEL_MAX, the deceleration a_min unchanged.
 - Launch cap (LAUNCH_PROFILE accel_cap) of levels 2-4: 2.0 / 1.6 / 1.3 m/s^2 (before 1.8 / 1.4 / 1.1); the rises, the turn
@@ -10,7 +11,7 @@
 - A lead still holds the raise as before: the narrower lead rule (janpoo 12:48:08 '2. A') was left out because a far lead
   that slows down then ends the raise within one frame (simulated jerk up to 18 m/s^3, NOTE 12:58 judgement).
 
-KOVA: 칸별 가속 조금 올림(12/07 kova_accelup_1207) — 빈 길 올림 1.0/0.7/0.55/0.45(안내 없으면 절반), 3·4칸 크루즈 상한 1.6→1.1·1.3→0.9,
+KOVA: 칸별 가속 조금 올림(12/07 kova_accelup_1207) — 빈 길 올림 1.0/0.7/0.55/0.45(안내와 관계없이 같음), 3·4칸 크루즈 상한 1.6→1.1·1.3→0.9,
 출발 상한 2~4칸 2.0/1.6/1.3. 칸 순서·감속·회전 표·앞차 쉼은 그대로.
 """
 from contextlib import contextmanager
@@ -48,23 +49,21 @@ def values_before(monkeypatch):
   with monkeypatch.context() as m:
     for level in LEVELS:
       m.setitem(fa.RAISE_ACCEL, key(fa.RAISE_ACCEL, level), RAISE_BEFORE[level])
-      m.setitem(fa.NO_NAV_RAISE_ACCEL, key(fa.NO_NAV_RAISE_ACCEL, level), RAISE_BEFORE[level] / 2)
       k = key(pw.CRUISE_ACCEL_LIMITS, level)
       m.setitem(pw.CRUISE_ACCEL_LIMITS, k, pw.CruiseAccelLimits(DECEL[level], *CRUISE_BEFORE[level]))
       k = key(pw.LAUNCH_PROFILE, level)
       m.setitem(pw.LAUNCH_PROFILE, k, dataclasses.replace(pw.LAUNCH_PROFILE[k], accel_cap=LAUNCH_CAP_BEFORE[level]))
     m.setattr(fa, "RAISE_ACCEL_DEFAULT", 0.5)
-    m.setattr(fa, "NO_NAV_RAISE_ACCEL_DEFAULT", 0.25)
     yield
 
 
 def test_raise_values_by_level():
   for level in LEVELS:
     assert fa.raise_accel(level) == RAISE[level]
-    assert fa.no_nav_raise_accel(level) == pytest.approx(RAISE[level] / 2)  # without guidance: half, as before
+  # kova_accelup_push_1207 (janpoo 14:01:23, decision 5 = A): the same with or without guidance, no half of it any more
+  assert not hasattr(fa, "no_nav_raise_accel") and not hasattr(fa, "NO_NAV_RAISE_ACCEL")
   # unknown or missing: standard, as before
   assert fa.raise_accel(None) == fa.RAISE_ACCEL_DEFAULT == fa.raise_accel(P.standard)
-  assert fa.no_nav_raise_accel(None) == fa.NO_NAV_RAISE_ACCEL_DEFAULT == fa.no_nav_raise_accel(P.standard)
   values = [RAISE[level] for level in LEVELS]
   assert values == sorted(values, reverse=True) and len(set(values)) == 4  # level 1 most, level 4 least
   for level in LEVELS:
@@ -100,9 +99,10 @@ def test_turn_tables_and_other_values_unchanged():
     assert (r.start_hold_ns, r.lead_hold_ns, r.creep_accel) == (0, None, None)  # kova_relaunch_1207, unchanged
     assert r.turn == pw.TURN_PROFILE[level]
   assert (fa.WAIT_S, fa.RAISE_JERK, fa.SETTLE_TIME_S) == (3.0, 0.6, 2.0)
-  assert (fa.NO_NAV_WAIT_S, fa.NO_NAV_JERK, fa.NO_NAV_RAMP_S) == (5.0, 0.15, 2.0)
-  assert fa.NO_NAV_FADE_MPS == pytest.approx(5.0 / 3.6)
-  assert (fa.MODEL_DECEL_MIN, fa.TURN_TIME_S, fa.NAV_LOST_HOLD_S, fa.NAV_SWITCH_RATE) == (-0.3, 12.0, 1.0, 0.15)
+  # kova_accelup_push_1207 (decision 5 = A): no separate wait, jerk, ramp, fade, hold or switch rate without guidance (were
+  # 5.0 s, 0.15 m/s^3, 2.0 s, 5 km/h, 1.0 s, 0.15 m/s^2 per second)
+  assert not [name for name in dir(fa) if name.startswith("NO_NAV_") or name in ("NAV_LOST_HOLD_S", "NAV_SWITCH_RATE")]
+  assert (fa.MODEL_DECEL_MIN, fa.TURN_TIME_S) == (-0.3, 12.0)
   assert lp.J_CRUISE_VALS == [1.6, 1.2, 0.8, 0.6] and lp.J_CRUISE_BP == [0., 10.0, 25., 40.]
   assert (lp.AGGRESSIVE_ACCEL_BOOST, lp.A_CRUISE_MIN) == (0.1, -0.5)
 
@@ -123,7 +123,7 @@ def test_climb_is_sooner_on_every_level_and_keeps_the_order(nav, monkeypatch):
     assert new[level] is not None and before[level] is not None
     assert new[level] < before[level]
     raised = max(a_raise for *_, a_raise, _ in rows if a_raise is not None)
-    assert raised == pytest.approx(RAISE[level] if nav else RAISE[level] / 2, abs=1e-6)
+    assert raised == pytest.approx(RAISE[level], abs=1e-6)  # kova_accelup_push_1207 (decision 5 = A): with or without guidance
     top, top_before = max(v for _, v, *_ in rows), max(v for _, v, *_ in rows_before)
     assert top <= max(top_before, kph(80.0)) + 0.01  # not further over the set speed than before (level 1: the model boost)
   times = [new[level] for level in LEVELS]

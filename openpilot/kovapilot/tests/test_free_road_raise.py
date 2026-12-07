@@ -2,10 +2,10 @@
 planner climbs to the set speed after 3 s, at 1.0 / 0.7 / 0.55 / 0.45 m/s^2 on levels 1-4 (kova_accelup_1207, before
 0.8 / 0.5 / 0.3 / 0.3), never over the set speed, and keeps
 the model value at once for each hold reason (model braking or stop, model speed plan drop, lead, curve or speed cap,
-navigation turn within 12 s). Without navigation guidance (janpoo 12:37) it waits 5 s, climbs at half the acceleration,
-grows at most 0.15 m/s^3 and fades out over the last 5 km/h; the traffic signal and crossroad distances are recorded only.
-The guidance is held (janpoo 12:51): gone only after more than 1 s missing, and a change while raising moves the raise
-acceleration at most 0.15 m/s^2 per second."""
+navigation turn within 12 s); the traffic signal and crossroad distances are recorded only. Without navigation guidance,
+with a gap in it or a change of it the raise is the same as with guidance (kova_accelup_push_1207, janpoo 2026-12-07
+14:01:23 decision 5 = A; from 12/02 12:37 and 12:51 it waited 5 s, climbed at half the acceleration, grew at most
+0.15 m/s^3, faded out over the last 5 km/h, held a gap 1 s and moved at most 0.15 m/s^2 per second on a change)."""
 import inspect
 from types import SimpleNamespace
 
@@ -264,7 +264,7 @@ def test_turn_ahead_12s_examples():
   assert np.isclose(kph(40) * fa.TURN_TIME_S, 133.3, atol=0.1)
 
 
-# --- without navigation guidance (janpoo 2026-12-02 12:37, plan kova_cruiseplan2_1202 answer 1: no sudden push) ---------
+# --- without navigation guidance (janpoo 2026-12-02 12:37; since kova_accelup_push_1207, decision 5 = A, as with it) -------
 
 
 def nav_message(*, source="kovaNaviV2", active=True, off_route=False, current=True, turn=101, distance=800.0, signal_m=None,
@@ -302,45 +302,48 @@ def test_no_guidance_cases():
   assert not fa.guidance_known(None) and not fa.guidance_known(SimpleNamespace())
 
 
-# kova_accelup_1207: half of the raise values, before 0.15 / 0.25 / 0.4 / 0.15
-@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.275), (P.standard, 0.35), (P.aggressive, 0.5),
-                                               (P.moreRelaxed, 0.225)])
-def test_no_guidance_waits_5s_and_climbs_at_half(personality, accel):
+# kova_accelup_push_1207 (janpoo 2026-12-07 14:01:23, decision 5 = A): without guidance the same raise values and wait as
+# with it (was test_no_guidance_waits_5s_and_climbs_at_half: half of them, 0.275 / 0.35 / 0.5 / 0.225, after 5 s)
+@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.55), (P.standard, 0.7), (P.aggressive, 1.0),
+                                               (P.moreRelaxed, 0.45)])
+def test_no_guidance_waits_3s_and_climbs_as_with_guidance(personality, accel):
   rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=20.0, nav_known=False)
   start = first_raise(rows)
-  assert start is not None and fa.NO_NAV_WAIT_S < start <= fa.NO_NAV_WAIT_S + 2 * DT_MDL
+  assert start is not None and fa.WAIT_S < start <= fa.WAIT_S + 2 * DT_MDL
   assert all(a_raise is None for t, _, _, a_raise, _ in rows if t < start)
   assert max(r[2] for r in rows) == pytest.approx(accel, abs=0.005)
-  assert fa.no_nav_raise_accel(personality) == pytest.approx(fa.raise_accel(personality) / 2)
+  assert rows == drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=20.0, nav_known=True)
 
 
+# kova_accelup_push_1207 (decision 5 = A): without guidance the raise grows at the cruise jerk limit 0.6 m/s^3 as with it
+# (was test_no_guidance_raise_grows_at_most_0_15_per_second: at most 0.15 m/s^3, over 2 s at least)
 @pytest.mark.parametrize("personality", [P.relaxed, P.standard, P.aggressive])
 @pytest.mark.parametrize("model_accel", [0.0, -0.25, 0.1])
-def test_no_guidance_raise_grows_at_most_0_15_per_second(personality, model_accel):
+def test_no_guidance_raise_grows_at_most_0_6_per_second_as_with_guidance(personality, model_accel):
   rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=16.0, nav_known=False, model_accel=model_accel)
   start = first_raise(rows)
   assert start is not None
   steps = [(b[2] - a[2]) / DT_MDL for a, b in zip(rows, rows[1:], strict=False) if b[4] == fa.RaiseState.raising]
-  assert max(steps) <= fa.NO_NAV_JERK + 1e-6
+  assert max(steps) <= fa.RAISE_JERK + 1e-6
   raises = [(b[3] - (a[3] if a[3] is not None else b[3])) / DT_MDL for a, b in zip(rows, rows[1:], strict=False)
             if b[3] is not None]
-  assert max(raises) <= fa.NO_NAV_JERK + 1e-6
-  accel = fa.no_nav_raise_accel(personality)
-  assert max(raises) <= accel / fa.NO_NAV_RAMP_S + 1e-6  # from 0 to the raise acceleration in 2 s at least
-  if model_accel <= 0.0:
-    reached = next(t for t, _, _, a_raise, _ in rows if a_raise is not None and a_raise >= accel - 1e-9)
-    assert reached - start >= fa.NO_NAV_RAMP_S - DT_MDL - 1e-9
+  assert max(raises) <= fa.RAISE_JERK + 1e-6
+  # it reaches the raise acceleration of the level (not half of it)
+  assert max(a_raise for *_, a_raise, _ in rows if a_raise is not None) == pytest.approx(fa.raise_accel(personality))
+  assert rows == drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=16.0, nav_known=True,
+                       model_accel=model_accel)
 
 
 @pytest.mark.parametrize("personality", [P.relaxed, P.standard])
 def test_no_guidance_never_over_set_speed_and_fades_out(personality):
-  accel = fa.no_nav_raise_accel(personality)
+  # kova_accelup_push_1207 (decision 5 = A): it fades out on the set speed as with guidance, what is left in SETTLE_TIME_S at
+  # most (before over the last 5 km/h at half the acceleration)
   for set_kph in (30.0, 56.0, 100.0):
     for gap in (2.0, 8.0, 20.0):
       rows = drive(v0=kph(set_kph - gap), set_kph=set_kph, personality=personality, seconds=60.0, nav_known=False)
       assert max(v for _, v, *_ in rows) <= kph(set_kph) + 0.01
-      for _, v, _, a_raise, _ in rows:  # within 5 km/h the raise is at most its share of what is left
-        assert a_raise is None or a_raise <= accel * max(0.0, kph(set_kph) - v) / fa.NO_NAV_FADE_MPS + 1e-6
+      for _, v, _, a_raise, _ in rows:  # the raise is at most what is left to the set speed in SETTLE_TIME_S
+        assert a_raise is None or a_raise <= max(0.0, kph(set_kph) - v) / fa.SETTLE_TIME_S + 1e-6
       if gap <= 8.0:
         assert rows[-1][1] >= kph(set_kph - 1.0)  # it settles on the set speed
 
@@ -350,7 +353,7 @@ def test_no_guidance_aggressive_overshoot_not_more_than_the_model_boost(monkeypa
     raised = max(v for _, v, *_ in drive(v0=kph(set_kph - 2), set_kph=set_kph, personality=P.aggressive, seconds=30.0,
                                          nav_known=False))
     with monkeypatch.context() as m:
-      m.setattr(fa, "NO_NAV_WAIT_S", 1e9)
+      m.setattr(fa, "WAIT_S", 1e9)  # kova_accelup_push_1207: one wait with or without guidance (was NO_NAV_WAIT_S)
       before = max(v for _, v, *_ in drive(v0=kph(set_kph - 2), set_kph=set_kph, personality=P.aggressive, seconds=30.0,
                                            nav_known=False))
     assert raised <= before + 0.01
@@ -365,8 +368,8 @@ def test_no_guidance_hold_reason_stops_raise_at_once(name):
                event=(lambda t, sm: event(t, sm) if t >= t_on and event else None),
                turn_ahead=(lambda t, v: turn(t, v) if t >= t_on and turn else None))
   before = [r for r in rows if r[0] < t_on]
-  # kova_accelup_1207: the standard raise without guidance 0.35 (before 0.25)
-  assert before[-1][4] == fa.RaiseState.raising and before[-1][3] == pytest.approx(0.35)
+  # kova_accelup_push_1207 (decision 5 = A): the standard raise without guidance is the one with it, 0.7 (was 0.35, half)
+  assert before[-1][4] == fa.RaiseState.raising and before[-1][3] == pytest.approx(fa.raise_accel(P.standard))
   first = next(r for r in rows if r[0] >= t_on)
   assert first[4] == fa.RaiseState.off and first[3] is None
   assert first[2] <= 0.0 + 1e-6
@@ -470,18 +473,19 @@ def test_guidance_late_frames_up_to_1s_keep_the_raise():
     assert gap == steady
 
 
-def test_guidance_gone_after_more_than_1s():
+def test_guidance_gone_after_more_than_1s_raises_as_with_guidance():
+  # kova_accelup_push_1207 (decision 5 = A): no guidance hold any more (was test_guidance_gone_after_more_than_1s: gone after
+  # more than 1 s missing, back at once); gone for longer, back or never seen, the raise is the same
+  steady = drive(seconds=16.0, nav_known=True)
+  assert any(state == fa.RaiseState.raising for *_, state in steady)
+  assert drive(seconds=16.0, nav_known=lambda t: t < 6.0) == steady  # gone at 6 s, for 10 s
+  assert drive(seconds=16.0, nav_known=lambda t: not 6.0 <= t < 8.5) == steady  # 2.5 s missing, then back
+  assert drive(seconds=16.0, nav_known=False) == steady  # never seen
+  # the hold reasons still stop the raise at once
   raiser = fa.FreeRoadRaise(DT_MDL)
-  assert raiser.hold_nav(True)
-  held = [raiser.hold_nav(False) for _ in range(25)]
-  assert held[:20] == [True] * 20  # 1.0 s missing: still held
-  assert held[20:] == [False] * 5  # more than 1 s: gone
-  assert raiser.hold_nav(True)  # back at once
-  assert not fa.FreeRoadRaise(DT_MDL).hold_nav(False)  # never seen: no guidance
-  # the hold reasons are not held: a gap does not delay them
   assert raiser.update(enabled=True, reasons=("lead",), a_e2e=0.0, v_ego=10.0, v_cruise=20.0,
                        personality=P.standard, nav_known=False) == 0.0
-  assert raiser.state == fa.RaiseState.off and raiser.a_raise is None and raiser.nav_known
+  assert raiser.state == fa.RaiseState.off and raiser.a_raise is None
 
 
 def switch_rows(nav_at, *, personality=P.standard, seconds=26.0, v0=40 / 3.6, set_kph=110.0, model_accel=0.0, event=None):
@@ -491,26 +495,17 @@ def switch_rows(nav_at, *, personality=P.standard, seconds=26.0, v0=40 / 3.6, se
 
 @pytest.mark.parametrize("personality", [P.relaxed, P.standard, P.aggressive])
 @pytest.mark.parametrize("first", [True, False])
-def test_guidance_switch_moves_the_raise_at_most_0_15_per_second(personality, first):
+def test_guidance_switch_does_not_move_the_raise(personality, first):
+  # kova_accelup_push_1207 (decision 5 = A): a guidance change while raising (gone or back) leaves the raise as it is (was
+  # test_guidance_switch_moves_the_raise_at_most_0_15_per_second: it moved to the other value at 0.15 m/s^2 per second)
   t_switch = 12.0
   rows = switch_rows(lambda t: first if t < t_switch else not first, personality=personality)
   before = [r for r in rows if r[0] < t_switch]
   after = [r for r in rows if r[0] >= t_switch]
-  hold = fa.NAV_LOST_HOLD_S if first else 0.0  # gone counts after more than the hold, back at once
   assert before[-1][4] == fa.RaiseState.raising
-  old = fa.raise_accel(personality) if first else fa.no_nav_raise_accel(personality)
-  new = fa.no_nav_raise_accel(personality) if first else fa.raise_accel(personality)
-  assert before[-1][3] == pytest.approx(old)
-  steps = [abs(b[3] - a[3]) / DT_MDL for a, b in zip(rows, rows[1:], strict=False)
-           if b[0] >= t_switch - DT_MDL / 2 and a[3] is not None and b[3] is not None]
-  assert max(steps) <= fa.NAV_SWITCH_RATE + 1e-6
-  rises = [(b[2] - a[2]) / DT_MDL for a, b in zip(rows, rows[1:], strict=False) if b[0] >= t_switch - DT_MDL / 2]
-  assert max(rises) <= fa.NAV_SWITCH_RATE + 1e-6
-  # the old acceleration is kept through the hold, then it moves over |new - old| / 0.15 s and stays on the new one
-  t_moved = t_switch + hold + abs(new - old) / fa.NAV_SWITCH_RATE
-  assert all(r[3] == pytest.approx(old) for r in after if r[0] < t_switch + hold - DT_MDL / 2)
-  done = [r for r in after if r[0] > t_moved + 2 * DT_MDL and r[3] is not None]
-  assert done and all(r[3] == pytest.approx(new, abs=1e-6) for r in done[:20])
+  assert before[-1][3] == pytest.approx(fa.raise_accel(personality))
+  assert after[0][3] == pytest.approx(fa.raise_accel(personality))
+  assert rows == switch_rows(lambda t: True, personality=personality)
   assert max(v for _, v, *_ in rows) <= kph(110.0) + 0.01
 
 
@@ -526,14 +521,14 @@ def test_guidance_switch_near_the_set_speed_still_settles():
 @pytest.mark.parametrize("name", list(HOLDS))
 def test_guidance_switch_hold_reason_stops_raise_at_once(name):
   event, turn = HOLDS[name]
-  # the guidance is gone from 13.0 (missing from 12.0), the raise is moving from 0.7 to 0.35 (kova_accelup_1207; before
-  # 0.5 to 0.25)
+  # the guidance is missing from 12.0; the raise stays on 0.7 as with guidance (kova_accelup_push_1207, decision 5 = A; it
+  # was moving from 0.7 to 0.35 there)
   t_on = 13.5
   rows = drive(v0=kph(40), set_kph=90.0, seconds=15.0, nav_known=lambda t: t < 12.0,
                event=(lambda t, sm: event(t, sm) if t >= t_on and event else None),
                turn_ahead=(lambda t, v: turn(t, v) if t >= t_on and turn else None))
   last = [r for r in rows if r[0] < t_on][-1]
-  assert last[4] == fa.RaiseState.raising and 0.35 + 0.01 < last[3] < 0.7 - 0.01
+  assert last[4] == fa.RaiseState.raising and last[3] == pytest.approx(fa.raise_accel(P.standard))
   first = next(r for r in rows if r[0] >= t_on)
   assert first[4] == fa.RaiseState.off and first[3] is None and first[2] <= 0.0 + 1e-6
 
@@ -569,7 +564,7 @@ class RaiseCf2:
       target = min(fa.raise_accel(personality), left / 2.0)
       step = 0.6 * self.dt
     else:
-      accel = fa.no_nav_raise_accel(personality)
+      accel = fa.raise_accel(personality) / 2  # 356f92736 no_nav_raise_accel (half), gone since decision 5 = A
       target = min(accel, accel * left / (5.0 / 3.6), left / 2.0)
       step = min(0.15, accel / 2.0) * self.dt
     if target <= 0.0:
@@ -582,6 +577,8 @@ class RaiseCf2:
 
 @pytest.mark.parametrize("nav", [True, False])
 def test_steady_guidance_bit_for_bit_as_356f92736(monkeypatch, nav):
+  # kova_accelup_push_1207 (decision 5 = A): with or without guidance bit for bit as 356f92736 with guidance (without it
+  # this compared with the 356f92736 path without guidance)
   import random
   rng = random.Random(1203 + nav)
   new, old = fa.FreeRoadRaise(DT_MDL), RaiseCf2(DT_MDL)
@@ -589,13 +586,13 @@ def test_steady_guidance_bit_for_bit_as_356f92736(monkeypatch, nav):
   for _ in range(20000):
     kw = {"enabled": rng.random() > 0.02, "reasons": () if rng.random() > 0.05 else ("lead",),
           "a_e2e": rng.uniform(-0.3, 0.4), "v_ego": rng.uniform(3.0, 30.0), "v_cruise": rng.uniform(3.0, 31.0),
-          "personality": rng.choice(personalities), "nav_known": nav}
-    assert new.update(**kw) == old.update(**kw)
+          "personality": rng.choice(personalities)}
+    assert new.update(nav_known=nav, **kw) == old.update(nav_known=True, **kw)
     assert (new.state, new.wait_s, new.a_raise, new.reasons) == (old.state, old.wait_s, old.a_raise, old.reasons)
   import openpilot.selfdrive.controls.lib.longitudinal_planner as lpm
   for case in ({}, {"personality": P.aggressive}, {"event": model_brake}, {"v0": kph(54)}):
     now = drive(seconds=14.0, nav_known=nav, **case)
     with monkeypatch.context() as m:
       m.setattr(lpm, "FreeRoadRaise", RaiseCf2)
-      before = drive(seconds=14.0, nav_known=nav, **case)
+      before = drive(seconds=14.0, nav_known=True, **case)
     assert now == before

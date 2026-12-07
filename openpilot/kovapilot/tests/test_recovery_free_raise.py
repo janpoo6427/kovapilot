@@ -130,8 +130,9 @@ def test_the_recovery_ramp_does_not_hold_the_raise(monkeypatch, nav_known):
   old = drive(nav_known=nav_known, monkeypatch=monkeypatch)
   ramp = ramp_rows(new)
   assert ramp and ramp[0].t >= LIMIT_END_S
-  # under the ramp the raise waits its 3 s (5 s without guidance) and climbs; as before it was held ('cap') the whole ramp
-  wait = fa.WAIT_S if nav_known else fa.NO_NAV_WAIT_S
+  # under the ramp the raise waits its 3 s (also without guidance since kova_accelup_push_1207, decision 5 = A; 5 s before)
+  # and climbs; as before it was held ('cap') the whole ramp
+  wait = fa.WAIT_S
   raising = [r for r in ramp if r.raise_state == fa.RaiseState.raising]
   assert raising and raising[0].t <= ramp[0].t + wait + 0.2
   assert all("cap" not in r.reasons for r in ramp)
