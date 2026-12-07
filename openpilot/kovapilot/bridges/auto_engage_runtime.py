@@ -6,6 +6,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.kovapilot.config.auto_engage_settings import publish_auto_engage_status, read_auto_cruise, read_auto_engage_status
 from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_park
+from openpilot.kovapilot.config.setting_conditions import openpilot_auto_engage_capable
 from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
 from openpilot.kovapilot.engagement.main_cruise import MainCruiseInputs, MainCruiseStart
 from openpilot.kovapilot.engagement.pedal_resume import (PedalResume, PedalResumeInputs, accelerator_start_allowed,
@@ -205,7 +206,8 @@ class CommaStartUp:
 
 class AutoEngageRuntime:
   def __init__(self, cp, params):
-    self.supported = cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar)
+    # KOVA kova_sorentolongimpl_1207: the same judgement as the condition autoCruiseCapable (a Hyundai/Kia CAN car is not)
+    self.supported = openpilot_auto_engage_capable(cp)
     # automatic cruise with stock longitudinal (engagement.auto_cruise, janpoo 11/29): the car controller presses SET towards
     # the camera (opendbc stock_auto_cruise.py) and openpilot engages on the stock cruise as usual; here only the status
     self.stock = not self.supported and stock_auto_cruise_flag(cp)

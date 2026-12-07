@@ -101,6 +101,9 @@ The automatic request is made at the moment the accelerator is pressed in Drive 
 
 During an active engagement, the existing control loop continues to handle temporary steering and accelerator overrides. The automatic request does not grant independent steering or stock cruise authority.
 
+Hyundai/Kia CAN cars (not CAN FD) with openpilot longitudinal (kova_sorentolongimpl_1207, janpoo 2026-12-07 15:11:13): their panda mode never allows controls on the pedals (no pedal resume flag), so `engagement.auto_cruise` is not supported there: KovaLink shows it unsupported (condition `autoCruiseCapable`) and selfdrived makes no automatic request; SET/RES engage as before. Before, it showed on and did nothing.
+CAN 현대·기아(CAN-FD 아님) + openpilot 종방향: 판다가 페달에 허락하지 않아(페달 재개 깃발 없음) 자동 크루즈를 지원 안 함 — 링크에 '지원 안 함'(조건 `autoCruiseCapable`), selfdrived 자동 요청 없음, SET/RES는 그대로. 전에는 켜진 것처럼 보이고 하는 일이 없었음.
+
 ### Pedal resume (Hyundai/Kia/Genesis CAN FD with openpilot longitudinal)
 
 With `engagement.auto_cruise` On at the start of a vehicle session, card also sets the panda flag `ALT_EXP_PEDAL_RESUME`. Panda then allows controls on the driver's own brake release or accelerator press or release seen on the car bus, while TCS reports cruise available and no CANCEL was pressed since the last SET/RES. Brake, CANCEL and cruise unavailable still end control authority at once; if openpilot does not engage, the heartbeat check ends it within about 3 seconds.

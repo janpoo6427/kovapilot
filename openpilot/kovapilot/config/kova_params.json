@@ -136,7 +136,7 @@
       "id": "autoCruiseCapable",
       "title": {"ko": "자동 크루즈 지원", "en": "Automatic cruise support"},
       "guide": {"ko": "크루즈를 자동으로 켤 수 있는 차", "en": "a car whose cruise can be turned on automatically"},
-      "unsupportedReason": {"ko": "크루즈를 자동으로 켤 수 없는 차(이 시동의 openpilot 종방향도 순정 자동 크루즈도 없음)", "en": "the cruise cannot be turned on automatically on this car (neither openpilot longitudinal in this start nor the stock automatic cruise)"}
+      "unsupportedReason": {"ko": "크루즈를 자동으로 켤 수 없는 차(이 시동의 openpilot 종방향도 순정 자동 크루즈도 없음, CAN 차는 openpilot 종방향 자동 켜기를 아직 지원 안 함)", "en": "the cruise cannot be turned on automatically on this car (neither openpilot longitudinal in this start nor the stock automatic cruise; on a CAN car the automatic openpilot longitudinal start is not supported yet)"}
     }
   ],
   "settings": [

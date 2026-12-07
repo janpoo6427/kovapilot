@@ -95,11 +95,21 @@ def hands_off_clear_capable(cp) -> bool:
   return stock_hands_off_clear_available(cp)  # card apply_stock_hands_off_clear
 
 
+def openpilot_auto_engage_capable(cp) -> bool:
+  """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
+  kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
+  takes the pedal resume flag (CAN FD, vehicle/pedal_resume.py); a CAN car's panda mode (hyundai.h) never allows controls
+  on the pedals, so there it showed on and did nothing. Other brands as before.
+  KOVA: 현대·기아는 판다 깃발 받는 차(CAN-FD)만. CAN 차는 판다가 페달에 허락하지 않아 '지원 안 함'."""
+  from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_supported
+  engages = bool(cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar))
+  return engages and (cp.brand != "hyundai" or pedal_resume_supported(cp))
+
+
 def auto_cruise_capable(cp) -> bool:
   """selfdrived engages it (bridges/auto_engage_runtime.py): openpilot longitudinal, or the stock automatic cruise."""
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
-  openpilot_engages = bool(cp.openpilotLongitudinalControl and not (cp.pcmCruise or cp.dashcamOnly or cp.passive or cp.notCar))
-  return openpilot_engages or stock_auto_cruise_available(cp)
+  return openpilot_auto_engage_capable(cp) or stock_auto_cruise_available(cp)
 
 
 def car_facts(cp) -> CarFacts:
