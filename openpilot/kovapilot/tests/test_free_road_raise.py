@@ -1,5 +1,6 @@
 """Free road raise (janpoo 2026-12-02 10:34, 11:12 A, 11:17 A): with no lead and the model only holding its speed the
-planner climbs to the set speed after 3 s, at 0.3 / 0.5 / 0.8 m/s^2 by personality, never over the set speed, and keeps
+planner climbs to the set speed after 3 s, at 1.0 / 0.7 / 0.55 / 0.45 m/s^2 on levels 1-4 (kova_accelup_1207, before
+0.8 / 0.5 / 0.3 / 0.3), never over the set speed, and keeps
 the model value at once for each hold reason (model braking or stop, model speed plan drop, lead, curve or speed cap,
 navigation turn within 12 s). Without navigation guidance (janpoo 12:37) it waits 5 s, climbs at half the acceleration,
 grows at most 0.15 m/s^3 and fades out over the last 5 km/h; the traffic signal and crossroad distances are recorded only.
@@ -85,8 +86,9 @@ def test_climbs_to_set_speed_after_waiting_3s():
   assert max(v for _, v, *_ in rows) <= kph(56) + 0.05
 
 
-@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.3), (P.standard, 0.5), (P.aggressive, 0.8),
-                                               (P.moreRelaxed, 0.3)])
+# kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A): the raise values, before 0.3 / 0.5 / 0.8 / 0.3
+@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.55), (P.standard, 0.7), (P.aggressive, 1.0),
+                                               (P.moreRelaxed, 0.45)])
 def test_raise_accel_by_personality(personality, accel):
   rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=12.0)
   top = max(r[2] for r in rows)
@@ -300,8 +302,9 @@ def test_no_guidance_cases():
   assert not fa.guidance_known(None) and not fa.guidance_known(SimpleNamespace())
 
 
-@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.15), (P.standard, 0.25), (P.aggressive, 0.4),
-                                               (P.moreRelaxed, 0.15)])
+# kova_accelup_1207: half of the raise values, before 0.15 / 0.25 / 0.4 / 0.15
+@pytest.mark.parametrize("personality,accel", [(P.relaxed, 0.275), (P.standard, 0.35), (P.aggressive, 0.5),
+                                               (P.moreRelaxed, 0.225)])
 def test_no_guidance_waits_5s_and_climbs_at_half(personality, accel):
   rows = drive(personality=personality, v0=kph(40), set_kph=80.0, seconds=20.0, nav_known=False)
   start = first_raise(rows)
@@ -362,7 +365,8 @@ def test_no_guidance_hold_reason_stops_raise_at_once(name):
                event=(lambda t, sm: event(t, sm) if t >= t_on and event else None),
                turn_ahead=(lambda t, v: turn(t, v) if t >= t_on and turn else None))
   before = [r for r in rows if r[0] < t_on]
-  assert before[-1][4] == fa.RaiseState.raising and before[-1][3] == pytest.approx(0.25)
+  # kova_accelup_1207: the standard raise without guidance 0.35 (before 0.25)
+  assert before[-1][4] == fa.RaiseState.raising and before[-1][3] == pytest.approx(0.35)
   first = next(r for r in rows if r[0] >= t_on)
   assert first[4] == fa.RaiseState.off and first[3] is None
   assert first[2] <= 0.0 + 1e-6
@@ -522,12 +526,14 @@ def test_guidance_switch_near_the_set_speed_still_settles():
 @pytest.mark.parametrize("name", list(HOLDS))
 def test_guidance_switch_hold_reason_stops_raise_at_once(name):
   event, turn = HOLDS[name]
-  t_on = 13.5  # the guidance is gone from 13.0 (missing from 12.0), the raise is moving from 0.5 to 0.25
+  # the guidance is gone from 13.0 (missing from 12.0), the raise is moving from 0.7 to 0.35 (kova_accelup_1207; before
+  # 0.5 to 0.25)
+  t_on = 13.5
   rows = drive(v0=kph(40), set_kph=90.0, seconds=15.0, nav_known=lambda t: t < 12.0,
                event=(lambda t, sm: event(t, sm) if t >= t_on and event else None),
                turn_ahead=(lambda t, v: turn(t, v) if t >= t_on and turn else None))
   last = [r for r in rows if r[0] < t_on][-1]
-  assert last[4] == fa.RaiseState.raising and 0.25 + 0.01 < last[3] < 0.5 - 0.01
+  assert last[4] == fa.RaiseState.raising and 0.35 + 0.01 < last[3] < 0.7 - 0.01
   first = next(r for r in rows if r[0] >= t_on)
   assert first[4] == fa.RaiseState.off and first[3] is None and first[2] <= 0.0 + 1e-6
 

@@ -4,12 +4,14 @@
 Before, the planner cruise candidate towards carState.vCruise (longitudinal_planner.get_cruise_accel) was clipped to
 A_CRUISE_MIN -0.5 and ACCEL_MAX 2.0 m/s^2 on every level, so slowing down to a lower set speed took at most 0.5 m/s^2 on every
 level. Now personality_weights.CRUISE_ACCEL_LIMITS clips it: slowing down at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2, accelerating
-at most 2.0 / 2.0 / 1.4 / 1.1 m/s^2 up to 40 km/h and 2.0 / 2.0 / 0.9 / 0.7 m/s^2 from 80 km/h (kova_launchaccel_1205, janpoo
-2026-12-05 16:14 '2. A'; 1.2 / 0.9 and 0.8 / 0.6 before). Standard (level 2), the time
+at most 2.0 / 2.0 / 1.6 / 1.3 m/s^2 up to 40 km/h and 2.0 / 2.0 / 1.1 / 0.9 m/s^2 from 80 km/h (kova_accelup_1207, janpoo
+2026-12-07 11:58:11 '1. A'; 1.4 / 1.1 and 0.9 / 0.7 before, kova_launchaccel_1205; 1.2 / 0.9 and 0.8 / 0.6 before that).
+Standard (level 2), the time
 before selfdriveState is received and a forced deceleration keep A_CRUISE_MIN and ACCEL_MAX, so level 2 is frame for frame as
 before. The cruise jerk limits, the speed caps and the plannerd CameraRuntime / CurveLimits values do not change.
 
-KOVA: 설정 속도에 맞추는 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(3칸 1.4→0.9, 4칸 1.1→0.7(12/05 전 1.2→0.8·0.9→0.6), 1·2칸 2.0)이 주행 성향을 따른다.
+KOVA: 설정 속도에 맞추는 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(3칸 1.6→1.1, 4칸 1.3→0.9(12/07 kova_accelup_1207, 전 1.4→0.9·1.1→0.7,
+12/05 전 1.2→0.8·0.9→0.6), 1·2칸 2.0)이 주행 성향을 따른다.
 2칸·selfdriveState 못 받음·강제 감속은 지금과 프레임마다 같다.
 """
 import inspect
@@ -43,8 +45,10 @@ CHANGE_S = 2.0  # the set speed changes here
 DECEL = {P.aggressive: -0.8, P.standard: -0.5, P.relaxed: -0.4, P.moreRelaxed: -0.3}
 ACCEL = {P.aggressive: {0: 2.0, 40: 2.0, 60: 2.0, 80: 2.0, 130: 2.0},
          P.standard: {0: 2.0, 40: 2.0, 60: 2.0, 80: 2.0, 130: 2.0},
-         P.relaxed: {0: 1.4, 30: 1.4, 40: 1.4, 60: 1.15, 70: 1.025, 80: 0.9, 130: 0.9},
-         P.moreRelaxed: {0: 1.1, 30: 1.1, 40: 1.1, 60: 0.9, 70: 0.8, 80: 0.7, 130: 0.7}}
+         # kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A): levels 3 and 4 1.6 to 1.1 and 1.3 to 0.9 (before 1.4 to 0.9,
+         # 1.1 to 0.7)
+         P.relaxed: {0: 1.6, 30: 1.6, 40: 1.6, 60: 1.35, 70: 1.225, 80: 1.1, 130: 1.1},
+         P.moreRelaxed: {0: 1.3, 30: 1.3, 40: 1.3, 60: 1.1, 70: 1.0, 80: 0.9, 130: 0.9}}
 SCENES = ((100.0, 80.0), (80.0, 60.0), (60.0, 80.0), (80.0, 100.0))  # km/h, set speed from -> to
 
 
@@ -192,14 +196,16 @@ def test_slowing_down_orders_the_levels():
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_acceleration_cap_by_level(level, monkeypatch):
-  # (나) open loop at 30 / 60 / 90 km/h, set 130, the model asking 1.8 m/s^2: the output stays under the level's cap
+  # (나) open loop at 30 / 60 / 90 km/h, set 130, the model asking 2.0 m/s^2: the output stays under the level's cap
+  # (kova_accelup_1207: the model asks 2.0 (was 1.8) and the capped levels are those under ACCEL_MAX (was 'under 1.5'), as
+  # level 3 has 1.6 at 30 km/h now)
   for v_kph in (30.0, 60.0, 90.0):
-    rows = drive(v0_kph=v_kph, set_kph=130.0, personality=level, seconds=6.0, model_accel=1.8, fixed=True)
-    before = drive(v0_kph=v_kph, set_kph=130.0, personality=level, seconds=6.0, model_accel=1.8, fixed=True,
+    rows = drive(v0_kph=v_kph, set_kph=130.0, personality=level, seconds=6.0, model_accel=2.0, fixed=True)
+    before = drive(v0_kph=v_kph, set_kph=130.0, personality=level, seconds=6.0, model_accel=2.0, fixed=True,
                    monkeypatch=monkeypatch)
     cap = accel_cap(level, v_kph)
     assert max(r.a for r in rows) <= cap + 1e-6  # carState.vEgo is a float32
-    if cap < 1.5:
+    if cap < ACCEL_MAX:
       assert rows[-1].a == pytest.approx(cap, abs=1e-6)
       assert rows[-1].source == LongitudinalPlanSource.cruise
       assert before[-1].a > cap + 0.2  # before: the model value
@@ -239,7 +245,8 @@ def test_no_overshoot_and_jerk_within_the_cruise_limits(level, scene, model_acce
 
 
 @pytest.mark.parametrize("first,second,model_accel,v0_kph,set_kph,expected", [
-  (P.standard, P.moreRelaxed, 2.5, 40.0, 130.0, 0.7),  # accelerating at 2.0 -> the 4 cap (over 80 km/h by then)
+  (P.standard, P.moreRelaxed, 2.5, 40.0, 130.0, 0.9),  # accelerating at 2.0 -> the 4 cap (over 80 km/h by then; 0.7 before
+  # kova_accelup_1207)
   (P.moreRelaxed, P.aggressive, 2.5, 60.0, 130.0, 2.0),  # accelerating at the 4 cap -> 2.0
   (P.aggressive, P.moreRelaxed, 0.0, 100.0, 60.0, -0.3),  # slowing down at 0.8 -> 0.3
   (P.moreRelaxed, P.aggressive, 0.0, 100.0, 60.0, -0.8),  # slowing down at 0.3 -> 0.8

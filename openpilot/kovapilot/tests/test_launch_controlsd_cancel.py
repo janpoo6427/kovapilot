@@ -37,13 +37,15 @@ def test_launch_keeps_the_level_cap_with_the_cancel_flag(level):
 
 
 def test_level_4_launch_is_slower_than_before_and_level_1_is_as_before(monkeypatch):
-  # level 4: at most 1.1 m/s^2 to 20 km/h (0.9 before kova_launchaccel_1205), the planner without the launch reaches 2.0.
-  # kova_personaccel_1204: the level 4 cruise candidate itself now stops at 1.1 (then 0.9) up to 40 km/h, so 'before' is the
+  # level 4: at most 1.3 m/s^2 to 20 km/h (1.1 before kova_accelup_1207, 0.9 before kova_launchaccel_1205), the planner
+  # without the launch reaches 2.0.
+  # kova_personaccel_1204: the level 4 cruise candidate itself now stops at 1.3 (1.1 before kova_accelup_1207, 0.9 at first) up
+  # to 40 km/h, so 'before' is the
   # planner without the launch and with the cruise limits of before (as_before); the thresholds are unchanged.
   new = planner_drive(P.moreRelaxed)
   with as_before(monkeypatch):
     base = planner_drive(P.moreRelaxed, launch=False)
-  assert max(a for t, v, a, *_ in new if v < kph(20)) <= 1.1 + 1e-6
+  assert max(a for t, v, a, *_ in new if v < kph(20)) <= 1.3 + 1e-6
   assert max(a for t, v, a, *_ in base if v < kph(20)) > 1.5
   assert planner_drive(P.aggressive) == planner_drive(P.aggressive, launch=False)
 

@@ -39,12 +39,13 @@ def held_frames(profile, start=0, target=1.0):
 def test_table_is_the_approved_one():
   # kova_launchaccel_1205 / kova_launchaccelpush_1205 (janpoo 2026-12-05 16:14 '1. A 2. A', 17:00 '1.B 2.B 3.A'): levels 2-4
   # launch faster; leaving a turn keeps the values of before (the `turn` part). kova_relaunch_1207 (janpoo 2026-12-07 11:16:10
-  # '1. A 2. A'): no level waits any more (levels 3 and 4 had 0.2 s / 0.2 s / 0.5 and 0.45 s / 0.5 s / 0.4), rise and cap stay
+  # '1. A 2. A'): no level waits any more (levels 3 and 4 had 0.2 s / 0.2 s / 0.5 and 0.45 s / 0.5 s / 0.4), rise and cap stay.
+  # kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A): the caps of levels 2-4 2.0 / 1.6 / 1.3 (before 1.8 / 1.4 / 1.1)
   assert LAUNCH_PROFILE == {
     P.aggressive: LaunchReaction(0, None, None, None, 2.0, TurnReaction(None, 2.0)),
-    P.standard: LaunchReaction(0, None, None, 2.0, 1.8, TurnReaction(1.6, 1.6)),
-    P.relaxed: LaunchReaction(0, None, None, 1.3, 1.4, TurnReaction(1.0, 1.2)),
-    P.moreRelaxed: LaunchReaction(0, None, None, 0.8, 1.1, TurnReaction(0.6, 0.9)),
+    P.standard: LaunchReaction(0, None, None, 2.0, 2.0, TurnReaction(1.6, 1.6)),
+    P.relaxed: LaunchReaction(0, None, None, 1.3, 1.6, TurnReaction(1.0, 1.2)),
+    P.moreRelaxed: LaunchReaction(0, None, None, 0.8, 1.3, TurnReaction(0.6, 0.9)),
   }
   assert LAUNCH_PROFILE[P.aggressive].accel_cap == ACCEL_MAX
   assert RELEASE_SPEED_BP == pytest.approx((20 / 3.6, 40 / 3.6))
@@ -70,8 +71,9 @@ def test_creep_cap_until_the_car_moves(level):
   # kova_relaunch_1207: no creep cap any more (levels 3 and 4 had 0.5 and 0.4 m/s^2): standing, the rise goes on at the jerk
   # limit to the level cap and the stop request ends at the planner's own 0.1 m/s^2 stop line, as on levels 1 and 2
   assert r.creep_accel is None
+  # kova_accelup_1207: the target over every launch cap (level 3 has 1.6 now; 1.5 was over 1.4 and 1.1 before)
   for _ in range(40):  # still standing: rises at the jerk limit (no creep cap)
-    prev, stop = step(profile, i, target=1.5, prev=prev)
+    prev, stop = step(profile, i, target=2.0, prev=prev)
     outs.append(prev)
     stops.append(stop)
     i += 1
@@ -79,7 +81,7 @@ def test_creep_cap_until_the_car_moves(level):
   # the stop request stays under the planner's 0.1 m/s^2 stop line only
   assert stops == [a < 0.1 for a in outs] and stops[0]
   assert np.diff([0.0] + outs).max() <= r.jerk * DT_MDL + 1e-9
-  prev, _ = step(profile, i, target=1.5, standing=False, v=0.5, prev=prev)  # moving: the level cap below 20 km/h
+  prev, _ = step(profile, i, target=2.0, standing=False, v=0.5, prev=prev)  # moving: the level cap below 20 km/h
   assert prev == pytest.approx(r.accel_cap)
 
 
@@ -124,7 +126,8 @@ def test_cap_opens_from_20_to_40_kph(level):
     caps[kph] = step(profile, i, target=2.0, standing=False, v=kph / 3.6, prev=2.0)[0]
   assert caps[10] == caps[20] == pytest.approx(r.accel_cap)
   assert caps[30] == pytest.approx((r.accel_cap + ACCEL_MAX) / 2)
-  assert r.accel_cap < caps[39.9] < ACCEL_MAX
+  # kova_accelup_1207: level 2 has no cap under ACCEL_MAX any more (2.0, like level 1), so nothing opens there
+  assert r.accel_cap < caps[39.9] < ACCEL_MAX or r.accel_cap == caps[39.9] == ACCEL_MAX
   # done at 40 km/h: nothing limited any more, again only after the next standstill
   assert step(profile, i + 1, target=2.0, standing=False, v=40 / 3.6, prev=0.0) == (2.0, False)
   assert profile.phase == LaunchPhase.idle

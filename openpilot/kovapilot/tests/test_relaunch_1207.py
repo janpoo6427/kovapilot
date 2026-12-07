@@ -11,7 +11,8 @@ from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, TURN_
 from openpilot.kovapilot.longitudinal.launch_profile import LaunchPhase, LaunchProfile, TurnReaction
 from openpilot.kovapilot.tests.test_launch_profile import LEVELS, P, lead_at, planner_drive, step
 
-RISE_AND_CAP = {P.aggressive: (None, 2.0), P.standard: (2.0, 1.8), P.relaxed: (1.3, 1.4), P.moreRelaxed: (0.8, 1.1)}  # kova_launchaccel_1205
+# kova_launchaccel_1205 rises; caps since kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A; before 2.0 / 1.8 / 1.4 / 1.1)
+RISE_AND_CAP = {P.aggressive: (None, 2.0), P.standard: (2.0, 2.0), P.relaxed: (1.3, 1.6), P.moreRelaxed: (0.8, 1.3)}
 TURN = {P.aggressive: TurnReaction(None, 2.0), P.standard: TurnReaction(1.6, 1.6), P.relaxed: TurnReaction(1.0, 1.2),
         P.moreRelaxed: TurnReaction(0.6, 0.9)}
 
