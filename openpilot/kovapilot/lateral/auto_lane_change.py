@@ -126,6 +126,17 @@ driver held the wheel against it 3.65 s at up to 646 and the car still went 0.64
 0.95 after the lane change ended (kova_mergelc2_1204: the 3 lane changes started 0.15-0.38 m from the line all went on or
 were held by the driver, the 3 started 1.05-1.79 m from it settled).
 
+The new-lane settle on dim lines (kova_lc2lanefix_1207, janpoo 2026-12-07 07:17:15 'A', 14:18:10): a lane change whose new
+lane was seen as it crossed (both lines of the followed pair at SETTLE_LINE_PROB or more in a frame within SETTLE_PATH_WAIT_S
+of the crossing, settle_clear) may start the settle with both lines at SETTLE_DIM_LINE_PROB or more after that; one whose new
+lane was dim at the crossing (drive 000007d1 19:56:42) needs SETTLE_LINE_PROB as before. Before it starts, the car within
+SETTLE_FAR_LINE_MARGIN of the far line of the new lane (or past it) ends the watch, for every lane change. Once started it is
+as before. Drive 000007e6 segment 17 (2026-12-07 06:18:22, a merge to the left at 51-63 km/h at night on a wet road, no
+hands): one lane change crossed two lines (06:18:23.96 and 06:18:28.22); the new lane was seen at the first crossing
+(0.54-0.87) but both its lines were under 0.5 (0.01-0.36) from 06:18:24.91, when the model path 4 s ahead went past the far
+line, until the second crossing, where the settle started with the car 0.00 m from the far line and pulled it back to the
+first new lane (settlePastUrgent).
+
 The blind-spot start (kova_bsmlcfix_1204 3 A, janpoo 2026-12-04 20:48; taken alone by kova_bsmlcstart_1205, janpoo
 2026-12-05 07:02 'A': the start only. Drive 000007d5 segment 74, 19:24:00: the automatic lane change started 1.95 s after the
 blind-spot warning went off, the car that had been in the blind spot 20 m behind in the rear cell, and its warning came back
@@ -422,6 +433,14 @@ SETTLE_HAND_CARRY_TIME = 0.5  # s a push from before the crossing must go on pas
 # 19:56:42: lines at 0.01-0.05 gave a crossing that was not one, then the dead-reckoned lane met the original lane after 2.4 s)
 SETTLE_LINE_PROB = 0.5
 SETTLE_LOST_S = 0.5  # s
+# kova_lc2lanefix_1207 (janpoo 2026-12-07 07:17:15 A): a lane change whose new lane was seen as it crossed (both lines of the
+# followed pair at SETTLE_LINE_PROB or more in a frame within SETTLE_PATH_WAIT_S of the crossing) may start with both lines at
+# SETTLE_DIM_LINE_PROB or more after that; before it starts, the car within SETTLE_FAR_LINE_MARGIN of the far line ends the
+# watch (drive 000007e6 06:18:22, kova_lc2lane_1207: lines at 0.01-0.36 from 0.95 s after the first crossing kept it off until
+# the second crossing, where it started 0.00 m from the far line)
+# KOVA: 넘을 때 새 차로 두 선이 0.5 넘게 보였던 변경은 그 뒤 0.3 넘게만 보여도 잡기를 켬, 켜기 전 먼 선 0.3 m 안이면 안 켬(000007e6 06:18:22 합류).
+SETTLE_DIM_LINE_PROB = 0.3
+SETTLE_FAR_LINE_MARGIN = 0.3  # m
 SETTLE_WINDOW_FRAMES = int(round(SETTLE_WINDOW_S / DT_MDL))
 SETTLE_PATH_WAIT_FRAMES = int(round(SETTLE_PATH_WAIT_S / DT_MDL))
 SETTLE_HAND_FRAMES = int(round(SETTLE_HAND_TIME / DT_MDL))
@@ -1743,12 +1762,20 @@ class AutoLaneChange:
       self.begin_settle(reason, model)
 
   def settle_reason_now(self, model) -> str:
-    """(a) "path", (b) "past", (c) "late" or "" this frame, with settle_far (m from the new lane centre to its far line)."""
+    """(a) "path", (b) "past", (c) "late" or "" this frame, with settle_far (m from the new lane centre to its far line).
+    kova_lc2lanefix_1207: both lines of the new lane at SETTLE_LINE_PROB or more in a frame within SETTLE_PATH_WAIT_S of the
+    crossing mark this lane change (settle_clear), which needs them at SETTLE_DIM_LINE_PROB only from then on; the car within
+    SETTLE_FAR_LINE_MARGIN of the far line ends the watch."""
     lane = self.settle_lane
     if lane is None or lane.pair is None:
       return ""
     probs = list(getattr(model, "laneLineProbs", []))
-    if len(probs) < 4 or min(float(probs[lane.pair[0]]), float(probs[lane.pair[1]])) < SETTLE_LINE_PROB:
+    if len(probs) < 4:
+      return ""
+    seen = min(float(probs[lane.pair[0]]), float(probs[lane.pair[1]]))
+    if seen >= SETTLE_LINE_PROB and self.settle_cross_frames <= SETTLE_PATH_WAIT_FRAMES:
+      self.settle_clear = True  # KOVA: 넘은 뒤 0.5초 안에 새 차로 두 선이 0.5 넘게 보임 -> 이 변경은 0.3부터 켬
+    if seen < (SETTLE_DIM_LINE_PROB if self.settle_clear else SETTLE_LINE_PROB):
       return ""
     towards = -1.0 if self.settle_dir == LaneChangeDirection.left else 1.0
     line = model.laneLines[lane.pair[0] if towards < 0 else lane.pair[1]]
@@ -1758,7 +1785,9 @@ class AutoLaneChange:
     car = -towards * lane.e  # the car past the new lane centre toward the next lane
     if not np.isfinite(far) or far <= 0.0:
       return ""
-    if car >= far:  # already past the far line (the driver took it on): not this lane any more
+    # already past the far line (the driver took it on), or within SETTLE_FAR_LINE_MARGIN of it (kova_lc2lanefix_1207): not
+    # this lane any more
+    if car >= far - SETTLE_FAR_LINE_MARGIN:
       self.end_settle("past_far_line")
       return ""
     self.settle_far = far
@@ -1848,6 +1877,7 @@ class AutoLaneChange:
     self.settle_plan = None
     self.settle_reason, self.settle_urgent = "", False
     self.settle_out = None
+    self.settle_clear = False  # kova_lc2lanefix_1207: the new lane seen at the crossing (settle_reason_now), per lane change
 
   def settle_curvature(self, model, v_ego: float, last: float | None = None) -> float | None:
     """The curvature to send while settling (None otherwise): the plan from begin_settle followed with RETURN_FEEDBACK on
