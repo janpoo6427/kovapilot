@@ -168,9 +168,9 @@ Outermost lane (janpoo 2026-11-30): an automatic start (lane change mode 2) does
 
 ## Trailer mode
 
-`steering.trailer_mode` defaults to `0` (off). Save `1` while parked and start a new driving session to enable it. On supported Hyundai CAN-FD angle-steering profiles it prevents new assisted lane changes after trailer attachment has been received. Attachment continues to block new requests if the signal stops. Once disconnection is confirmed, release both turn signals before requesting a new lane change. An already-started lane change follows its existing completion and abort rules. Lane centering follows its existing activation and safety conditions.
+On supported Hyundai CAN-FD angle-steering profiles, trailer mode automatically prevents new assisted lane changes when the vehicle reports attachment. The restriction stays active if the signal stops after attachment and clears when disconnection is confirmed. If a turn signal is still on at disconnection, release it before starting a new request. An already-started lane change follows its existing completion and abort rules. Lane centering follows its existing activation and safety conditions.
 
-트레일러 모드의 기본값은 `0`(끔)입니다. 주차 상태에서 `1`을 저장하면 다음 주행부터 적용됩니다. 지원되는 현대·기아 CAN-FD 각도 조향 차량에서 트레일러 연결을 확인하면 새 차선 변경 보조를 제한합니다. 연결을 확인한 뒤 신호가 끊겨도 제한은 유지됩니다. 분리가 확인되면 양쪽 방향지시등을 끈 뒤 새 요청을 할 수 있습니다. 이미 시작한 차선 변경에는 기존 완료·중단 조건을 적용합니다. 차로 유지에는 기존 조향 활성 조건과 안전 검사가 적용됩니다.
+지원되는 현대·기아 CAN-FD 각도 조향 차량에서 트레일러 연결이 확인되면 새 차선 변경 보조가 자동으로 제한됩니다. 연결을 확인한 뒤 신호가 끊겨도 분리가 확인될 때까지 제한이 유지됩니다. 분리 시 방향지시등이 켜져 있었다면 끈 뒤 새 요청을 할 수 있습니다. 이미 시작한 차선 변경에는 기존 완료·중단 조건을 적용합니다. 차로 유지에는 기존 조향 활성 조건과 안전 검사가 적용됩니다.
 
 ## Driving personality weights
 
