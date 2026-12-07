@@ -6,6 +6,9 @@ import re
 
 
 MAX_CAMERA_AGE_NS = 2_000_000_000
+# A report observed up to this long after now is fresh (age 0): plannerd reads the camera socket a few ms after modelV2 (now).
+# KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A'): modelV2 뒤 몇 ms 사이에 받은 0.25 초 안 '미래' 보고는 빼지 않고 나이 0 으로 씀.
+MAX_CAMERA_FUTURE_NS = 250_000_000
 ALIAS = re.compile(r"[a-zA-Z0-9_-]{1,48}\Z")
 
 
@@ -82,7 +85,7 @@ class CameraInputs:
         reason = "cleared"
       elif not event.road_match:
         reason = "road_mismatch"
-      elif not 0 <= now_ns - event.observed_ns <= MAX_CAMERA_AGE_NS:
+      elif not -MAX_CAMERA_FUTURE_NS <= now_ns - event.observed_ns <= MAX_CAMERA_AGE_NS:
         reason = "expired"
       if reason is None:
         current.setdefault(event.event_id, []).append(event)

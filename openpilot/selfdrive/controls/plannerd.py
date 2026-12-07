@@ -7,7 +7,7 @@ from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
-from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND,
+from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, CAMERA_MIN_FINISH_M,
                                                       ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, LiveProfiles,
                                                       camera_cruise_speed, profile_switches, publish_plannerd_profiles,
                                                       read_profiles)
@@ -26,7 +26,7 @@ from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
-from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MIN, CRUISE_ACCEL_RESPONSE_TIME, J_CRUISE_VALS, LongitudinalPlanner
+from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MIN, A_SPEED_CAP_MIN, CRUISE_ACCEL_RESPONSE_TIME, J_CRUISE_VALS, LongitudinalPlanner
 import openpilot.cereal.messaging as messaging
 
 
@@ -69,9 +69,14 @@ def main():
   def speed_runtime(kind: str, estimated_distance_sources: dict[str, float] | None) -> CameraRuntime | None:
     # Cameras, speed bumps and road limits share kovaCameraEvents; each kind follows its own profile.
     profile = profiles.get(kind, 0)
+    # KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A 2. A'): speed cameras only reach the limit by CAMERA_MIN_FINISH_M
+    # before the camera, at up to -A_SPEED_CAP_MIN where -A_CRUISE_MIN is short; road limits and speed bumps as before.
+    # KOVA: 카메라 종류만 늦어도 카메라 100 m 앞에 제한 속도 — 0.5 로 모자라면 그 다가가기만 1.2 m/s² 까지(도로 제한·방지턱은 그대로).
+    camera_kind = kind == CAMERA_KIND
     return CameraRuntime(profile, decel_limit_mps2=-A_CRUISE_MIN, jerk_limit_mps3=min(J_CRUISE_VALS),
                          response_time_s=CRUISE_ACCEL_RESPONSE_TIME + delay, estimated_distance_sources=estimated_distance_sources,
-                         kind=kind) if profile and isfinite(delay) and delay >= 0.0 else None
+                         kind=kind, min_finish_m=CAMERA_MIN_FINISH_M if camera_kind else 0.0,
+                         max_decel_mps2=-A_SPEED_CAP_MIN if camera_kind else None) if profile and isfinite(delay) and delay >= 0.0 else None
 
   camera = speed_runtime(CAMERA_KIND, {VEHICLE_SOURCE: STOCK_NAVI_DECEL_MPS2})
   road_limit = speed_runtime(ROAD_LIMIT_KIND, {ROAD_LIMIT_SOURCE: STOCK_NAVI_DECEL_MPS2})

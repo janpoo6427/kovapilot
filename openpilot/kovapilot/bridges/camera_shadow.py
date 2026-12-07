@@ -8,6 +8,14 @@ from openpilot.kovapilot.navigation.camera_profile import (
   PROFILE_ACCEL_MPS2, PROFILE_JERK_MPS3, RECOVERY_ACCEL_MPS2, SpeedRamp, speed_ramp, target_distance,
 )
 
+# KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A 2. A'): a hurried approach (Approach.min_finish_m) searches the deceleration
+# it needs in these steps over decel_limit_mps2 and plans it with this margin (kova_camdecel_1207 sim_cd.py sample_adaptive); with
+# less room than HURRY_MIN_ROOM_M it takes max_decel_mps2 at once.
+# KOVA: 0.5 로 모자랄 때 필요한 감속을 0.05 걸음으로 찾고 1.15 배로 계획(1.2 까지, 모의 A 꼴).
+HURRY_STEP_MPS2 = 0.05
+HURRY_MARGIN = 1.15
+HURRY_MIN_ROOM_M = 1.0
+
 
 @dataclass
 class Approach:
@@ -29,9 +37,22 @@ class Approach:
   # The distance is an estimate (stock navigation): start on receipt and reach the target by the
   # margin before the estimated point, whatever the profile, using as little of decel_limit as fits.
   estimated_distance: bool = False
+  # KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A 2. A'): unless the distance is an estimate, the finish is at least
+  # min_finish_m before the point. When decel_limit_mps2 cannot reach the target there (response margin included), this approach
+  # starts now, finishes there and plans the deceleration it needs (x HURRY_MARGIN, at most max_decel_mps2, None: decel_limit_mps2,
+  # also when even that is short), its cap never above the decel_limit_mps2 ramp from the same start (limit_ramp).
+  # KOVA: 끝점은 늘 min_finish_m 앞 이상 — 0.5 로 못 닿으면 그 다가가기만 바로 시작·필요한 감속(×1.15, max_decel 까지)·지금 램프보다 높지 않게.
+  min_finish_m: float = 0.0
+  max_decel_mps2: float | None = None
+  hurried: bool = False
+  limit_ramp: SpeedRamp | None = None
 
   def sample(self, profile: int, distance_m: float, ego_mps: float, now_ns: int, eligible: bool) -> dict:
-    finish_m = target_distance(3 if self.estimated_distance else profile, self.initial_distance_m, self.target_mps)
+    if self.ramp is None and self.min_finish_m > 0.0 and not self.estimated_distance and not self.hurried:
+      self._hurry_if_short(distance_m, ego_mps)
+    finish_m = target_distance(3 if self.estimated_distance or self.hurried else profile, self.initial_distance_m, self.target_mps)
+    if not self.estimated_distance:
+      finish_m = max(finish_m, self.min_finish_m)
     if self.last_sample_ns is not None and self.was_over_target:
       self.overspeed_s += min(0.25, (now_ns - self.last_sample_ns) / 1e9)
     self.last_sample_ns = now_ns
@@ -43,7 +64,7 @@ class Approach:
       reserve_m = ego_mps * self.response_time_s if ego_mps > self.target_mps else 0.0
       minimum = speed_ramp(max(ego_mps, self.target_mps), self.target_mps, self.decel_limit_mps2, max_jerk_mps3=self.jerk_limit_mps3)
       # Allow one model update of travel to avoid crossing the calculated start between frames.
-      if profile == 1 or self.estimated_distance or distance_m <= finish_m + reserve_m + minimum.distance_m + ego_mps * 0.05:
+      if profile == 1 or self.estimated_distance or self.hurried or distance_m <= finish_m + reserve_m + minimum.distance_m + ego_mps * 0.05:
         self.start_distance_m = distance_m
         self.response_distance_m = reserve_m
         self.ramp = speed_ramp(minimum.start_mps, self.target_mps, self.decel_limit_mps2, distance_m - finish_m - reserve_m,
@@ -55,6 +76,8 @@ class Approach:
     if self.ramp is not None:
       self.progress_m = max(self.progress_m, self.start_distance_m - distance_m)
       self.last_cap_mps = self.ramp.speed_at_distance(self.progress_m)
+      if self.limit_ramp is not None:
+        self.last_cap_mps = min(self.last_cap_mps, self.limit_ramp.speed_at_distance(self.progress_m))
       planned_finish = self.start_distance_m - self.ramp.distance_m - self.response_distance_m
       phase = "holding" if self.progress_m >= self.ramp.distance_m else "approach"
     self.was_eligible = eligible
@@ -65,6 +88,28 @@ class Approach:
       "baseline_overspeed_s": self.overspeed_s, "speed_cap_mps": self.last_cap_mps,
       "target_feasible": planned_finish is None or planned_finish >= finish_m - 1e-6,
     }
+
+  def _hurry_if_short(self, distance_m: float, ego_mps: float) -> None:
+    # KOVA kova_camdecelfix_1207: the first HURRY_STEP_MPS2 step over decel_limit_mps2 whose ramp reaches the target by the
+    # latest finish (min_finish_m or the margin, plus the response distance), x HURRY_MARGIN, at most max_decel_mps2 — that
+    # also when no step fits (janpoo '2. A'). Fits at decel_limit_mps2 (or no deceleration needed): nothing changes.
+    if ego_mps <= self.target_mps:
+      return
+    limit_mps2 = self.decel_limit_mps2 if self.max_decel_mps2 is None else max(self.decel_limit_mps2, self.max_decel_mps2)
+    finish_m = max(self.min_finish_m, target_distance(3, self.initial_distance_m, self.target_mps))
+    room_m = distance_m - finish_m - ego_mps * self.response_time_s
+    need_mps2 = limit_mps2
+    if room_m > HURRY_MIN_ROOM_M:
+      for step in range(round((limit_mps2 - self.decel_limit_mps2) / HURRY_STEP_MPS2) + 1):
+        decel_mps2 = self.decel_limit_mps2 + HURRY_STEP_MPS2 * step
+        if speed_ramp(ego_mps, self.target_mps, decel_mps2, max_jerk_mps3=self.jerk_limit_mps3).distance_m <= room_m:
+          if step == 0:
+            return
+          need_mps2 = decel_mps2
+          break
+    self.limit_ramp = speed_ramp(ego_mps, self.target_mps, self.decel_limit_mps2, max_jerk_mps3=self.jerk_limit_mps3)
+    self.decel_limit_mps2 = min(limit_mps2, need_mps2 * HURRY_MARGIN)
+    self.hurried = True
 
 
 # KOVA kova_limitsync_1203 (janpoo 12/03 20:18, fix A): the recovery ramp takes a new target only when the set speed moves more
@@ -101,9 +146,15 @@ class Recovery:
 
 class CameraShadow:
   def __init__(self, profile: int, *, decel_limit_mps2: float = PROFILE_ACCEL_MPS2, jerk_limit_mps3: float = PROFILE_JERK_MPS3,
-               response_time_s: float = 0.0, estimated_distance_sources: dict[str, float] | None = None):
+               response_time_s: float = 0.0, estimated_distance_sources: dict[str, float] | None = None,
+               min_finish_m: float = 0.0, max_decel_mps2: float | None = None):
     self.profile = profile
     self.decel_limit_mps2 = decel_limit_mps2
+    # KOVA kova_camdecelfix_1207: Approach.min_finish_m / max_decel_mps2 of every approach (0 / None: as before), and this
+    # frame's approach caps (source, cap, planned deceleration) for approach_decel.
+    self.min_finish_m = min_finish_m
+    self.max_decel_mps2 = max_decel_mps2
+    self.approach_caps: list[tuple[str, float, float]] = []
     # Sources whose distance is an estimate (e.g. distance-less stock navigation warnings), with the
     # deceleration their approaches may plan; other sources use decel_limit_mps2 and the profile.
     self.estimated_distance_sources = dict(estimated_distance_sources or {})
@@ -128,6 +179,7 @@ class CameraShadow:
   def observe(self, now_ns: int, ego_mps: float | None, cruise_mps: float | None,
               curve: SpeedCandidate | None, *, traveled_since: Callable[[int], float] | None = None) -> dict:
     eligible = cruise_mps is not None
+    self.approach_caps = []
     current, excluded = self.inputs.current(now_ns)
     excluded.extend({"source": source, "reason": reason} for source, reason in sorted(self.rejected))
     self.rejected.clear()
@@ -163,13 +215,16 @@ class CameraShadow:
       if plan is None or plan.target_mps != winner.target_mps:
         plan = self.approaches[event_id] = Approach(initial_m, winner.target_mps, self.decel_limit(winner.source),
                                                     self.jerk_limit_mps3, self.response_time_s,
-                                                    estimated_distance=winner.source in self.estimated_distance_sources)
+                                                    estimated_distance=winner.source in self.estimated_distance_sources,
+                                                    min_finish_m=self.min_finish_m, max_decel_mps2=self.max_decel_mps2)
       active_ids.add(event_id)
       distance_m = max(0.0, winner.distance_m - traveled_since(winner.observed_ns)) if traveled_since else winner.distance_m
       result = plan.sample(self.profile, distance_m, ego_mps, now_ns, eligible)
       report["cameras"].append({"source": winner.source, **result})
       if result["speed_cap_mps"] is not None:
         candidates.append(SpeedCandidate(f"camera:{winner.source}", result["speed_cap_mps"], now_ns))
+        self.approach_caps.append((winner.source, result["speed_cap_mps"],
+                                   plan.decel_limit_mps2 if plan.hurried else self.decel_limit(winner.source)))
 
     self.approaches = {event_id: self.approaches[event_id] for event_id in active_ids}
     if not eligible:
@@ -195,6 +250,13 @@ class CameraShadow:
 
   def decel_limit(self, source: str) -> float:
     return self.estimated_distance_sources.get(source, self.decel_limit_mps2)
+
+  def approach_decel(self, source: str, speed_mps: float) -> float:
+    """KOVA kova_camdecelfix_1207: the deceleration planned for this frame's approach of the source that gave this cap — the
+    largest when several of that source give it (or none does), decel_limit(source) without an approach."""
+    caps = [(cap, decel) for cap_source, cap, decel in self.approach_caps if cap_source == source]
+    decels = [decel for cap, decel in caps if cap == speed_mps] or [decel for _, decel in caps]
+    return max(decels, default=self.decel_limit(source))
 
   @staticmethod
   def _conflicts(winner: CameraInput, other: CameraInput, ego_mps: float) -> bool:

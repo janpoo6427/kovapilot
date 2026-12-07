@@ -23,6 +23,10 @@ MAX_MOTION_SAMPLE_GAP_NS = 250_000_000
 CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND = "camera", "bump", "road_limit"
 PROFILE_KEYS = {CAMERA_KIND: CAMERA_PROFILE_KEY, BUMP_KIND: SPEED_BUMP_PROFILE_KEY, ROAD_LIMIT_KIND: ROAD_LIMIT_PROFILE_KEY}
 ROAD_LIMIT_SOURCE = "road_limit"  # navigation/road_limit.py
+# KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A'): plannerd's speed cameras reach their limit at least this far before the
+# camera whatever the profile (CameraRuntime min_finish_m; road limits and speed bumps keep 0).
+# KOVA: 과속 카메라는 프로필과 상관없이 늦어도 카메라 100 m 앞에서 제한 속도(도로 제한·방지턱은 0 그대로).
+CAMERA_MIN_FINISH_M = 100.0
 BUMP_EVENT_PREFIX = "bump-"  # kova_navi_udp.EventTracker ids are kind-number
 
 
@@ -206,12 +210,15 @@ def camera_cruise_speed(sm, cruise_max_kph: float, cruise_unset_kph: float, kph_
 
 class CameraRuntime:
   def __init__(self, profile: int, *, decel_limit_mps2: float = PROFILE_ACCEL_MPS2, jerk_limit_mps3: float = PROFILE_JERK_MPS3,
-               response_time_s: float = 0.0, estimated_distance_sources: dict[str, float] | None = None, kind: str | None = None):
+               response_time_s: float = 0.0, estimated_distance_sources: dict[str, float] | None = None, kind: str | None = None,
+               min_finish_m: float = 0.0, max_decel_mps2: float | None = None):
     self.profile = profile
     # None follows every event (offline tools); plannerd gives each kind its own runtime.
     self.kind = kind
+    # KOVA kova_camdecelfix_1207: min_finish_m / max_decel_mps2 go to every approach (CameraShadow, 0 / None: as before).
     self.policy = CameraShadow(profile, decel_limit_mps2=decel_limit_mps2, jerk_limit_mps3=jerk_limit_mps3,
-                               response_time_s=response_time_s, estimated_distance_sources=estimated_distance_sources)
+                               response_time_s=response_time_s, estimated_distance_sources=estimated_distance_sources,
+                               min_finish_m=min_finish_m, max_decel_mps2=max_decel_mps2)
     self.saturated = False
     self.motion: deque[tuple[int, float, float]] = deque()
     # Deceleration the selected approach was planned with (None: no approach cap).
@@ -222,7 +229,8 @@ class CameraRuntime:
   def invalidate(self) -> None:
     self.policy = CameraShadow(self.profile, decel_limit_mps2=self.policy.decel_limit_mps2, jerk_limit_mps3=self.policy.jerk_limit_mps3,
                                response_time_s=self.policy.response_time_s,
-                               estimated_distance_sources=self.policy.estimated_distance_sources)
+                               estimated_distance_sources=self.policy.estimated_distance_sources,
+                               min_finish_m=self.policy.min_finish_m, max_decel_mps2=self.policy.max_decel_mps2)
     self.motion.clear()
     self.cap_decel_mps2 = None
     self.cap_recovery = False
@@ -297,6 +305,7 @@ class CameraRuntime:
       return None
     candidate, _, source = selected["source"].partition(":")
     if candidate == "camera":
-      self.cap_decel_mps2 = self.policy.decel_limit(source)
+      # KOVA kova_camdecelfix_1207: the deceleration that approach was planned with (a hurried one plans more than its source's)
+      self.cap_decel_mps2 = self.policy.approach_decel(source, selected["speed_mps"])
     self.cap_recovery = candidate == "camera_recovery"
     return selected["speed_mps"]
