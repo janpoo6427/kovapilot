@@ -20,6 +20,12 @@ reused (the automatic lane change drops a result older than 0.8 s). OpenCV comes
 LANE_INTERVAL_S: it does not exit (no start / crash loop) and rule R then never holds. The manager starts it only onroad
 with the setting 1 or 2, after the onroad start-up has settled (system/manager/lane_camera_startup.py), in a fresh
 interpreter (PythonProcess spawn=True, carrot).
+
+kova_cpuopt_1207 (janpoo 2026-12-07 10:17:31 '1. A 2. A 3. A 4. A'): the same model, frame preparation and candidate
+selection, but the model itself runs on onnxruntime (lane_onnxruntime.py: one thread, no spinning, sequential - carrot's
+signal colour model) every ORT_INTERVAL_S (0.65 s, the interval the device had with OpenCV), and OpenCV then only resizes
+the frame (ORT_CV2_THREADS). When onnxruntime does not load or its session does not start, the OpenCV DNN path above runs
+exactly as before (CV2_THREADS, LANE_INTERVAL_S); which path runs is logged once at start (cloudlog).
 """
 import time
 from pathlib import Path
@@ -27,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.kovapilot.vision.lane_camera import COUNT_MAX, LINE_NONE, DashedCounter
+from openpilot.kovapilot.vision.lane_onnxruntime import load_onnxruntime, ort_engine
 from openpilot.kovapilot.vision.opencv_wheel import DEVICE_ROOT, WHEEL_PATH, WHEEL_SHA256, load_opencv
 
 LANE_INTERVAL_S = 0.40  # carrot lane_interval_seconds (OnnxLaneIntervalMs 400)
@@ -34,6 +41,12 @@ CAMERA_POLL_S = 0.005  # carrot CAMERA_POLL_INTERVAL_SECONDS
 CAMERA_RETRY_S = 1.0  # carrot: road camera unavailable or an error, try again after 1 s
 CORES = [0, 1, 2, 3]  # carrot create_server set_core_affinity
 CV2_THREADS = 2  # carrot create_server cv2.setNumThreads(2)
+# KOVA kova_cpuopt_1207 (janpoo 12/07 10:17:31, 1단계): the model on onnxruntime with one thread every ORT_INTERVAL_S, the
+# interval the device had with OpenCV (one result took 0.64 s: rlog 12/07 7e9-14/17 and 7e6-17/19, results 0.64-0.65 s
+# apart); OpenCV then only resizes. Without onnxruntime the OpenCV path keeps CV2_THREADS and LANE_INTERVAL_S.
+# KOVA: onnxruntime 1스레드·0.65초 간격(지금 콤마 실제 간격), 못 뜨면 OpenCV 그대로(2스레드·0.4초)
+ORT_INTERVAL_S = 0.65
+ORT_CV2_THREADS = 1
 
 
 def nv12_y_plane(data, width: int, height: int, stride: int) -> np.ndarray:
@@ -120,7 +133,9 @@ class _Log:
 
 
 def load_engine(wheel: Path = WHEEL_PATH, sha256: str = WHEEL_SHA256, root: Path = DEVICE_ROOT, model_path=None):
-  """(LaneInference, '') with OpenCV and the model loaded, or (None, error text)."""
+  """(LaneInference, '') with OpenCV and the model loaded, or (None, error text). kova_cpuopt_1207: the model runs on
+  onnxruntime when it loads and its session starts (engine.path 'onnxruntime'), else on OpenCV DNN as before (engine.path
+  'opencv', engine.ort_error why not onnxruntime)."""
   cv2, error = load_opencv(wheel, sha256, root)
   if cv2 is None:
     return None, error
@@ -128,12 +143,41 @@ def load_engine(wheel: Path = WHEEL_PATH, sha256: str = WHEEL_SHA256, root: Path
     cv2.setNumThreads(CV2_THREADS)
     from openpilot.kovapilot.vision import lane_inference
     lane_inference.cv2 = cv2  # the wheel's cv2 also when lane_inference was imported before it (it imports cv2 or None)
-    engine = lane_inference.LaneInference(Path(model_path) if model_path is not None else lane_inference.DEFAULT_LANE_MODEL_PATH)
+    model = Path(model_path) if model_path is not None else lane_inference.DEFAULT_LANE_MODEL_PATH
+    # KOVA kova_cpuopt_1207: onnxruntime first (its wheel next to OpenCV under root); when it does not load or its session
+    # does not start, OpenCV DNN below exactly as before
+    # KOVA: onnxruntime 먼저, 못 불러오거나 세션을 못 만들면 아래 OpenCV 길 그대로
+    ort, ort_error = load_onnxruntime(root=root)
+    if ort is not None:
+      try:
+        engine = ort_engine(ort, model)
+        cv2.setNumThreads(ORT_CV2_THREADS)  # before OpenCV started any worker thread: it only resizes now
+        engine.path, engine.ort_error = "onnxruntime", ""
+        return engine, ""
+      except Exception as e:
+        ort_error = f"session: {type(e).__name__}: {e}"
+    engine = lane_inference.LaneInference(model)
     if not engine.load():
       return None, f"model: {engine.error}"
+    engine.path, engine.ort_error = "opencv", ort_error
     return engine, ""
   except Exception as e:
     return None, f"{type(e).__name__}: {e}"
+
+
+def engine_interval(engine) -> float:
+  """KOVA kova_cpuopt_1207: ORT_INTERVAL_S on onnxruntime, LANE_INTERVAL_S (as before) on OpenCV."""
+  return ORT_INTERVAL_S if getattr(engine, "path", "") == "onnxruntime" else LANE_INTERVAL_S
+
+
+def record_engine(engine) -> None:
+  """KOVA kova_cpuopt_1207: which path the model runs on, once at start (cloudlog; no new message field or setting)."""
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.event("kovalaned engine", path=getattr(engine, "path", ""), ort_error=getattr(engine, "ort_error", ""),
+                   interval_s=engine_interval(engine))
+  except Exception:
+    pass
 
 
 def rest(pm, sleep=time.sleep, steps: int | None = None) -> None:
@@ -146,9 +190,9 @@ def rest(pm, sleep=time.sleep, steps: int | None = None) -> None:
 
 
 def camera_loop(pm, engine, client_factory, log: _Log, clock=time.monotonic, sleep=time.sleep,
-                steps: int | None = None) -> None:
-  """carrot run_road_camera (steps: loop turns, tests)."""
-  camera = LaneLineCamera(engine)
+                steps: int | None = None, interval_s: float = LANE_INTERVAL_S) -> None:
+  """carrot run_road_camera (steps: loop turns, tests). kova_cpuopt_1207: interval_s (engine_interval)."""
+  camera = LaneLineCamera(engine, interval_s)
   client = None
   n = 0
   while steps is None or n < steps:
@@ -207,7 +251,8 @@ def main(pm=None, client_factory=road_camera_client, wheel: Path = WHEEL_PATH, s
     log.once(error)
     rest(pm, sleep=sleep, steps=steps)
     return
-  camera_loop(pm, engine, client_factory, log, clock=clock, sleep=sleep, steps=steps)
+  record_engine(engine)
+  camera_loop(pm, engine, client_factory, log, clock=clock, sleep=sleep, steps=steps, interval_s=engine_interval(engine))
 
 
 if __name__ == "__main__":
