@@ -35,6 +35,21 @@ manager starts or stops `kovalaned` within about a second (`process_config.lane_
 once a second) and modeld reads the setting every second (`AutoLaneChange.poll_setting`).
 
 ## The process kovalaned / 프로세스 (`openpilot/kovapilot/vision/laned.py`)
+**Now (kova_lanecam_1207, janpoo 2026-12-07 21:30:36 '7.A 8.A 9.A'; the lines after this list are the first version):**
+- It infers only while the automatic lane change waits at the navigation outermost-lane block of the blinker side
+  (`modelV2.meta.kovaAutoLaneChange` `edgeLane`: Automatic, engaged, that blinker, 30 km/h and more) or rule R holds there
+  (`kovaLaneCameraRelease` `released` / `wouldRelease`). Otherwise it only publishes `valid=false` every 0.65 s, and R
+  counts anew when inference starts (about 2 s to R after the block starts, see below). No `modelV2` for 0.5 s: no
+  inference. With `1` (record only) `kovaLaneLine` therefore has results only at those blocks.
+- The model runs on OpenCV DNN alone with one thread, a result every 0.65 s (onnxruntime is not loaded; measured on the
+  comma 12/07 21:39: one inference on big core 6 took 428.6 ms with OpenCV, 563.7 ms with onnxruntime).
+- At every inference start its threads go to big core 6 at nice 19; when core 6 cannot be taken they stay on cores 0-3
+  (logged once) and the next inference start tries core 6 again. The start record `kovalaned engine` shows the path,
+  threads, interval, cores, fallback cores and nice.
+
+내비 끝 차로 쪽으로 자동 차선 변경이 차단돼 기다릴 때(시속 30 km 넘음)만 큰 코어 6번에서 가장 낮은 우선순위로 0.65초마다 본다(OpenCV 1스레드). 그 밖에는
+계산하지 않고 valid=false 만 보내며, 차단이 시작된 뒤 점선 3번을 다시 센다(약 2초).
+
 carrot `selfdrive/carrot/xiaoge/v_asm_server.py` `run_road_camera` / `create_server` (2c380c9b), same timing, cores and
 threads:
 
