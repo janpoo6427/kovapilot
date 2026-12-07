@@ -11,19 +11,54 @@ import time
 
 import openpilot.cereal.messaging as messaging
 from opendbc.can import native as can_native
+from opendbc.can.parser import CANParser
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.pandad import can_capnp_to_list
 
 RADAR_CORE = 4
+NO_TRAVERSAL_LIMIT = 2**64 - 1
+_FRAME_FIELDS = None  # (address, dat, src) schema fields of a CAN frame, as selfdrive/pandad/pandad_api_impl.py
 
 
 def radar_in_card(CP) -> bool:
   """card decodes the radar itself (as before) only for a passive car."""
   return bool(CP.passive)
+
+
+def radar_buses(RI) -> frozenset[int] | None:
+  """KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): the buses the CAN parsers of this RadarInterface read (made in its
+  __init__), None without one. CANParser.update skips every frame of another bus (opendbc can/parser.py update_python and
+  can_native_pyx.pyx update: `if src != bus: continue`), so the frames of those buses alone give it the same values.
+  KOVA: 레이더 파서가 읽는 버스(이 차 두 개). 다른 버스 프레임은 파서가 어차피 건너뜀."""
+  buses = frozenset(int(p.bus) for p in getattr(RI, "__dict__", {}).values() if isinstance(p, CANParser))
+  return buses or None
+
+
+def can_list_on_buses(strings, buses) -> list:
+  """KOVA kova_cpuopt4_1207: can_capnp_to_list (selfdrive/pandad) with only the frames whose src is in buses. Every packet
+  stays with its logMonoTime (the parsers keep their times from them), and each frame is the same (address, dat, src).
+  KOVA: 레이더가 읽는 버스 프레임만 푼다(카드와 같은 전부 풀기를 한 번 더 하던 것의 대부분이 없어짐), 패킷·시각은 그대로."""
+  global _FRAME_FIELDS
+  result = []
+  for s in strings:
+    with log.Event.from_bytes(s, traversal_limit_in_words=NO_TRAVERSAL_LIMIT) as event:
+      frames = event.can
+      if _FRAME_FIELDS is None and len(frames) > 0:
+        fields = frames[0].schema.fields
+        _FRAME_FIELDS = (fields['address'], fields['dat'], fields['src'])
+      if _FRAME_FIELDS is not None:
+        addr_f, dat_f, src_f = _FRAME_FIELDS
+        frame_list = [(f._get_by_field(addr_f), f._get_by_field(dat_f), src) for f in frames
+                      if (src := f._get_by_field(src_f)) in buses]
+      else:
+        frame_list = []
+      result.append((event.logMonoTime, frame_list))
+  return result
 
 
 def publish_radar_tracks(pm: messaging.PubMaster, RD) -> None:
@@ -39,10 +74,13 @@ class RadarTracks:
     self.RI = RI if RI is not None else interfaces[CP.carFingerprint].RadarInterface(CP)
     self.can_sock = can_sock if can_sock is not None else messaging.sub_sock('can', timeout=20)
     self.pm = pm if pm is not None else messaging.PubMaster(['radarTracks'])
+    # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): only the frames of the radar parsers' buses are decoded (radar_buses);
+    # without a parser (no radar) the whole list as before
+    self.buses = radar_buses(self.RI)
 
   def step(self):
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
-    RD = self.RI.update(can_capnp_to_list(can_strs))
+    RD = self.RI.update(can_capnp_to_list(can_strs) if self.buses is None else can_list_on_buses(can_strs, self.buses))
     if RD is not None:
       publish_radar_tracks(self.pm, RD)
     return RD
