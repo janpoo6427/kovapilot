@@ -301,8 +301,8 @@ class LongitudinalPlanner:
       self.speed_cap_recovery = False
 
     # KOVA: free road raise (kovapilot/longitudinal/free_accel.py, janpoo 2026-12-02): with no lead and the model only holding
-    # its speed, lift the model candidate towards the set speed after 3 s (without navigation guidance 5 s, half and gently,
-    # janpoo 2026-12-02 12:37; the guidance is held 1 s and a change moves at most 0.15 m/s^2 per second, 12:51);
+    # its speed, lift the model candidate towards the set speed after 3 s, the same with or without navigation guidance
+    # (kova_accelup_push_1207, janpoo 2026-12-07 decision 5 = A: nav_known is passed on but does not change the raise);
     # any hold reason keeps the model value at once.
     # The cruise candidate stays in the minimum, so the car never goes over the set speed.
     # KOVA kova_limitsync2_1203 (janpoo 12/03 23:45 '1. 넣자'): a recovery ramp back to the set speed (after a road limit,

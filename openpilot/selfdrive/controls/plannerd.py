@@ -181,7 +181,7 @@ def main():
         else:
           curve.invalidate()
       turn_ahead_m = turn_ahead.distance(now_ns, sm['carState'].vEgo) if turn_ahead is not None else None
-      # navigation guidance within 1 s (free_accel.guidance_known); without it the raise waits longer and climbs gently
+      # navigation guidance within 1 s (free_accel.guidance_known); the raise is the same without it since 12/07 (decision 5 = A)
       nav_known = turn_ahead.known(now_ns) if turn_ahead is not None else False
       longitudinal_planner.update(sm, camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,
                                   curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,

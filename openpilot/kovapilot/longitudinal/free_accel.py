@@ -15,16 +15,12 @@ state (off / waiting / raising) over one set of hold reasons; any reason keeps t
             janpoo 12/03 23:45), which stays in the planner minimum as the upper limit;
   turn      the next navigation turn is within 12 s at the current speed;
   slow      under 3 m/s or standing (the launch profile drives the start).
-With navigation guidance (guidance_known) and no reason for more than 3 s the raise starts at the cruise jerk limit of
-0.6 m/s^3. Without guidance (janpoo 12:37, answer 1: the raise must not feel like a sudden push) the turn reason cannot
-see the junctions ahead, so the raise waits 5 s, climbs at half the acceleration (levels 1-4 0.5 / 0.35 / 0.275 / 0.225
-m/s^2 since kova_accelup_1207, before 0.4 / 0.25 / 0.15 / 0.15), grows from
-the model value over 2 s at least and never faster than 0.15 m/s^3, and fades out over the last 5 km/h to the set
-speed. The hold reasons still stop it at once in both cases.
-The guidance is held (janpoo 12:51 plan kova_cruisefix3_1202): a guidance that goes missing counts as gone only after
-more than NAV_LOST_HOLD_S (one late kovaNavigation frame leaves the raise as it is), and when the held guidance changes
-while raising (gone after the hold, or back) the raise acceleration moves to the new one at NAV_SWITCH_RATE at most,
-never past what is left to the set speed. The hold reasons are not held: they stop the raise at once as before.
+With no reason for more than 3 s the raise starts at the cruise jerk limit of 0.6 m/s^3 and settles on the set speed, the
+same with or without navigation guidance (kova_accelup_push_1207, janpoo 2026-12-07 14:01:23 decision 5 = A: the
+acceleration of a driving personality does not depend on the navigation). The guidance (guidance_known) only gives the
+turn reason, the next navigation turn within 12 s; without guidance there is no turn reason. From 12/02 (janpoo 12:37 and
+12:51) the raise without guidance waited 5 s, climbed at half the acceleration and at most 0.15 m/s^3 and faded out over
+the last 5 km/h, and a guidance change was held 1 s and moved at 0.15 m/s^2 per second; that is gone.
 The cruise states (engage, standby, SET) are not touched: this only changes one acceleration candidate.
 """
 from enum import IntEnum
@@ -38,8 +34,10 @@ from openpilot.kovapilot.longitudinal.shadow import MAX_INPUT_AGE_NS
 Personality = log.LongitudinalPersonality
 # m/s^2 by driving personality, levels 1-4 (kova_accelup_1207, janpoo 2026-12-07 11:58:11 'raise the acceleration of every
 # driving personality a little; even level 4 is too slow to reach the target speed', answer 1 A): 1.0 / 0.7 / 0.55 / 0.45
-# (before 0.8 / 0.5 / 0.3 / 0.3, janpoo 2026-12-02 11:12 A); unknown: standard
-# KOVA: 빈 길 올림(내비 안내 있음) 1~4칸 1.0 / 0.7 / 0.55 / 0.45 m/s²(12/07 kova_accelup_1207, 전 0.8 / 0.5 / 0.3 / 0.3), 안내 없으면 그 절반.
+# (before 0.8 / 0.5 / 0.3 / 0.3, janpoo 2026-12-02 11:12 A); unknown: standard. The same with or without navigation
+# guidance (kova_accelup_push_1207, janpoo 2026-12-07 14:01:23 decision 5 = A; before, half of it without guidance).
+# KOVA: 빈 길 올림 1~4칸 1.0 / 0.7 / 0.55 / 0.45 m/s²(12/07 kova_accelup_1207, 전 0.8 / 0.5 / 0.3 / 0.3), 내비 안내와 관계없이 같음
+# (12/07 정할 것 5 = A, 전엔 안내 없으면 그 절반).
 RAISE_ACCEL = {Personality.aggressive: 1.0, Personality.standard: 0.7, Personality.relaxed: 0.55, Personality.moreRelaxed: 0.45}
 RAISE_ACCEL_DEFAULT = 0.7
 RAISE_JERK = 0.6  # m/s^3, the lowest cruise jerk (longitudinal_planner.J_CRUISE_VALS)
@@ -49,26 +47,11 @@ PLAN_TIME_S = 6.0
 PLAN_DROP_MPS = 3.0 / 3.6
 WAIT_S = 3.0
 TURN_TIME_S = 12.0  # janpoo 11:17 A: 40 km/h about 130 m, 80 km/h about 270 m
-# Without navigation guidance (janpoo 12:37, plan kova_cruiseplan2_1202 answer 1 and replay (c)): half the acceleration
-# (kova_accelup_1207: half of RAISE_ACCEL above, 0.5 / 0.35 / 0.275 / 0.225; before 0.4 / 0.25 / 0.15 / 0.15)
-NO_NAV_RAISE_ACCEL = {Personality.aggressive: 0.5, Personality.standard: 0.35, Personality.relaxed: 0.275,
-                      Personality.moreRelaxed: 0.225}
-NO_NAV_RAISE_ACCEL_DEFAULT = 0.35
-NO_NAV_WAIT_S = 5.0
-NO_NAV_JERK = 0.15  # m/s^3 at most while the raise grows
-NO_NAV_RAMP_S = 2.0  # the raise acceleration is reached in this time at least
-NO_NAV_FADE_MPS = 5.0 / 3.6  # within 5 km/h of the set speed the raise fades out linearly
-NAV_LOST_HOLD_S = 1.0  # a missing guidance counts as gone only after more than this
-NAV_SWITCH_RATE = 0.15  # m/s^2 per second: the raise acceleration moves at most this when the held guidance changes
 
 
 def raise_accel(personality) -> float:
   # the selfdriveState field reads as a capnp enum: compare, do not hash
   return next((accel for level, accel in RAISE_ACCEL.items() if personality == level), RAISE_ACCEL_DEFAULT)
-
-
-def no_nav_raise_accel(personality) -> float:
-  return next((accel for level, accel in NO_NAV_RAISE_ACCEL.items() if personality == level), NO_NAV_RAISE_ACCEL_DEFAULT)
 
 
 class RaiseState(IntEnum):
@@ -124,9 +107,6 @@ def guidance_known(navigation) -> bool:
 class FreeRoadRaise:
   def __init__(self, dt: float):
     self.dt = dt
-    # the held guidance (not cleared by reset: it follows the navigation, not the raise)
-    self.nav_known = False
-    self.nav_lost_frames = 0
     self.reset()
 
   def reset(self) -> None:
@@ -134,24 +114,12 @@ class FreeRoadRaise:
     self.wait_s = 0.0
     self.a_raise: float | None = None
     self.reasons: tuple[str, ...] = ("off",)
-    self.raise_nav: bool | None = None  # the held guidance of the last raising frame
-    self.cap: float | None = None  # the raise acceleration target of the last raising frame
-    self.switching = False  # moving the target to the other guidance at NAV_SWITCH_RATE
-
-  def hold_nav(self, nav_known: bool) -> bool:
-    """Guidance back counts at once; guidance missing counts as gone after more than NAV_LOST_HOLD_S."""
-    if nav_known:
-      self.nav_known, self.nav_lost_frames = True, 0
-    elif self.nav_known:
-      self.nav_lost_frames += 1
-      if self.nav_lost_frames * self.dt > NAV_LOST_HOLD_S + 1e-9:
-        self.nav_known, self.nav_lost_frames = False, 0
-    return self.nav_known
 
   def update(self, *, enabled: bool, reasons: tuple[str, ...], a_e2e: float, v_ego: float, v_cruise: float,
              personality, nav_known: bool = False) -> float:
-    """The model candidate: a_e2e, or lifted towards the set speed while raising."""
-    nav_known = self.hold_nav(nav_known)
+    """The model candidate: a_e2e, or lifted towards the set speed while raising. nav_known (the navigation guidance from
+    plannerd) does not change the raise since kova_accelup_push_1207 (janpoo 2026-12-07 decision 5 = A); it stays for the
+    callers, and the guidance acts only through the turn hold reason."""
     if not enabled or reasons:
       self.reset()
       self.reasons = reasons if enabled else ("off",)
@@ -161,38 +129,17 @@ class FreeRoadRaise:
       self.state, self.wait_s = RaiseState.waiting, 0.0
     elif self.state == RaiseState.waiting:
       self.wait_s += self.dt
-      if self.wait_s > (WAIT_S if nav_known else NO_NAV_WAIT_S):
+      if self.wait_s > WAIT_S:
         self.state = RaiseState.raising
     if self.state != RaiseState.raising:
       return a_e2e
     left = v_cruise - v_ego if isfinite(v_cruise) and isfinite(v_ego) else 0.0
-    accel = no_nav_raise_accel(personality)
-    if nav_known:
-      target = min(raise_accel(personality), left / SETTLE_TIME_S)
-      step = RAISE_JERK * self.dt
-    else:
-      target = min(accel, accel * left / NO_NAV_FADE_MPS, left / SETTLE_TIME_S)
-      step = min(NO_NAV_JERK, accel / NO_NAV_RAMP_S) * self.dt
-    if self.a_raise is not None and self.cap is not None and self.raise_nav is not None and nav_known != self.raise_nav:
-      self.switching = True
-    self.raise_nav = nav_known
-    reached = True
-    if self.switching:
-      # the held guidance changed while raising: no step in the raise acceleration (both ways), still settling on the set
-      # speed at once; done once the raise is on the new target
-      moved = min(max(target, self.cap - NAV_SWITCH_RATE * self.dt), self.cap + NAV_SWITCH_RATE * self.dt)
-      reached = moved == target
-      target = min(moved, left / SETTLE_TIME_S)
-      step = min(step, NAV_SWITCH_RATE * self.dt)
+    target = min(raise_accel(personality), left / SETTLE_TIME_S)
     if target <= 0.0:
       self.a_raise = None  # on or over the set speed: the model value as before
-      self.cap, self.switching = None, False
       return a_e2e
-    self.cap = target
     prev = self.a_raise if self.a_raise is not None else a_e2e
-    self.a_raise = min(target, prev + step)
-    if self.switching and reached and self.a_raise >= target:
-      self.switching = False
+    self.a_raise = min(target, prev + RAISE_JERK * self.dt)
     return max(a_e2e, self.a_raise)
 
 
