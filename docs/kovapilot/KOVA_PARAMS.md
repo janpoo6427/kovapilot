@@ -166,6 +166,12 @@ Outermost lane (janpoo 2026-11-30): an automatic start (lane change mode 2) does
 
 저속 가운데 맞춤(기본 켬): 시속 30 밑에서 차가 머무는 치우침을 배워 그만큼 가운데로(최대 30 cm, 가운데를 넘어서는 안 옮김), 배우는 빠르기 처음 60초 → 배운 만큼 느려져 600초까지(sr 학습처럼, janpoo 12/06 01:14 B), 차·모델마다 저장(모델·차가 바뀌면 0부터), 시속 30부터는 0, 끄면 모든 속도에서 지금과 바이트가 같음. 차량 미검증.
 
+## Trailer mode
+
+`steering.trailer_mode` defaults to `0` (off). Save `1` while parked and start a new driving session to enable it. On supported Hyundai CAN-FD angle-steering profiles it prevents new assisted lane changes after trailer attachment has been received. Attachment continues to block new requests if the signal stops. Once disconnection is confirmed, release both turn signals before requesting a new lane change. An already-started lane change follows its existing completion and abort rules. Lane centering follows its existing activation and safety conditions.
+
+트레일러 모드의 기본값은 `0`(끔)입니다. 주차 상태에서 `1`을 저장하면 다음 주행부터 적용됩니다. 지원되는 현대·기아 CAN-FD 각도 조향 차량에서 트레일러 연결을 확인하면 새 차선 변경 보조를 제한합니다. 연결을 확인한 뒤 신호가 끊겨도 제한은 유지됩니다. 분리가 확인되면 양쪽 방향지시등을 끈 뒤 새 요청을 할 수 있습니다. 이미 시작한 차선 변경에는 기존 완료·중단 조건을 적용합니다. 차로 유지에는 기존 조향 활성 조건과 안전 검사가 적용됩니다.
+
 ## Driving personality weights
 
 There is no separate setting for these. They follow `LongitudinalPersonality` (the comma Driving Personality, the distance button levels 1-4: aggressive, standard, relaxed, moreRelaxed); the table is `openpilot/kovapilot/config/personality_weights.py`, and standard is the behaviour before the weights existed (except the launch below, which janpoo set for every level).

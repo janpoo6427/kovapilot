@@ -35,6 +35,7 @@ KEY_TEXT = {
                                 "openpilot/kovapilot/lateral/auto_lane_change.py"},
   "steering.lane_camera_nav_edge": {"openpilot/kovapilot/vision/lane_camera.py"},
   "steering.lane_change_one_touch_hold": {"openpilot/kovapilot/lateral/auto_lane_change.py"},
+  "steering.trailer_mode": {"openpilot/kovapilot/lateral/auto_lane_change.py"},
   "steering.auto_blinker": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py",
                             "openpilot/kovapilot/navigation/nav_blinker.py"},
   "engagement.auto_cruise": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py"},
@@ -91,7 +92,7 @@ class FakeParams(Backend):
 
 # ---- T1 one key once ---------------------------------------------------------------------------------------------
 def test_t1_keys_are_unique_and_written_only_where_they_were():
-  assert len(KEYS) == len(set(KEYS)) == 26
+  assert len(KEYS) == len(set(KEYS)) == 27
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -135,7 +136,7 @@ def _readers():
   from openpilot.kovapilot.display.brightness import load_display_brightness
   from openpilot.kovapilot.display.screen_mode import load_screen_mode
   from openpilot.kovapilot.lateral.auto_lane_change import read_lane_change_mode
-  from openpilot.kovapilot.lateral.auto_lane_change import read_one_touch_hold
+  from openpilot.kovapilot.lateral.auto_lane_change import read_one_touch_hold, read_trailer_mode
   from openpilot.kovapilot.lateral.lane_centering import read_setting as read_lane_centering
   from openpilot.kovapilot.lateral.lane_centering import read_low_setting as read_lane_centering_low
   from openpilot.kovapilot.longitudinal.lane_change_speed import read_lane_change_speed
@@ -172,6 +173,7 @@ def _readers():
     "steering.lane_change_mode": read_lane_change_mode,
     "steering.lane_camera_nav_edge": read_lane_camera_mode,
     "steering.lane_change_one_touch_hold": read_one_touch_hold,
+    "steering.trailer_mode": read_trailer_mode,
     "steering.auto_blinker": read_auto_blinker,
     "engagement.auto_cruise": read_auto_cruise,
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),

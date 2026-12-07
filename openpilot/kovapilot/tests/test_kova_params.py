@@ -88,6 +88,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
     "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
     "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
+    "steering.trailer_mode": 0,
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -151,6 +152,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
       "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
       "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
+      "steering.trailer_mode": 0,
     },
   }
   assert backend.put_calls[0][2] is True
@@ -282,14 +284,16 @@ def test_janpoo_comma_settings_need_no_write():
   # store gets these keys once, nothing else
   # kova_lclowflag_1205 added steering.lane_centering_low (default 1), kova_lcfix_1206 steering.lane_change_one_touch_hold (0)
   new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
-              "steering.lane_camera_nav_edge", "steering.lane_centering_low", "steering.lane_change_one_touch_hold"}
+              "steering.lane_camera_nav_edge", "steering.lane_centering_low", "steering.lane_change_one_touch_hold",
+              "steering.trailer_mode"}
   assert set(values) | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == 1
   assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
                                     "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0,
-                                    "steering.lane_centering_low": 1, "steering.lane_change_one_touch_hold": 0}
+                                    "steering.lane_centering_low": 1, "steering.lane_change_one_touch_hold": 0,
+                                    "steering.trailer_mode": 0}
   writes = len(backend.put_calls)
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == writes

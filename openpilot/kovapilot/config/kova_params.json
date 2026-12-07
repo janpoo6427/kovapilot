@@ -392,6 +392,28 @@
       "availability": "available"
     },
     {
+      "key": "steering.trailer_mode",
+      "statusTitle": {"ko": "트레일러 모드", "en": "Trailer mode"},
+      "offValue": 0,
+      "groupId": "steering",
+      "order": 113,
+      "type": "enum",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "트레일러 모드", "en": "Trailer mode"},
+      "description": {
+        "ko": "지원되는 현대·기아 CAN-FD 각도 조향 차량에서 트레일러 연결이 감지되면 새 차선 변경 보조를 제한합니다. 연결 확인 후 신호가 끊겨도 분리가 확인될 때까지 제한합니다. 차량이 이미 시작한 차선 변경에는 기존 제어 조건을 적용합니다. 주행 시작 시 적용됩니다.",
+        "en": "On supported Hyundai and Kia CAN-FD angle-steering vehicles, a detected trailer prevents new assisted lane changes. The restriction stays in effect if the signal stops after attachment until disconnection is confirmed. An already-started maneuver follows the existing controls. Applies when driving starts."
+      },
+      "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
+      "savePolicy": "parked",
+      "availability": "available"
+    },
+    {
       "key": "steering.lane_camera_nav_edge",
       "statusTitle": {"ko": "차선 카메라", "en": "Lane camera"},
       "offValue": 0,

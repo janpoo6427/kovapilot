@@ -219,6 +219,7 @@ from openpilot.kovapilot.vision.lane_camera import MODE_OFF as LANE_CAMERA_OFF, 
 from openpilot.kovapilot.vision.lane_camera import dashed_on_side, lane_camera_counts, read_lane_camera_mode
 
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
+TRAILER_MODE_KEY = "steering.trailer_mode"
 MODE_OFF, MODE_NUDGE, MODE_AUTO = 0, 1, 2
 MODE_DEFAULT = MODE_NUDGE  # the catalog default, also when the store cannot be read
 AutoState = log.KovaAutoLaneChange
@@ -471,6 +472,15 @@ def read_lane_change_mode(params) -> int:
     return value if type(value) is int and value in (MODE_OFF, MODE_NUDGE, MODE_AUTO) else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT
+
+
+def read_trailer_mode(params) -> bool:
+  from openpilot.kovapilot.config.kova_params_cache import kova_values
+
+  try:
+    return kova_values(params).get(TRAILER_MODE_KEY, 0) == 1
+  except Exception:
+    return False
 
 
 def read_one_touch_hold(params) -> int:
@@ -1100,6 +1110,8 @@ class AutoLaneChange:
     if mode is None and enabled is not None:
       mode = MODE_AUTO if enabled else MODE_NUDGE
     self.params = params
+    self.trailer_mode = params is not None and read_trailer_mode(params)
+    self.trailer_blocked = False
     self.supported = auto_lane_change_supported(CP)
     self.fixed = mode
     if mode is not None:
@@ -1248,6 +1260,9 @@ class AutoLaneChange:
     self.blindspot.clear_time = blindspot_clear_time(self.radar.available)
 
     one_blinker = CS.leftBlinker != CS.rightBlinker
+    # A held signal cannot start a maneuver on disconnection or a cruise re-engagement.
+    trailer_attached = self.trailer_mode and str(getattr(CS, "trailerState", "unknown")) in ("connected", "staleConnected")
+    self.trailer_blocked = trailer_attached or (self.trailer_blocked and (CS.leftBlinker or CS.rightBlinker))
     direction = (LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right) if one_blinker else LaneChangeDirection.none
     new_blinker = one_blinker and direction != self.blinker_dir  # the turn signal on again (kova_lcsettle_1204)
     if not one_blinker or direction != self.blinker_dir:
@@ -1335,6 +1350,10 @@ class AutoLaneChange:
     presses = list(self.stalk_frames)
     for side in (0, 1):
       self.stalk_frames[side] = self.stalk_frames[side] + 1 if stalks[side] else 0
+    if self.trailer_blocked:
+      if self.hold_dir != LaneChangeDirection.none:
+        self.end_hold("trailer")
+      return
     if self.hold_dir != LaneChangeDirection.none:
       self.hold_frames += 1
       why = self.hold_stop_reason(CS, lane_change_state, direction, fresh, stalks)
@@ -1442,9 +1461,8 @@ class AutoLaneChange:
 
   # ---- DesireHelper hooks
   def lane_change_disabled(self) -> bool:
-    """0 off or the cruise MAIN off: DesireHelper does not start the stock lane change, the car keeps its lane. One state for
-    the lane change and the cluster icon (lane_display.lane_change_available)."""
-    return self.mode == MODE_OFF or not self.main_on
+    """Shared admission guard for DesireHelper and lane-change availability."""
+    return self.mode == MODE_OFF or not self.main_on or self.trailer_blocked
 
   def judged(self) -> bool:
     """1 and 2 on cars with a blind-spot monitor: every start, the nudge included, needs side_lane_clear."""
