@@ -47,7 +47,7 @@ RENAMED_KEYS = {
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
 # personality (kovapilot/config/personality_weights.py).
-RETIRED_KEYS = frozenset({"cruise.lead_restart_response", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
+RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting
 # with "storage" is kept outside the KovaParams store (a stock Params key the gateway reads and writes: openpilot

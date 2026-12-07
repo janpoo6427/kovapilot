@@ -269,6 +269,19 @@ def test_stored_values_keep_only_catalog_keys():
   assert set(backend.value["values"]) == catalog_keys
 
 
+@pytest.mark.parametrize("old_value", [0, 1])
+def test_removed_trailer_toggle_does_not_invalidate_saved_settings(old_value):
+  backend = MemoryBackend({"schemaVersion": 1, "revision": 4, "values": {
+    "steering.trailer_mode": old_value, "steering.lane_change_mode": 2,
+  }})
+  store = KovaParamsStore(backend)
+  assert "steering.trailer_mode" not in store.values()
+  store.initialize_storage()
+  assert "steering.trailer_mode" not in backend.value["values"]
+  assert backend.value["values"]["steering.lane_change_mode"] == 2
+  assert backend.value["revision"] == 4
+
+
 def test_janpoo_comma_settings_need_no_write():
   # janpoo comma /data/params/d/KovaParams read 2026-11-30 07:09 (revision 31, the 18 catalog keys, no old key)
   values = {"steering.always_on": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
