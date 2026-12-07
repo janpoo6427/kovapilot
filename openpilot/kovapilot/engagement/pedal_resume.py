@@ -16,9 +16,15 @@ signal on at the start the automatic lane change judges that signal as if it had
 (kovapilot/lateral/auto_lane_change.py, 20:47).
 carrot's tap start (press shorter than 0.4 s) is covered by the press and the release. The accelerator never starts
 when it disengages (DisengageOnAccelerator).
-carrot waits 20 s after entering Drive; here the start waits only for comma to be ready after ignition (the end of
-the "Getting Ready" alert, bridges/auto_engage_runtime.py CommaStartUp; janpoo 11/30 09:01 "D 넣고 20초 지나기 전은
-준비중 메시지가 끝날 때부터는 켜지는것으로"). Drive is still needed.
+Like carrot (selfdrive/car/cruise.py autoCruiseControl_cancel_timer), nothing starts by itself in the first
+DRIVE_AUTO_START_WAIT_NS (20 s) in Drive (janpoo 12/07 19:13 A, kova_drive20s_1207: cruise came on too early in parking
+lots): any gear other than Drive (P, R, N, unknown) fills the wait again, also right after ignition, so every shift R/N
+to D waits 20 s again (DriveStartWait, kept by bridges/auto_engage_runtime.py for this and the first start). The end of
+the wait is no start moment: the next pedal moment after it starts as before. The driver's SET, RES and MAIN are not
+held back. The wait for comma to be ready after ignition (the end of "Getting Ready", CommaStartUp) stays: both must
+have passed. Before (janpoo 11/30 09:01 "D 넣고 20초 지나기 전은 준비중 메시지가 끝날 때부터는 켜지는것으로")
+only the comma ready wait applied. Drive is still needed.
+KOVA: D 넣고 20초 동안은 페달로 안 켜짐(R·N·P 거치면 다시 20초), 버튼은 됨 — janpoo 12/07 19:13 A(11/30 09:01 결정 바꿈).
 Starts that carrot makes without a driver pedal moment (forward collision distance, desired speed, traffic light) are not
 made here. carrot's soft hold is (kova_hillhold_fix_1201, janpoo 12/01 decision 1 A): standing in Drive with the brake
 held longer than SOFT_HOLD_BRAKE_NS, the brake release starts cruise standing still also without a close lead or with the
@@ -36,6 +42,9 @@ LOW_SPEED_STEERING_ANGLE_DEG = 20.0   # carrot brake release below AutoGasTokSpe
 LOW_SPEED_LEAD_DISTANCE_M = 20.0      # carrot "Cruise on (lead car)"
 AUTHORITY_WAIT_NS = 500_000_000       # wait for panda controlsAllowed after the release
 SOFT_HOLD_BRAKE_NS = 600_000_000      # carrot soft hold: stood in Drive with the brake held longer than 0.6 s
+# carrot autoCruiseControl_cancel_timer = 20 * 100 frames (selfdrive/car/cruise.py, 2c380c9be): no automatic start in the
+# first 20 s in Drive (janpoo 12/07 19:13 A, kova_drive20s_1207)
+DRIVE_AUTO_START_WAIT_NS = 20_000_000_000
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,24 @@ class PedalResumeInputs:
   authority: bool                 # panda controls allowed
   entry_ok: bool                  # no NO_ENTRY and the existing entry checks pass
   comma_ready: bool = True        # comma is ready after ignition (the runtime passes CommaStartUp.ready)
+  drive_wait: bool = False        # in the first 20 s in Drive (the runtime passes DriveStartWait, janpoo 12/07 19:13 A)
+
+
+class DriveStartWait:
+  """carrot autoCruiseControl_cancel_timer (janpoo 12/07 19:13 A): full while the gear is not Drive (P, R, N, unknown;
+  also from the start), counting down only in Drive. update() returns True while the automatic starts wait.
+  KOVA: D가 아니면 20초를 가득 채우고 D에서만 줌(carrot 꼴), 남아 있는 동안 자동으로 안 켬."""
+
+  def __init__(self):
+    self.drive_since: int | None = None
+
+  def update(self, *, in_drive: bool, now_ns: int) -> bool:
+    if not in_drive:
+      self.drive_since = None
+      return True
+    if self.drive_since is None:
+      self.drive_since = now_ns
+    return now_ns - self.drive_since < DRIVE_AUTO_START_WAIT_NS
 
 
 def steering_blocks(steering_angle_deg: float) -> bool:
@@ -97,7 +124,8 @@ class PedalResume:
     standing = int(i.v_ego_cluster * 3.6 + 0.5) == 0
     soft_hold = (brake_released and self.brake_stand_since is not None and
                  i.now_ns - self.brake_stand_since > SOFT_HOLD_BRAKE_NS)
-    if i.brake_pressed and i.driving and standing:
+    # carrot counts the soft hold only once its 20 s Drive wait is over (soft_hold_available, cancel timer 0)
+    if i.brake_pressed and i.driving and standing and not i.drive_wait:
       if self.brake_stand_since is None:
         self.brake_stand_since = i.now_ns
     else:
@@ -133,7 +161,7 @@ class PedalResume:
     return True
 
   def _blocked(self, i: PedalResumeInputs) -> bool:
-    return (not i.driving or not i.comma_ready or not i.cruise_available or self.cancel_state or i.hold or
+    return (not i.driving or i.drive_wait or not i.comma_ready or not i.cruise_available or self.cancel_state or i.hold or
             steering_blocks(i.steering_angle_deg) or i.now_ns < self.blocked_until)
 
   @staticmethod

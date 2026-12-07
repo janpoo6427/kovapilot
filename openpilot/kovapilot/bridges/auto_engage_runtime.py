@@ -9,8 +9,8 @@ from openpilot.kovapilot.config.parked_setting import fresh_message, stopped_in_
 from openpilot.kovapilot.config.setting_conditions import openpilot_auto_engage_capable
 from openpilot.kovapilot.engagement.auto_engage import READY_NS, AutoEngage, AutoEngageInputs
 from openpilot.kovapilot.engagement.main_cruise import MainCruiseInputs, MainCruiseStart
-from openpilot.kovapilot.engagement.pedal_resume import (PedalResume, PedalResumeInputs, accelerator_start_allowed,
-                                                         steering_blocks)
+from openpilot.kovapilot.engagement.pedal_resume import (DriveStartWait, PedalResume, PedalResumeInputs,
+                                                         accelerator_start_allowed, steering_blocks)
 from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_enabled
 from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_flag
 from opendbc.car.hyundai.stock_hda_sync import driver_main_off_supported
@@ -236,6 +236,11 @@ class AutoEngageRuntime:
     self.automatic_request = False
     # the reads of the current step (StepReads)
     self.reads: StepReads | None = None
+    # KOVA kova_drive20s_1207 (janpoo 12/07 19:13 A, carrot autoCruiseControl_cancel_timer): the first 20 s in Drive, for
+    # pedal resume and the first start alike (one timer); the driver's SET, RES and MAIN are not held back
+    # KOVA: D 넣고 20초 동안 페달 자동 켜짐 안 함(두 길 한 타이머), 운전자 버튼은 그대로.
+    self.drive_start_wait = DriveStartWait()
+    self.drive_wait = True
 
   @property
   def resumes_on_pedal(self) -> bool:
@@ -279,6 +284,8 @@ class AutoEngageRuntime:
   def update(self, cs, sm, events, *, initialized: bool, enabled: bool, now_ns: int, lateral_engaged: bool = False) -> bool:
     self.preparing = False
     self.automatic_request = False
+    # every step, before anything can return: the gear alone (carrot: CS.gearShifter != drive fills the timer)
+    self.drive_wait = self.drive_start_wait.update(in_drive=cs.gearShifter == car.CarState.GearShifter.drive, now_ns=now_ns)
     device = sm["deviceState"]
     if (not sm.valid["deviceState"] or not sm.alive["deviceState"] or
         not 0 <= now_ns - sm.logMonoTime["deviceState"] <= 1_500_000_000 or
@@ -339,8 +346,8 @@ class AutoEngageRuntime:
       set_resume_released=any(button.type in SET_RESUME_BUTTONS and not button.pressed for button in cs.buttonEvents),
       lead_distance=reads.lead_distance(), disengage_on_accelerator=self.disengage_on_accelerator,
       authority=authority, entry_ok=entry_ok,
-      # instead of carrot's 20 s after Drive: from the end of "Getting Ready" on (janpoo 11/30 09:01)
-      comma_ready=self.startup.ready,
+      # after the end of "Getting Ready" (janpoo 11/30 09:01) and after the first 20 s in Drive (janpoo 12/07 19:13 A)
+      comma_ready=self.startup.ready, drive_wait=self.drive_wait,
     ))
 
   def _update_main(self, cs, sm, events, initialized: bool, enabled: bool, now_ns: int) -> bool:
@@ -420,7 +427,7 @@ class AutoEngageRuntime:
       accelerator_start_ok=accelerator_start_allowed(v_ego=cs.vEgo, v_ego_cluster=cs.vEgoCluster,
                                                      lead_distance=reads.lead_distance(),
                                                      blinker=cs.leftBlinker or cs.rightBlinker),
-      steering_ok=not steering_blocks(cs.steeringAngleDeg),
+      steering_ok=not steering_blocks(cs.steeringAngleDeg), drive_wait=self.drive_wait,
     ))
     status = (("manualRequired", "manualRequired") if hard_stop else
               self.policy.statuses(enabled=enabled, lateral_active=fresh and controls.latActive, longitudinal_active=fresh and controls.longActive))

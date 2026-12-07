@@ -10,7 +10,12 @@ about 14 s after ignition), the start is made the moment the system becomes read
 without waiting for the release (janpoo 11/30 07:52, decision 1); panda keeps allowing controls while the
 accelerator is held. The accelerator release is a start moment too, like pedal resume (janpoo 11/30 07:52,
 decision 2), so a press that missed its start (not ready, entry blocked in its window) starts at the release.
-The 20 s wait after Drive of pedal resume does not apply to this first start.
+The first 20 s in Drive of pedal resume apply to this first start too (janpoo 12/07 19:13 A, kova_drive20s_1207, like
+carrot's autoCruiseControl_cancel_timer: drive_wait from pedal_resume.DriveStartWait): a press, a press held when the
+system becomes ready, or a release in that time does not start, and a press made in it does not start at the end of the
+wait while still held; the next release or press after it starts. It does not use the start up (used). Before (janpoo
+11/30 09:01) the 20 s did not apply to the first start.
+KOVA: D 넣고 20초 안 페달은 첨 출발도 안 켬(잠기지도 않음), 20초 뒤 다음 뗌·누름에 켬.
 
 The first start uses pedal resume's conditions (janpoo 11/30 09:01 "앞차, 깜빡이, 핸들조건은 첫 출발에도 적용하자"):
 at the start moment (press, ready while held, release) a lead too close for the speed starts only when stopped
@@ -29,8 +34,8 @@ this session, ends the previous departure, also when it engaged or its engagemen
 cruise off on purpose (or a restarted process) stays locked until the car stands still in Park.
 
 Driver monitoring is not an input (janpoo 11/28 00:23); the driver steering does not block the start, a large wheel
-angle does (above). The system conditions must hold for 1 s before the start in any gear, so a press right after
-shifting into Drive starts.
+angle does (above). The system conditions must hold for 1 s before the start in any gear, so a press right after the
+20 s in Drive starts.
 """
 
 from dataclasses import dataclass
@@ -62,6 +67,7 @@ class AutoEngageInputs:
   enabled: bool = False
   accelerator_start_ok: bool = True   # pedal_resume.accelerator_start_allowed (lead, not the turn signal) at this moment
   steering_ok: bool = True            # not pedal_resume.steering_blocks (wheel angle) at this moment
+  drive_wait: bool = False            # in the first 20 s in Drive (pedal_resume.DriveStartWait, janpoo 12/07 19:13 A)
 
 
 class AutoEngage:
@@ -111,6 +117,11 @@ class AutoEngage:
     elif self.park_observed and gas_press:
       self.driver_departed = True
 
+    if inputs.drive_wait:
+      # the first 20 s in Drive (janpoo 12/07 19:13 A): a pedal held now is spent, also before the system is ready (no
+      # start at the end of the wait or when the system becomes ready while it stays held; its release starts)
+      self.hold_tried = True
+
     # the system conditions count in any gear: shifting P, R, N, D does not restart the 1 s
     if not inputs.ready:
       self.ready_since = None
@@ -118,6 +129,9 @@ class AutoEngage:
       return False
     if self.ready_since is None:
       self.ready_since = inputs.now_ns
+    if inputs.drive_wait:
+      self.pending_until = None
+      return False
     if not inputs.driving or not self.park_observed:
       self.pending_until = None
       return False
