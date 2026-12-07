@@ -122,7 +122,7 @@ the camera state or a driver press there (janpoo 11/29, option (a); `STANDBY_IN_
 start). In Drive it presses SET (CRUISE_BUTTONS SET_DECEL, the current
 speed) towards the camera like a driver press (3 copies 20 ms apart, panda holds back the driver frames in between), and
 MAIN first while the camera cruise MAIN (SCC_CONTROL MainMode_ACC) is off, like carrot (carrot presses RES_ACCEL and never
-MAIN). A start is made in Drive at the accelerator press, and as carrot at its release; while the pedal stays pressed it
+MAIN). As for openpilot longitudinal, nothing is pressed for a start in the first 20 s in Drive (kova_drive20s_1207, janpoo 2026-12-07 19:33 3 = A, `DRIVE_START_WAIT_S`; every shift P/R/N to D waits again, the Park standby is not held back). A start is made in Drive at the accelerator press, and as carrot at its release; while the pedal stays pressed it
 waits for the carrot conditions: no brake, brake hold or parking brake, a lead or above 10 km/h, the wheel below 70
 degrees, no turn signal. One MAIN and one SET at most per start, a new press 1 s after the last, nothing for 1 s after a
 driver cruise button. CANCEL, or MAIN pressed by the driver while the camera MAIN is on, locks it until SET or RES, the

@@ -127,6 +127,7 @@ def test_blocks(block):
 def test_not_in_drive_and_not_before_comma_is_ready():
   # Intent changed (janpoo 11/30 09:01 "D 넣고 20초 지나기 전은 준비중 메시지가 끝날 때부터는 켜지는것으로"): before,
   # nothing started for 20 s after entering Drive; now right after Drive once comma is ready, never before it.
+  # (janpoo 12/07 19:13 A: the 20 s in Drive is back as the runtime's drive_wait input, test_drive_start_wait_1207.py)
   driver = Driver(driving=False)
   assert not driver.brake_tap()
   assert not driver.gas_release(frames=20)
@@ -142,6 +143,7 @@ def test_not_in_drive_and_not_before_comma_is_ready():
 
 
 def test_right_after_entering_drive_once_comma_is_ready():
+  # this unit without drive_wait; since janpoo 12/07 19:13 A the runtime adds the 20 s in Drive (test_drive_start_wait_1207.py)
   driver = Driver(driving=False)
   driver.values["driving"] = True
   driver.step()

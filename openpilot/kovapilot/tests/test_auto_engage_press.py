@@ -10,11 +10,18 @@ from openpilot.selfdrive.selfdrived.state import State
 GAS = log.OnroadEvent.EventName.gasPressedOverride
 
 
-def _drive(runtime, *, speed=15.0, steps=11):
+def _drive(runtime, *, speed=15.0, steps=11, ready_after_wait=False):
   assert not runtime.step()
   runtime.cs.gearShifter = "drive"
   runtime.cs.standstill = False
   runtime.cs.vEgo = speed
+  # KOVA kova_drive20s_1207: the 20 s wait in Drive first (janpoo 12/07 19:33 1 = A); ready_after_wait: the system
+  # conditions (cruise available) come only at its end, counted from one step like the Park step before
+  runtime.cs.cruiseState.available = not ready_after_wait
+  runtime.wait_in_drive()
+  if ready_after_wait:
+    runtime.cs.cruiseState.available = True
+    runtime.step()
   for _ in range(steps):
     assert not runtime.step()
 
@@ -94,7 +101,7 @@ def test_entry_conditions_must_be_stable_before_the_start(monkeypatch, tmp_path)
   # KOVA 11/30 (janpoo 07:52, decision 1): a press before the system conditions are stable for 1 s starts the moment
   # they are, with the pedal still held (was: not before the next press)
   runtime = _runtime(monkeypatch, tmp_path)
-  _drive(runtime, steps=4)
+  _drive(runtime, steps=4, ready_after_wait=True)
   runtime.cs.gasPressed = True
   for _ in range(5):
     assert not runtime.step(GAS)

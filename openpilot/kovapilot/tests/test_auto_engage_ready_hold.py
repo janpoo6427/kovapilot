@@ -1,7 +1,7 @@
 """Automatic cruise first start while comma is still starting up (janpoo 11/30 07:52).
 
 Decision 1: a press before the system is ready starts the moment it is, with the pedal still held.
-Decision 2: the accelerator release starts too, like pedal resume (no 20 s wait after Drive for this first start).
+Decision 2: the accelerator release starts too, like pedal resume (since janpoo 12/07 19:13 A after the 20 s in Drive).
 While the waiting start cannot come because comma is still starting up after ignition (selfdrived not initialized,
 panda safety not set, services the start needs not fresh yet, plus the 1 s the start needs), the status is "preparing"
 and selfdrived shows commaPreparing: small, no sound, gone once the start-up is over or openpilot engages. Since
@@ -31,6 +31,7 @@ def _ignition_in_drive(runtime, *, booting_steps=30):
   runtime.sd.initialized = False
   assert not runtime.step()
   runtime.cs.gearShifter = "drive"
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207: the 20 s wait in Drive, still starting up (janpoo 12/07 19:33 1 = A)
   for _ in range(booting_steps):
     assert not runtime.step()
   return panda
@@ -104,11 +105,12 @@ def test_held_pedal_without_authority_starts_at_the_release(monkeypatch, tmp_pat
 
 
 def test_release_start_soon_after_drive_needs_no_twenty_seconds(monkeypatch, tmp_path):
-  # the first start at the release 2 s after Drive (pedal resume waits 20 s after Drive)
+  # the first start at the release 2 s after the 20 s wait in Drive (janpoo 12/07 19:13 A; was: 2 s after Drive)
   runtime = _runtime(monkeypatch, tmp_path)
   panda = runtime.sd.sm["pandaStates"][0]
   assert not runtime.step()
   runtime.cs.gearShifter = "drive"
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207 (janpoo 12/07 19:33 1 = A)
   for _ in range(11):
     assert not runtime.step()
   panda.controlsAllowed = False
@@ -129,6 +131,7 @@ def test_release_start_keeps_the_entry_blocks(monkeypatch, tmp_path):
     panda = runtime.sd.sm["pandaStates"][0]
     assert not runtime.step()
     runtime.cs.gearShifter = "drive"
+    runtime.wait_in_drive()  # KOVA kova_drive20s_1207 (janpoo 12/07 19:33 1 = A)
     for _ in range(11):
       assert not runtime.step()
     panda.controlsAllowed = False

@@ -13,6 +13,7 @@ from opendbc.car.structs import car
 
 from openpilot.cereal import log
 from openpilot.kovapilot.bridges.auto_engage_runtime import QUIET_ENGAGE_ALERT_TYPES, without_engage_sound
+from openpilot.kovapilot.tests.test_auto_engage import DRIVE_WAIT_STEPS
 from openpilot.kovapilot.tests.test_auto_engage_brake_sound import Drive
 from openpilot.kovapilot.tests.test_main_cruise import IONIQ9_FLAGS
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS, Alert, AlertSize, AlertStatus, AudibleAlert, Priority, VisualAlert
@@ -68,6 +69,8 @@ def test_first_automatic_start_plays_no_engage_sound(monkeypatch, tmp_path):
   d.cs.gearShifter = "drive"
   d.cs.standstill = False
   d.cs.vEgo = d.cs.vEgoCluster = 15.0
+  for _ in range(DRIVE_WAIT_STEPS):  # KOVA kova_drive20s_1207: the 20 s wait in Drive (janpoo 12/07 19:33 1 = A)
+    d.step()
   for _ in range(11):
     assert not d.step()
   d.cs.gasPressed = True

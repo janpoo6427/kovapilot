@@ -7,7 +7,7 @@
   state as with the accelerator. A wheel angle of 70 degrees or more blocks it (janpoo 11/30 09:01, pedal resume's
   condition; test_first_start_pedal_conditions.py).
 - The system conditions only need to hold for 1 s before the press, in any gear after Park, so a press right
-  after shifting into Drive (79e: P, R, N, D at 23.5 s, press at 24.1 s) starts.
+  after the 20 s wait in Drive starts (janpoo 12/07 19:13 A; before: right after Drive, 79e: D at 23.5 s, press 24.1 s).
 """
 import pytest
 
@@ -103,7 +103,7 @@ def test_starts_while_the_driver_steers(monkeypatch, tmp_path, angle):
 
 
 def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
-  # 79e: Park after ignition, then P, R, N, D and the press 0.6 s after Drive
+  # 79e: Park after ignition, then P, R, N, D and the press 0.6 s after Drive (since 12/07 19:13 A: after the 20 s)
   runtime = _runtime(monkeypatch, tmp_path)
   for _ in range(12):
     assert not runtime.step()
@@ -111,6 +111,7 @@ def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
     runtime.cs.gearShifter = gear
     for _ in range(2):
       assert not runtime.step()
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207 (janpoo 12/07 19:33 1 = A)
   runtime.cs.gasPressed = True
   assert runtime.step(GAS)
 
@@ -122,6 +123,7 @@ def test_system_conditions_still_need_one_second_before_the_start(monkeypatch, t
   for _ in range(12):
     assert not runtime.step()
   runtime.cs.gearShifter = "drive"
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207: the 20 s wait in Drive, still not ready (janpoo 12/07 19:33 1 = A)
   runtime.cs.cruiseState.available = True
   for _ in range(5):
     assert not runtime.step()

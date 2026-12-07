@@ -113,6 +113,7 @@ def test_pedal_resume_after_an_engagement_in_this_drive():
 def test_pedal_resume_no_20_s_wait_after_drive():
   # Intent changed (janpoo 11/30 09:01): before, a brake release 0.5 s after Drive without an engagement did not
   # resume (20 s wait); now it does once comma is ready, and it still does not while comma is getting ready.
+  # (janpoo 12/07 19:13 A: the 20 s in Drive is back as the runtime's drive_wait input, test_drive_start_wait_1207.py)
   d = Driver()
   d.step(driving=False)
   d.step()

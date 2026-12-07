@@ -8,6 +8,7 @@ from openpilot.cereal import log
 from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime
 from openpilot.kovapilot.config import auto_engage_settings
 from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
+from openpilot.kovapilot.engagement.pedal_resume import DRIVE_AUTO_START_WAIT_NS
 from openpilot.selfdrive.selfdrived import selfdrived
 from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.selfdrive.selfdrived.state import StateMachine
@@ -15,6 +16,9 @@ from openpilot.selfdrive.selfdrived.state import StateMachine
 
 class Inputs(dict):
   pass
+
+
+DRIVE_WAIT_STEPS = DRIVE_AUTO_START_WAIT_NS // 100_000_000  # KOVA kova_drive20s_1207: 20 s of 0.1 s steps
 
 
 def _runtime(monkeypatch, tmp_path, *, requested=True, stock=False):
@@ -66,6 +70,11 @@ class SelfdriveStep:
     self.sd.step()
     return self.sd.enabled
 
+  def wait_in_drive(self):
+    # KOVA kova_drive20s_1207: the 20 s wait in Drive before a pedal start (janpoo 12/07 19:13 A, 19:33 1 = A)
+    for _ in range(DRIVE_WAIT_STEPS):
+      self.step()
+
   def depart(self, *, speed=15.0, press=True):
     # The automatic start is made at the accelerator press (janpoo 11/27 22:28): Park, Drive with the entry
     # conditions stable for 1 s, then the next step() is the press.
@@ -73,6 +82,7 @@ class SelfdriveStep:
     self.cs.gearShifter = "drive"
     self.cs.standstill = False
     self.cs.vEgo = speed
+    self.wait_in_drive()
     for _ in range(11):
       assert not self.step()
     self.cs.gasPressed = press

@@ -24,6 +24,7 @@ def _stop_in_drive(runtime, *, brake_steps=20):
   runtime.cs.gearShifter = "drive"
   runtime.cs.brakePressed = True
   assert not runtime.step(EN.pedalPressed)
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207: the 20 s wait in Drive on the brake (janpoo 12/07 19:33 1 = A)
   for _ in range(brake_steps):
     assert not runtime.step()
   runtime.cs.brakePressed = False
@@ -92,6 +93,7 @@ def test_drive_without_park_in_this_session_does_not_start(monkeypatch, tmp_path
   for _ in range(5):
     assert not runtime.step()
   runtime.cs.gearShifter = "drive"
+  runtime.wait_in_drive()  # KOVA kova_drive20s_1207 (janpoo 12/07 19:33 1 = A)
   for _ in range(12):
     assert not runtime.step()
   runtime.cs.gasPressed = True
