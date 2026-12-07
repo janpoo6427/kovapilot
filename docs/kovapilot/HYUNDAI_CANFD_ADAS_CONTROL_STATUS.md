@@ -70,3 +70,11 @@ The MacBook workspace currently has no local full route for the initial vehicle 
 - parked/offroad device validation and subsequent closed-area approval
 
 The successful local build and tests do not authorize device installation, panda flashing, sendcan, or vehicle actuation.
+
+## CAN: radar rewired to the camera bus (Kia Sorento UM, kova_sorentolongimpl_1207)
+
+- janpoo 2026-12-07 12:59:21 / 14:04:50 '1. A 2. A 3. A' / 15:11:13 '나'. Only CAN cars comma keeps from longitudinal (`UNSUPPORTED_LONGITUDINAL`, not `LEGACY`) whose radar AEB comes in FCA11 (`USE_FCA`); the selection is by flags and messages, never by the car name.
+- kovapilot checks the wiring at every start (`kovapilot/vehicle/radar_scc_check.py`): in the first 10 s after panda took the car safety mode, SCC11/SCC12 at least 40 Hz on bus 2 and under 1 Hz on bus 0 with FCA11 at least 40 Hz on bus 2 = rewired, the reverse = stock, anything else keeps the kept result (`KovaRadarSccCheck`).
+- From the next start a rewired car takes comma's camera SCC path (opendbc `hyundai/radar_scc_moved.py`: `CAMERA_SCC`, panda safety param 8, stock FCA11/FCA12 forwarded, no radar disable) and offers openpilot longitudinal; the existing setting turns it on. No panda change: the automatic cruise stays unsupported on CAN until the first logs of a rewired car (KovaLink shows it).
+- With openpilot longitudinal, SCC11 or FCA11 on bus 2 missing for more than 0.5 s is a cruise fault (accFaulted). The first drive after the rewiring is with longitudinal off, to check the logs. Not verified on a car.
+- CAN 차 레이더를 카메라 버스로 옮긴 쏘렌토: 시동마다 10초 확인 → 다음 시동부터 카메라 SCC 길 + openpilot 종방향 내놓음(켜기는 기존 설정), 레이더 신호가 0.5초 넘게 없으면 크루즈 고장, 판다 고침 0, 자동 크루즈는 첫 기록 뒤. 차량 미검증.

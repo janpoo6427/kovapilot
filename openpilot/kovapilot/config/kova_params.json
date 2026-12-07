@@ -75,7 +75,7 @@
       "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"},
       "guide": {"ko": "'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기", "en": "turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"},
       "restartGuide": {"ko": "다시 시동하기('openpilot 종방향 제어'는 저장됨)", "en": "start the car again ('openpilot longitudinal control' is saved)"},
-      "unsupportedReason": {"ko": "openpilot 종방향 제어를 지원하지 않는 차 또는 배포판", "en": "the car or release does not support openpilot longitudinal control"}
+      "unsupportedReason": {"ko": "openpilot 종방향 제어를 지원하지 않는 차 또는 배포판(레이더를 카메라 쪽으로 옮긴 차는 개조가 확인되면 다음 시동부터)", "en": "the car or release does not support openpilot longitudinal control (a car with its radar moved to the camera side: from the start after the rewiring is confirmed)"}
     },
     {
       "id": "openpilotCruiseSpeedOwner",

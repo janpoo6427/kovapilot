@@ -80,6 +80,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // what modeld loaded and runs, for the KovaLink vehicle info (kovapilot/vehicle/model_provenance.py)
     {"KovaModelProvenance", {CLEAR_ON_MANAGER_START, JSON}},
     {"KovaParams", {PERSISTENT, JSON}},
+    // KOVA kova_sorentolongimpl_1207: the radar rewiring check result (radar on bus 2 or not), kept until a check finds the
+    // other (kovapilot/vehicle/radar_scc_check.py); card passes 'moved' to get_car at the next start
+    {"KovaRadarSccCheck", {PERSISTENT, JSON}},
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},
     {"LastGPSPosition", {PERSISTENT, BYTES}},

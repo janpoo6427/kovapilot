@@ -26,6 +26,7 @@ from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
 from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
+from openpilot.kovapilot.vehicle.radar_scc_check import RadarSccCheck, radar_scc_check_supported, read_radar_scc_moved
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
@@ -90,6 +91,9 @@ class Car:
   _inputs_valid_step: tuple | None = None
   _inputs_valid_cs = None
   _inputs_valid = False
+  # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start (radar_scc_check.py); a Car made without __init__
+  # has none
+  radar_scc_check: RadarSccCheck | None = None
 
   def __init__(self, CI=None, RI=None, decode_radar: bool | None = None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
@@ -131,7 +135,11 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
-      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params)
+      # KOVA kova_sorentolongimpl_1207 (janpoo 12/07 14:04:50, 15:11:13): the radar rewiring an earlier start's check found
+      # (radar_scc_check.py); the Hyundai interface takes it only on the cars it is for (opendbc hyundai/radar_scc_moved.py)
+      # KOVA: 앞 시동의 확인값(레이더가 버스 2)을 get_car에 넘김, 그 차가 아니면 인터페이스가 안 씀.
+      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
+                        kova_radar_scc_moved=read_radar_scc_moved(self.params))
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 
@@ -175,6 +183,8 @@ class Car:
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
+    # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)
+    self.radar_scc_check = RadarSccCheck(self.CP, self.params) if radar_scc_check_supported(self.CP) else None
 
     if self.CP.secOcRequired:
       # Copy user key if available
@@ -253,6 +263,11 @@ class Car:
     RD: structs.RadarDataT | None = self.RI.update(can_list) if self.decode_radar else None
 
     self.sm.update(0)
+
+    # KOVA kova_sorentolongimpl_1207: the radar rewiring check counts this step's frames until it decided or its 10 s after
+    # panda took the car safety mode are over; then card drops it. KOVA: 레이더 개조 확인(시동마다 처음 10초만).
+    if self.radar_scc_check is not None and self.radar_scc_check.update(can_list, self.sm['pandaStates']):
+      self.radar_scc_check = None
 
     can_rcv_valid = len(can_strs) > 0
 
