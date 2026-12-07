@@ -25,8 +25,11 @@ kova_cpuopt_1207 (janpoo 2026-12-07 10:17:31 '1. A 2. A 3. A 4. A'): the same mo
 selection, but the model itself runs on onnxruntime (lane_onnxruntime.py: one thread, no spinning, sequential - carrot's
 signal colour model) every ORT_INTERVAL_S (0.65 s, the interval the device had with OpenCV), and OpenCV then only resizes
 the frame (ORT_CV2_THREADS). When onnxruntime does not load or its session does not start, the OpenCV DNN path above runs
-exactly as before (CV2_THREADS, LANE_INTERVAL_S); which path runs is logged once at start (cloudlog).
+exactly as before (CV2_THREADS, LANE_INTERVAL_S); which path runs is logged once at start (cloudlog). Every thread runs at
+nice LANE_NICE on CORES, set before any worker thread starts.
 """
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -47,6 +50,9 @@ CV2_THREADS = 2  # carrot create_server cv2.setNumThreads(2)
 # KOVA: onnxruntime 1스레드·0.65초 간격(지금 콤마 실제 간격), 못 뜨면 OpenCV 그대로(2스레드·0.4초)
 ORT_INTERVAL_S = 0.65
 ORT_CV2_THREADS = 1
+# KOVA kova_cpuopt_1207 (2단계 A): every thread at nice 19 on CORES (carrot's signal colour model), before any worker thread
+# KOVA: 모든 스레드 nice 19, 작은 코어 0~3 그대로
+LANE_NICE = 19
 
 
 def nv12_y_plane(data, width: int, height: int, stride: int) -> np.ndarray:
@@ -236,12 +242,36 @@ def set_cores() -> None:
     pass
 
 
+def set_low_priority() -> None:
+  """KOVA kova_cpuopt_1207 (2단계 A): every thread there is now at nice LANE_NICE on CORES (carrot signal_color_shadow.py
+  configure_worker_scheduling: the spawn launcher may have started some; Linux nice and affinity are per thread and a new
+  thread takes its creator's), so the threads OpenCV and onnxruntime start later have them too. SCHED_OTHER stays. On the
+  device only, as set_core_affinity (a PC run keeps its priority)."""
+  try:
+    from openpilot.common import realtime
+    if sys.platform != "linux" or realtime.PC:
+      return
+    for task in Path("/proc/self/task").iterdir():
+      tid = int(task.name)
+      try:
+        os.setpriority(os.PRIO_PROCESS, tid, LANE_NICE)
+      except OSError:  # that thread has ended
+        pass
+      try:
+        os.sched_setaffinity(tid, CORES)
+      except OSError:  # that thread has ended, or the cores are not there
+        pass
+  except Exception:
+    pass
+
+
 def main(pm=None, client_factory=road_camera_client, wheel: Path = WHEEL_PATH, sha256: str = WHEEL_SHA256,
          root: Path = DEVICE_ROOT, model_path=None, log=None, steps: int | None = None, sleep=None, clock=None) -> None:
   """kovalaned (the arguments are for tests and the worker smoke run; the manager calls main() without any)."""
   sleep = time.sleep if sleep is None else sleep
   clock = time.monotonic if clock is None else clock
   set_cores()  # before OpenCV makes its worker threads (carrot create_server)
+  set_low_priority()  # KOVA kova_cpuopt_1207: nice 19 before any worker thread / KOVA: 계산 스레드 만들기 전에 nice 19
   if pm is None:
     import openpilot.cereal.messaging as messaging
     pm = messaging.PubMaster(["kovaLaneLine"])
