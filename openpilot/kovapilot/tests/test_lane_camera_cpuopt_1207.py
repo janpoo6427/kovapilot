@@ -199,7 +199,9 @@ def test_which_path_is_logged_once_at_start(monkeypatch):
   engine.path, engine.ort_error = "opencv", "ImportError: x"
   monkeypatch.setattr(laned, "load_engine", lambda *a: (engine, ""))
   laned.main(pm=FakePM(), client_factory=no_camera, steps=3, sleep=lambda s: None)
-  assert events == [("kovalaned engine", {"path": "opencv", "ort_error": "ImportError: x", "interval_s": 0.4})]
+  # KOVA janpoo 2026-12-07 21:30:36 '8.A' + 22:34:30 'A' (kova_lanecam_1207): the start record also shows threads, cores and when it infers
+  assert events == [("kovalaned engine", {"path": "opencv", "ort_error": "ImportError: x", "interval_s": 0.4, "threads": None,
+                                          "cores": [6], "fallback_cores": [0, 1, 2, 3], "nice": 19, "infer": "nav_edge"})]
 
 
 def test_ort_net_gives_the_same_result_as_the_cv2_net():
@@ -408,8 +410,8 @@ def cpu_list(text):
 
 
 def test_every_thread_nice_19_on_the_little_cores_in_its_own_process():
-  if not os.sched_getaffinity(0) & {0, 1, 2, 3}:
-    pytest.skip("cores 0-3 not available here")
+  if not os.sched_getaffinity(0) & {0, 1, 2, 3} or (os.cpu_count() or 0) < 7:
+    pytest.skip("cores 0-3 and 6 not here")
   r = subprocess.run([sys.executable, "-c", CHILD], capture_output=True, text=True, timeout=120, cwd=REPO)
   assert r.returncode == 0, r.stderr[-2000:]
   out = json.loads(r.stdout.strip().splitlines()[-1])
@@ -418,7 +420,8 @@ def test_every_thread_nice_19_on_the_little_cores_in_its_own_process():
   assert {t["nice"] for t in tasks.values()} == {laned.LANE_NICE} == {19}
   assert {t["policy"] for t in tasks.values()} == {0}  # SCHED_OTHER stays
   cpus = {t["cpus"] for t in tasks.values()}
-  assert len(cpus) == 1 and cpu_list(cpus.pop()) <= set(laned.CORES) == {0, 1, 2, 3}
+  # KOVA janpoo 2026-12-07 21:30:36 '8.A' + 22:34:30 'A' (kova_lanecam_1207): after an inference start every thread is on big core 6
+  assert len(cpus) == 1 and cpu_list(cpus.pop()) <= set(laned.INFER_CORES) == {6}
 
 
 def test_priority_is_set_before_the_engine_and_kept_on_a_pc(monkeypatch):
