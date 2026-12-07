@@ -17,7 +17,8 @@ state (off / waiting / raising) over one set of hold reasons; any reason keeps t
   slow      under 3 m/s or standing (the launch profile drives the start).
 With navigation guidance (guidance_known) and no reason for more than 3 s the raise starts at the cruise jerk limit of
 0.6 m/s^3. Without guidance (janpoo 12:37, answer 1: the raise must not feel like a sudden push) the turn reason cannot
-see the junctions ahead, so the raise waits 5 s, climbs at half the acceleration (0.15 / 0.25 / 0.4 m/s^2), grows from
+see the junctions ahead, so the raise waits 5 s, climbs at half the acceleration (levels 1-4 0.5 / 0.35 / 0.275 / 0.225
+m/s^2 since kova_accelup_1207, before 0.4 / 0.25 / 0.15 / 0.15), grows from
 the model value over 2 s at least and never faster than 0.15 m/s^3, and fades out over the last 5 km/h to the set
 speed. The hold reasons still stop it at once in both cases.
 The guidance is held (janpoo 12:51 plan kova_cruisefix3_1202): a guidance that goes missing counts as gone only after
@@ -35,9 +36,12 @@ from openpilot.kovapilot.longitudinal.nav_turn import GUIDANCE_TIMEOUT_NS, turn_
 from openpilot.kovapilot.longitudinal.shadow import MAX_INPUT_AGE_NS
 
 Personality = log.LongitudinalPersonality
-# m/s^2 by driving personality (janpoo 11:12 A): relaxed 0.3, standard 0.5, aggressive 0.8; the fourth gap level as relaxed
-RAISE_ACCEL = {Personality.aggressive: 0.8, Personality.standard: 0.5, Personality.relaxed: 0.3, Personality.moreRelaxed: 0.3}
-RAISE_ACCEL_DEFAULT = 0.5
+# m/s^2 by driving personality, levels 1-4 (kova_accelup_1207, janpoo 2026-12-07 11:58:11 'raise the acceleration of every
+# driving personality a little; even level 4 is too slow to reach the target speed', answer 1 A): 1.0 / 0.7 / 0.55 / 0.45
+# (before 0.8 / 0.5 / 0.3 / 0.3, janpoo 2026-12-02 11:12 A); unknown: standard
+# KOVA: 빈 길 올림(내비 안내 있음) 1~4칸 1.0 / 0.7 / 0.55 / 0.45 m/s²(12/07 kova_accelup_1207, 전 0.8 / 0.5 / 0.3 / 0.3), 안내 없으면 그 절반.
+RAISE_ACCEL = {Personality.aggressive: 1.0, Personality.standard: 0.7, Personality.relaxed: 0.55, Personality.moreRelaxed: 0.45}
+RAISE_ACCEL_DEFAULT = 0.7
 RAISE_JERK = 0.6  # m/s^3, the lowest cruise jerk (longitudinal_planner.J_CRUISE_VALS)
 SETTLE_TIME_S = 2.0  # what is left to the set speed is removed in this time at most, so the raise fades out on the set speed
 MODEL_DECEL_MIN = -0.3  # m/s^2
@@ -46,9 +50,10 @@ PLAN_DROP_MPS = 3.0 / 3.6
 WAIT_S = 3.0
 TURN_TIME_S = 12.0  # janpoo 11:17 A: 40 km/h about 130 m, 80 km/h about 270 m
 # Without navigation guidance (janpoo 12:37, plan kova_cruiseplan2_1202 answer 1 and replay (c)): half the acceleration
-NO_NAV_RAISE_ACCEL = {Personality.aggressive: 0.4, Personality.standard: 0.25, Personality.relaxed: 0.15,
-                      Personality.moreRelaxed: 0.15}
-NO_NAV_RAISE_ACCEL_DEFAULT = 0.25
+# (kova_accelup_1207: half of RAISE_ACCEL above, 0.5 / 0.35 / 0.275 / 0.225; before 0.4 / 0.25 / 0.15 / 0.15)
+NO_NAV_RAISE_ACCEL = {Personality.aggressive: 0.5, Personality.standard: 0.35, Personality.relaxed: 0.275,
+                      Personality.moreRelaxed: 0.225}
+NO_NAV_RAISE_ACCEL_DEFAULT = 0.35
 NO_NAV_WAIT_S = 5.0
 NO_NAV_JERK = 0.15  # m/s^3 at most while the raise grows
 NO_NAV_RAMP_S = 2.0  # the raise acceleration is reached in this time at least

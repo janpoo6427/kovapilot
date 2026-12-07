@@ -50,18 +50,21 @@ TURN_PROFILE = {
 # differ only in the acceleration', 11:16:10 '1. A 2. A') no level waits: no start hold, no hold on a stopped lead's departure (it
 # never ended when the radar lost or replaced the leaving lead, logs 000007e6 / 000007e9 2026-12-07: only the driver started) and
 # no creep cap, so every level keeps the planner's own 0.1 m/s^2 stop line as levels 1 and 2 did; the rise and the cap stay.
+# Since kova_accelup_1207 (janpoo 2026-12-07 11:58:11 'raise the acceleration of every driving personality a little', answer
+# 1 A) the caps of levels 2-4 are 2.0 / 1.6 / 1.3 m/s^2 (were 1.8 / 1.4 / 1.1); the rises stay (2.0 / 1.3 / 0.8 m/s^3).
 # Leaving a turn keeps the values of before (TURN_PROFILE).
 # KOVA: 출발 표(정차에서 떠날 때만) — 12/07 kova_relaunch_1207 부터 1~4칸 모두 기다림 없이 바로 출발(대기 0·앞차 떠남 기다림 없음·굴러가기 전
-# 문턱 없음, 멈춤 줄은 플래너 0.1 m/s²), 칸별 차이는 오름·상한만: 1칸 제한 없음·2.0, 2칸 저크 2.0·상한 1.8, 3칸 1.3·1.4, 4칸 0.8·1.1.
+# 문턱 없음, 멈춤 줄은 플래너 0.1 m/s²), 칸별 차이는 오름·상한만: 1칸 제한 없음·2.0, 2칸 저크 2.0·상한 2.0, 3칸 1.3·1.6, 4칸 0.8·1.3
+# (상한은 12/07 kova_accelup_1207 에서 1.8·1.4·1.1 → 2.0·1.6·1.3).
 # 회전에서 나올 때는 이 표가 아니라 TURN_PROFILE(지금 값)을 쓴다.
 LAUNCH_PROFILE = {
   P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0,
                                turn=TURN_PROFILE[P.aggressive]),
-  P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=2.0, accel_cap=1.8,
+  P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=2.0, accel_cap=2.0,
                              turn=TURN_PROFILE[P.standard]),
-  P.relaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.3, accel_cap=1.4,
+  P.relaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.3, accel_cap=1.6,
                             turn=TURN_PROFILE[P.relaxed]),
-  P.moreRelaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=0.8, accel_cap=1.1,
+  P.moreRelaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=0.8, accel_cap=1.3,
                                 turn=TURN_PROFILE[P.moreRelaxed]),
 }
 
@@ -76,20 +79,22 @@ class CruiseAccelLimits(NamedTuple):
 # 따라 변화되지? 아니라면 변화될 수 있게 해줘. 추천 가속도는 너가 정해", kova_personaccel_1204): the limits the planner cruise candidate
 # towards carState.vCruise is clipped to (longitudinal_planner.get_cruise_accel a_min / a_max). Slowing down to a lower set speed
 # (a cruise button, road limit sync 2, a downhill that runs over it) at most 0.8 / 0.5 / 0.4 / 0.3 m/s^2. Accelerating at most
-# ACCEL_MAX on levels 1 and 2; levels 3 and 4 go on with their launch caps (1.4, 1.1 m/s^2) past 40 km/h, eased linearly to
-# 0.9 / 0.7 m/s^2 by 80 km/h (raised with the launch caps by kova_launchaccel_1205, janpoo 2026-12-05 16:14 '2. A'; were 1.2 to
-# 0.8 and 0.9 to 0.6). Standard is A_CRUISE_MIN and ACCEL_MAX, exactly as before. The cruise candidate is in the planner
+# ACCEL_MAX on levels 1 and 2; levels 3 and 4 go on with their launch caps (1.6, 1.3 m/s^2) past 40 km/h, eased linearly to
+# 1.1 / 0.9 m/s^2 by 80 km/h (raised with the launch caps by kova_launchaccel_1205, janpoo 2026-12-05 16:14 '2. A', from 1.2 to
+# 0.8 and 0.9 to 0.6, and again by kova_accelup_1207, janpoo 2026-12-07 11:58:11 answer 1 A, from 1.4 to 0.9 and 1.1 to 0.7).
+# Standard is A_CRUISE_MIN and ACCEL_MAX, exactly as before. The cruise candidate is in the planner
 # minimum, so the acceleration cap also holds a lead followed by the MPC, the model and the lane change raise. The cruise jerk
 # limits and response time, the speed caps (camera, road limit, bump, curve, navigation turn, lane change) and their
 # deceleration, the free road raise, the launch profile and a forced deceleration (controlsState.forceDecel) do not follow it.
-# KOVA: 설정 속도에 맞추는 크루즈 후보의 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(1·2칸 2.0, 3칸 40 km/h까지 1.4 → 80 km/h부터 0.9,
-# 4칸 1.1 → 0.7, 12/05 출발 상한과 같이 올림)이 주행 성향을 따른다. 2칸은 지금과 같다. 회전 안·회전 뒤 풀릴 때까지는 아래 지금 값.
+# KOVA: 설정 속도에 맞추는 크루즈 후보의 감속(1~4칸 0.8/0.5/0.4/0.3)과 가속 상한(1·2칸 2.0, 3칸 40 km/h까지 1.6 → 80 km/h부터 1.1,
+# 4칸 1.3 → 0.9, 12/05·12/07 출발 상한과 같이 올림, 전 1.4 → 0.9·1.1 → 0.7)이 주행 성향을 따른다. 2칸은 지금과 같다.
+# 회전 안·회전 뒤 풀릴 때까지는 아래 지금 값.
 CRUISE_ACCEL_MAX_BP = (40.0 / 3.6, 80.0 / 3.6)  # m/s
 CRUISE_ACCEL_LIMITS = {
   P.aggressive: CruiseAccelLimits(a_min=-0.8, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),
   P.standard: CruiseAccelLimits(a_min=-0.5, a_max_low=ACCEL_MAX, a_max_high=ACCEL_MAX),  # 지금과 같음 / as before (A_CRUISE_MIN, ACCEL_MAX)
-  P.relaxed: CruiseAccelLimits(a_min=-0.4, a_max_low=1.4, a_max_high=0.9),
-  P.moreRelaxed: CruiseAccelLimits(a_min=-0.3, a_max_low=1.1, a_max_high=0.7),
+  P.relaxed: CruiseAccelLimits(a_min=-0.4, a_max_low=1.6, a_max_high=1.1),
+  P.moreRelaxed: CruiseAccelLimits(a_min=-0.3, a_max_low=1.3, a_max_high=0.9),
 }
 
 # The cruise limits in a turn and after it until the launch state is done (kova_launchaccelpush_1205, janpoo 2026-12-05 17:00
