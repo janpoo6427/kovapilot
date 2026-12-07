@@ -2,8 +2,9 @@ from math import isfinite
 
 from openpilot.kovapilot.config.parked_setting import fresh_message
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, personality_value
-from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, turn_entered
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, LeadGoInputs, turn_entered
 from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
+from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
 def turn_curvature(sm) -> float:
@@ -13,6 +14,14 @@ def turn_curvature(sm) -> float:
   IMU yaw rate (deviceMotion) is not subscribed here. An unusable value is left out (none usable: no turn, as before)."""
   values = [abs(value) for value in (sm["controlsState"].curvature, sm["modelV2"].action.desiredCurvature) if isfinite(value)]
   return max(values, default=0.0)
+
+
+def model_end_speed(sm) -> float:
+  """kova_leadgo_1207: the speed the model plans 10 s ahead (modelV2.velocity.x[-1], m/s); nan unless the whole path is there."""
+  speeds = sm["modelV2"].velocity.x
+  if len(speeds) != ModelConstants.IDX_N or not isfinite(speeds[ModelConstants.IDX_N - 1]):
+    return float('nan')
+  return float(speeds[ModelConstants.IDX_N - 1])
 
 
 class LaunchRuntime:
@@ -26,6 +35,17 @@ class LaunchRuntime:
   carControl.enabled and longActive already end it."""
   def __init__(self):
     self.profile: LaunchProfile | None = None
+
+  @property
+  def lead_go_state(self) -> int:
+    """kova_leadgo_1207: longitudinalPlan.kovaLeadGo as of the last constrain (launch_profile.LeadGoState)."""
+    return int(self.profile.lead_go_state) if self.profile is not None else 0
+
+  @property
+  def lead_go_model_used(self) -> bool | None:
+    """kova_leadgo_1207, the last constrain: None = the planner's own target; else it came from the candidates apart, True when
+    the (returning) model candidate was the lowest (the plan source is the model's then, else the other candidates')."""
+    return self.profile.lead_go_model_used if self.profile is not None else None
 
   @property
   def leaving_turn(self) -> bool:
@@ -81,15 +101,18 @@ class LaunchRuntime:
     )
 
   def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
-                previous_accel: float, dt: float) -> tuple[float, bool]:
+                previous_accel: float, dt: float, lead_go: LeadGoInputs | None = None) -> tuple[float, bool]:
+    """lead_go (kova_leadgo_1207): the planner's candidates apart, the model path 10 s ahead is added here; None: as before."""
     if self.profile is None:
       self.select(sm["selfdriveState"].personality)
     state = sm["carState"]
     allowed = self._allowed(sm, now_ns, reset_state)
     standing = state.standstill and abs(state.vEgo) < 0.1
     curvature = turn_curvature(sm) if allowed else 0.0
+    if lead_go is not None:
+      lead_go = lead_go._replace(model_end_speed=model_end_speed(sm))
     return self.profile.constrain(
       self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
-      lat_accel=state.vEgo ** 2 * curvature, curvature=curvature,
+      lat_accel=state.vEgo ** 2 * curvature, curvature=curvature, lead_go=lead_go,
     )

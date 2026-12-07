@@ -1101,6 +1101,26 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.WARNING: auto_lane_change_alert,
   },
 
+  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): standing behind a lead that left (3 m, 1 m/s) while the model says
+  # stop: the model path 10 s ahead does not go, so only this alert (no departure), or it goes, so the car follows the lead off without
+  # the model candidate (kovapilot/longitudinal/launch_profile.py); each once per stop (longitudinalPlan.kovaLeadGo, selfdrived).
+  # KOVA: 앞차 출발(알림만)·앞차 따라 출발 — 정차마다 한 번, 작은 알림·소리 한 번.
+  EventName.kovaLeadDeparted: {
+    ET.WARNING: Alert(
+      "Lead Car Departed",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 3.),
+  },
+
+  EventName.kovaLeadGo: {
+    ET.WARNING: Alert(
+      "Departing After Lead Car",
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 3.),
+  },
+
   EventName.userBookmarkNotPaired: {
     ET.PERMANENT: NormalPermanentAlert("Bookmark Saved", "pair to connect\nto view", duration=1.5),
   },

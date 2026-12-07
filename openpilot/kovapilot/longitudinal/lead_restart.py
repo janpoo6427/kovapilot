@@ -6,6 +6,11 @@ DEPARTURE_CONFIRM_NS = 250_000_000
 MIN_DEPARTURE_M = 0.8
 MIN_DEPARTURE_MPS = 0.35
 MAX_STOPPED_LEAD_SPEED_MPS = 0.25
+# KOVA kova_leadgo_1207 (janpoo 2026-12-07 21:03:20 'D', 21:15:15 approved): the lead that leaves while the driving model still
+# says stop (launch_profile.py, following the lead off) counts from this far beyond where it stood at this speed or more, for
+# DEPARTURE_CONFIRM_NS, in its own LeadDeparture; MIN_DEPARTURE_M and MIN_DEPARTURE_MPS stay for the former use.
+LEAD_GO_DEPARTURE_M = 3.0
+LEAD_GO_DEPARTURE_MPS = 1.0
 
 
 
@@ -21,8 +26,12 @@ class LeadDeparture:
   """Evidence that the stopped lead ahead drove away: the same continuously tracked, radar-matched lead stood still
   for STABLE_STOP_NS while we stood (armed), then moved MIN_DEPARTURE_M away at MIN_DEPARTURE_MPS or more for
   DEPARTURE_CONFIRM_NS (confirmed). A lost or replaced lead never confirms. The launch from a standstill waits on it
-  (kovapilot/longitudinal/launch_profile.py); it was the evidence of the former lead restart response."""
-  def __init__(self):
+  (kovapilot/longitudinal/launch_profile.py); it was the evidence of the former lead restart response.
+  The distance and speed are arguments (kova_leadgo_1207): MIN_DEPARTURE_M and MIN_DEPARTURE_MPS unless given, so the former
+  use is as it was; following the lead off takes LEAD_GO_DEPARTURE_M and LEAD_GO_DEPARTURE_MPS."""
+  def __init__(self, min_departure_m: float = MIN_DEPARTURE_M, min_departure_mps: float = MIN_DEPARTURE_MPS):
+    self.min_departure_m = min_departure_m
+    self.min_departure_mps = min_departure_mps
     self.reset()
 
   def reset(self) -> None:
@@ -52,7 +61,8 @@ class LeadDeparture:
       self.moving_since = None
     else:
       self.stopped_since = None
-      if self.baseline_distance is not None and lead.distance_m - self.baseline_distance >= MIN_DEPARTURE_M and lead.speed_mps >= MIN_DEPARTURE_MPS:
+      if (self.baseline_distance is not None and lead.distance_m - self.baseline_distance >= self.min_departure_m and
+          lead.speed_mps >= self.min_departure_mps):
         if self.moving_since is None:
           self.moving_since = lead.sample_ns
       else:

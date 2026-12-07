@@ -137,6 +137,10 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     commaPreparing @110;
     doorOpenDriving @111;
     seatbeltUnlatchedDriving @112;
+    # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): standing behind a lead that left while the model says stop
+    # (longitudinalPlan.kovaLeadGo 1: the alert only, 2: following it off). KOVA: 앞차 출발 알림·앞차 따라 출발 알림.
+    kovaLeadDeparted @113;
+    kovaLeadGo @114;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -1321,6 +1325,11 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   # the driving model both see and that needs 2.5 m/s^2 or more to stop 2 m before it (kovapilot/longitudinal/stopped_scc_lead.py):
   # fcw is set and ACCEL_MIN is a candidate; controlsd sets carControl.kovaStoppedLeadBrake with longActive
   kovaStoppedLeadBrake @41 :Bool;
+  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): standing behind a lead that left (3 m beyond where it stood, 1 m/s,
+  # 0.25 s) while the model says stop (kovapilot/longitudinal/launch_profile.py LeadGoState): 0 none, 1 the model path 10 s ahead does
+  # not go, the alert only, 2 following the lead off without the model candidate (also while it comes back over 0.5 s); selfdrived
+  # alerts once as it changes to 1 or 2. KOVA: 0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중(되돌림 포함).
+  kovaLeadGo @42 :UInt8;
 
 
   solverExecutionTime @35 :Float32;

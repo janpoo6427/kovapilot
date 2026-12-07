@@ -23,15 +23,37 @@ The result only ever lowers the planner target (min); the planner's stop decisio
 MPC win as they are. Driver pedals, gear, disengaging and stale inputs end it at once (kovapilot/bridges/launch_runtime.py).
 The table is kovapilot/config/personality_weights.py LAUNCH_PROFILE; its `turn` parts are TURN_PROFILE there (until
 kova_launchaccelpush_1205 launches and turns had the same rise and cap).
+
+Following the lead off (kova_leadgo_1207, janpoo 2026-12-07 21:03:20 'D', 21:15:15 approved; constrain with `lead_go`, the
+planner's model candidate and the other candidates apart): the driving model may keep saying stop at a standstill (its
+acceleration under 0.1 m/s^2) while the lead ahead drives off (log 000007ed 19:49:38, 9.1 s until the driver's accelerator).
+- the lead left: standing and allowed, the observed lead (launch_runtime._observation) stood still and then went
+  LEAD_GO_DEPARTURE_M beyond where it stood at LEAD_GO_DEPARTURE_MPS or more for 0.25 s (its own LeadDeparture; lost or
+  replaced: from the start), and the model candidate says stop.
+- the model path goes: its planned speed 10 s ahead (modelV2.velocity.x[-1]) over LEAD_GO_MODEL_SPEED for LEAD_GO_MODEL_NS
+  (carrot's green light, carrot_functions.py, without its 'or now + 2').
+- both: the launch state takes the lowest other candidate and their stop (lead MPC, cruise, speed caps, approach, E1, its
+  release) instead of the planner's own: the model candidate alone is left out, the other stops and decelerations win as they
+  are, the target is never raised; LeadGoState.following, the alert once. Only the lead left: LeadGoState.departed, the alert
+  once, no departure; the model path going later in the same stop, with the lead still seen leaving, follows then.
+- it ends: (1) the model does not stop and asks for at least what we give: in that frame, the same value, no step; (2) at
+  LEAD_GO_END_SPEED at the latest: the model candidate comes back over LEAD_GO_BLEND_NS, from what we gave towards it and
+  never under it, its stop from then on; (3) at once, the model as it is: its path 10 s ahead at or under LEAD_GO_MODEL_SPEED
+  in one frame, another observed lead (a car comes in), the launch state ending (not allowed) or standing again after moving.
+  Losing the lead after it left (20 m away, off to the side) does not end it.
+- once per stop each, also over a reset (a short brake press); a stop is over once the car moves at MOVED_SPEED.
+Without `lead_go` (None) constrain is as it was.
 """
 from dataclasses import dataclass
 from enum import IntEnum
 from math import isfinite, sqrt
+from typing import NamedTuple
 
 import numpy as np
 from opendbc.car.interfaces import ACCEL_MAX
 
-from openpilot.kovapilot.longitudinal.lead_restart import LeadDeparture, LeadObservation
+from openpilot.cereal import log
+from openpilot.kovapilot.longitudinal.lead_restart import LEAD_GO_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS, LeadDeparture, LeadObservation
 from openpilot.selfdrive.controls.lib.drive_helpers import should_stop as should_stop_at
 
 RELEASE_SPEED_BP = (20.0 / 3.6, 40.0 / 3.6)  # m/s: the acceleration cap opens to ACCEL_MAX between these, done above
@@ -50,6 +72,13 @@ TURN_ENTER_CURVATURE = 1.0 / 50.0
 TURN_STRAIGHT_LAT_ACCEL = 0.5
 TURN_STRAIGHT_CURVATURE = 1.0 / 100.0
 TURN_EXIT_NS = 500_000_000
+# Following the lead off (kova_leadgo_1207, see above): the model path goes from this planned speed 10 s ahead (m/s, over) for
+# this long; it ends by this speed at the latest, the model candidate coming back over this time.
+# KOVA: 앞차가 떠나고 모델 10초 뒤 속도 > 5 m/s 0.2초면 모델 후보만 빼고 출발, 늦어도 시속 10 km에 0.5초 걸쳐 모델로 돌아옴.
+LEAD_GO_MODEL_SPEED = 5.0
+LEAD_GO_MODEL_NS = 200_000_000
+LEAD_GO_END_SPEED = 10.0 / 3.6
+LEAD_GO_BLEND_NS = 500_000_000
 
 
 @dataclass(frozen=True)
@@ -76,6 +105,35 @@ class LaunchPhase(IntEnum):
   turn = 4
 
 
+class LeadGoState(IntEnum):
+  """longitudinalPlan.kovaLeadGo (kova_leadgo_1207)."""
+  none = 0
+  departed = 1   # the lead left while the model says stop and its path does not go: the alert only
+  following = 2  # following the lead off without the model candidate (also while it comes back)
+
+
+def lead_go_event(before: int, now: int):
+  """kova_leadgo_1207: the onroad event selfdrived adds as longitudinalPlan.kovaLeadGo goes from `before` to `now` (its step
+  before and this one): only as it changes to departed or to following, so each alert sounds once (the planner gives each state
+  at most once per stop); None otherwise."""
+  if now == before:
+    return None
+  if now == LeadGoState.departed:
+    return log.OnroadEvent.EventName.kovaLeadDeparted
+  if now == LeadGoState.following:
+    return log.OnroadEvent.EventName.kovaLeadGo
+  return None
+
+
+class LeadGoInputs(NamedTuple):
+  """The planner's candidates of this frame apart (kova_leadgo_1207): the model one and the lowest of the others."""
+  model_accel: float           # the model candidate (after the free road and lane change raises)
+  model_should_stop: bool
+  others_accel: float          # the lowest other candidate: lead MPC, cruise, speed caps, approach, E1, E1 release
+  others_should_stop: bool     # any of them stops
+  model_end_speed: float = float('nan')  # modelV2.velocity.x[-1], m/s 10 s ahead (launch_runtime fills it; nan: unusable)
+
+
 def turn_accel_limit(lat_accel: float) -> float:
   """The acceleration left for speeding up while the car takes `lat_accel` m/s^2 sideways (never negative)."""
   lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
@@ -93,6 +151,9 @@ class LaunchProfile:
   def __init__(self, reaction: LaunchReaction):
     self.reaction = reaction
     self.departure = LeadDeparture()
+    # kova_leadgo_1207: the lead leaving while the model says stop, and the marks that keep each alert to once per stop
+    self.lead_go_departure = LeadDeparture(LEAD_GO_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS)
+    self.lead_go_alerted = self.lead_go_went = False
     self.reset()
 
   def set_reaction(self, reaction: LaunchReaction) -> None:
@@ -108,6 +169,23 @@ class LaunchProfile:
     self.after_turn = False
     self.straight_since: int | None = None
     self.departure.reset()
+    self._lead_go_reset()
+
+  def _lead_go_end(self) -> None:
+    """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
+    self.lead_go_following = False
+    self.lead_go_track: int | None = None
+    self.lead_go_blend_since: int | None = None
+    self.lead_go_blend_from: float | None = None
+
+  def _lead_go_reset(self) -> None:
+    """kova_leadgo_1207: ended, the evidence forgotten; the once per stop marks stay (over a short brake press)."""
+    self._lead_go_end()
+    self.lead_go_alert = False
+    self.lead_go_path_since: int | None = None
+    self.lead_go_departure.reset()
+    self.lead_go_state = LeadGoState.none
+    self.lead_go_model_used: bool | None = None  # None: the planner's own target; else from the candidates apart, the model lowest
 
   def _stop(self) -> None:
     self.phase = LaunchPhase.stopped
@@ -158,9 +236,79 @@ class LaunchProfile:
       return True
     return self.lead_clear_since is not None and now_ns - self.lead_clear_since >= r.lead_hold_ns
 
+  def _lead_go_inputs(self, lead: LeadObservation | None, inputs: LeadGoInputs, *, allowed: bool, standing: bool, v_ego: float,
+                      should_stop: bool, target_accel: float, previous_accel: float, now_ns: int) -> tuple[float, bool]:
+    """kova_leadgo_1207: the target and stop the launch state takes in this frame (the module text, following the lead off)."""
+    self.lead_go_model_used = None
+    if v_ego >= MOVED_SPEED:  # the stop is over: the next one alerts and follows again
+      self.lead_go_alerted = self.lead_go_went = self.lead_go_alert = False
+    if not allowed:
+      self._lead_go_reset()
+      return target_accel, should_stop
+    if standing and (self.phase == LaunchPhase.idle or (self.phase in (LaunchPhase.ramp, LaunchPhase.turn) and self.moved)):
+      # standing anew (constrain stops the state below): what came before does not count
+      self._lead_go_end()
+      self.lead_go_departure.reset()
+    if standing:
+      self.lead_go_departure.observe(lead, standing)
+    end_speed = inputs.model_end_speed
+    path_goes_now = isfinite(end_speed) and end_speed > LEAD_GO_MODEL_SPEED
+    if not path_goes_now:
+      self.lead_go_path_since = None
+    elif self.lead_go_path_since is None:
+      self.lead_go_path_since = now_ns
+    path_goes = path_goes_now and now_ns - self.lead_go_path_since >= LEAD_GO_MODEL_NS
+    if ((self.lead_go_following or self.lead_go_blend_since is not None) and
+        (not path_goes_now or (lead is not None and lead.track_id != self.lead_go_track))):
+      self._lead_go_end()  # (3) the model path stops again or another car came in: the model as it is, at once
+    if (not self.lead_go_following and self.lead_go_blend_since is None and standing and self.lead_go_departure.confirmed and
+        inputs.model_should_stop):
+      if path_goes and not self.lead_go_went:
+        self.lead_go_following, self.lead_go_went, self.lead_go_alert = True, True, False
+        self.lead_go_track = self.lead_go_departure.track.track_id
+      elif not path_goes and not self.lead_go_alerted:
+        self.lead_go_alerted = self.lead_go_alert = True
+    if self.lead_go_following and v_ego >= LEAD_GO_END_SPEED:
+      # (2) the model candidate comes back over LEAD_GO_BLEND_NS from what we gave in the frame before
+      self.lead_go_following = False
+      self.lead_go_blend_since, self.lead_go_blend_from = now_ns, float(previous_accel)
+    if self.lead_go_blend_since is not None and now_ns - self.lead_go_blend_since >= LEAD_GO_BLEND_NS:
+      self._lead_go_end()
+    if self.lead_go_following:
+      self.lead_go_state = LeadGoState.following
+      self.lead_go_model_used = False
+      return inputs.others_accel, inputs.others_should_stop
+    if self.lead_go_blend_since is not None:
+      self.lead_go_state = LeadGoState.following
+      model, at_end = inputs.model_accel, self.lead_go_blend_from
+      if model < at_end:
+        model = at_end + (now_ns - self.lead_go_blend_since) / LEAD_GO_BLEND_NS * (model - at_end)
+      self.lead_go_model_used = model < inputs.others_accel
+      return min(inputs.others_accel, model), inputs.others_should_stop
+    self.lead_go_state = LeadGoState.departed if self.lead_go_alert else LeadGoState.none
+    return target_accel, should_stop
+
   def constrain(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, v_ego: float, should_stop: bool,
                 target_accel: float, previous_accel: float, now_ns: int, dt: float,
-                lat_accel: float = 0.0, curvature: float = 0.0) -> tuple[float, bool]:
+                lat_accel: float = 0.0, curvature: float = 0.0, lead_go: LeadGoInputs | None = None) -> tuple[float, bool]:
+    """The launch state on the planner's target and stop; with `lead_go` also following the lead off (kova_leadgo_1207)."""
+    if lead_go is None:
+      return self._constrain(lead, allowed=allowed, standing=standing, v_ego=v_ego, should_stop=should_stop,
+                             target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
+                             lat_accel=lat_accel, curvature=curvature)
+    target_accel, should_stop = self._lead_go_inputs(lead, lead_go, allowed=allowed, standing=standing, v_ego=v_ego,
+                                                     should_stop=should_stop, target_accel=target_accel,
+                                                     previous_accel=previous_accel, now_ns=now_ns)
+    out, stop = self._constrain(lead, allowed=allowed, standing=standing, v_ego=v_ego, should_stop=should_stop,
+                                target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
+                                lat_accel=lat_accel, curvature=curvature)
+    if self.lead_go_model_used is not None and not lead_go.model_should_stop and lead_go.model_accel >= out:
+      self._lead_go_end()  # (1) the model asks for at least what we give: it is back from the next frame with the same value
+    return out, stop
+
+  def _constrain(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, v_ego: float, should_stop: bool,
+                 target_accel: float, previous_accel: float, now_ns: int, dt: float,
+                 lat_accel: float = 0.0, curvature: float = 0.0) -> tuple[float, bool]:
     if not allowed:
       self.reset()
       return target_accel, should_stop

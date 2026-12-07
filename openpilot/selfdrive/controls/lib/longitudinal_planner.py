@@ -13,6 +13,9 @@ from openpilot.kovapilot.config.personality_weights import (cruise_accel_limits,
                                                             turn_cruise_accel_limits, turn_mpc_jerk_factor)
 from openpilot.kovapilot.longitudinal import lane_change_speed as lcs
 from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reasons
+# KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the candidates apart for following the lead off (launch.constrain)
+# KOVA: 앞차 따라 출발에 모델 후보와 나머지 후보를 따로 넘김
+from openpilot.kovapilot.longitudinal.launch_profile import LeadGoInputs
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
@@ -105,6 +108,9 @@ class LongitudinalPlanner:
     self.stopped_lead_release = BrakeRelease(dt)  # KOVA kova_e1side_1206: E1 released over 0.2 s
     self.output_a_target = init_a
     self.output_should_stop = False
+    # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): longitudinalPlan.kovaLeadGo of the last update
+    # KOVA: 앞차 떠남 칸(0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중)
+    self.kova_lead_go = 0
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -341,11 +347,23 @@ class LongitudinalPlanner:
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
     # only lowers the target and keeps the stop request while it holds, so stops, braking and the lead MPC win as they are.
+    # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): with the model candidate (candidates[2]) and the lowest and any stop
+    # of the others apart, the launch state follows a lead that left while the model says stop once the model path 10 s ahead goes
+    # too, without the model candidate (the others win as they are), and the plan source is theirs then (launch_profile.py).
+    # KOVA: 앞차가 떠나고 모델 10초 길도 가면 모델 후보만 빼고 출발(다른 후보의 서라·감속은 그대로), 출처도 그 후보 것.
     if launch_runs:
+      others = candidates[:2] + candidates[3:]
+      others_low = min(others, key=lambda c: c[0])
+      lead_go = LeadGoInputs(candidates[2][0], candidates[2][2], others_low[0], any(c[2] for c in others))
       output_a_target, self.output_should_stop = launch.constrain(
         sm, now_ns=now_ns, reset_state=reset_state, should_stop=self.output_should_stop,
-        target_accel=output_a_target, previous_accel=a_prev, dt=self.dt,
+        target_accel=output_a_target, previous_accel=a_prev, dt=self.dt, lead_go=lead_go,
       )
+      if launch.lead_go_model_used is not None:
+        self.mpc.source = LongitudinalPlanSource.e2e if launch.lead_go_model_used else others_low[1]
+      self.kova_lead_go = launch.lead_go_state
+    else:
+      self.kova_lead_go = 0
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
@@ -410,6 +428,7 @@ class LongitudinalPlanner:
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
     longitudinalPlan.kovaStoppedLeadBrake = bool(self.stopped_lead_braking)
+    longitudinalPlan.kovaLeadGo = int(self.kova_lead_go)  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): 앞차 떠남 칸
 
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)

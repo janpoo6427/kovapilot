@@ -19,6 +19,7 @@ from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRunt
 from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds, without_engage_sound
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
+from openpilot.kovapilot.longitudinal.launch_profile import LeadGoState, lead_go_event  # KOVA kova_leadgo_1207: 앞차 떠남 알림
 from openpilot.kovapilot.config.longitudinal_personality import CruiseGapLevels, clamp_personality, get_longitudinal_personality
 from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
@@ -93,6 +94,9 @@ class SelfdriveD:
   dashcam_hold: ParkCancelHold | None = None
   dashcam_mode = False
   dashcam_mode_saved = False
+  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): longitudinalPlan.kovaLeadGo of the step before (update_events)
+  # KOVA: 앞차 떠남 칸의 앞 걸음 값
+  lead_go_prev = LeadGoState.none
   def __init__(self, CP=None):
     self.params = Params()
 
@@ -521,6 +525,14 @@ class SelfdriveD:
     planner_fcw = self.sm['longitudinalPlan'].fcw and self.enabled
     if (planner_fcw or model_fcw) and not self.CP.notCar:
       self.events.add(EventName.fcw)
+
+    # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the planner's state for a lead that left while the model said
+    # stop (kovapilot/longitudinal/launch_profile.py) alerts once as it changes to 1 (the alert only) or to 2 (following it off);
+    # the planner gives each at most once per stop. KOVA: 앞차 떠남 칸이 1·2로 바뀌는 순간에만 알림 한 번.
+    lead_go = self.sm['longitudinalPlan'].kovaLeadGo
+    if (lead_go_alert := lead_go_event(self.lead_go_prev, lead_go)) is not None:
+      self.events.add(lead_go_alert)
+    self.lead_go_prev = lead_go
 
     # GPS checks
     gps_ok = self.sm.recv_frame[self.gps_location_service] > 0 and (self.sm.frame - self.sm.recv_frame[self.gps_location_service]) * DT_CTRL < 2.0
