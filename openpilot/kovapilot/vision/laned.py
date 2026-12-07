@@ -26,7 +26,10 @@ selection, but the model itself runs on onnxruntime (lane_onnxruntime.py: one th
 signal colour model) every ORT_INTERVAL_S (0.65 s, the interval the device had with OpenCV), and OpenCV then only resizes
 the frame (ORT_CV2_THREADS). When onnxruntime does not load or its session does not start, the OpenCV DNN path above runs
 exactly as before (CV2_THREADS, LANE_INTERVAL_S); which path runs is logged once at start (cloudlog). Every thread runs at
-nice LANE_NICE on CORES, set before any worker thread starts.
+nice LANE_NICE on CORES, set before any worker thread starts. Below REST_SPEED (carState vEgo) nothing is inferred and only
+valid=false is published every interval: the automatic lane change is blocked below 30 km/h before the navigation
+outermost-lane block (auto_lane_change.py AUTO_LANE_CHANGE_MIN_SPEED, 'slow'), so rule R lifts nothing there anyway; at
+REST_SPEED and above inference starts again and rule R counts anew.
 """
 import os
 import sys
@@ -35,6 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
+from openpilot.common.constants import CV
 from openpilot.kovapilot.vision.lane_camera import COUNT_MAX, LINE_NONE, DashedCounter
 from openpilot.kovapilot.vision.lane_onnxruntime import load_onnxruntime, ort_engine
 from openpilot.kovapilot.vision.opencv_wheel import DEVICE_ROOT, WHEEL_PATH, WHEEL_SHA256, load_opencv
@@ -53,6 +57,9 @@ ORT_CV2_THREADS = 1
 # KOVA kova_cpuopt_1207 (2단계 A): every thread at nice 19 on CORES (carrot's signal colour model), before any worker thread
 # KOVA: 모든 스레드 nice 19, 작은 코어 0~3 그대로
 LANE_NICE = 19
+# KOVA kova_cpuopt_1207 (3단계): below 25 km/h no inference (the automatic lane change is blocked below 30 km/h, 'slow')
+# KOVA: 시속 25 km 밑은 계산 안 함(30 km 밑은 원래 'slow' 차단), 그동안 valid=false 만
+REST_SPEED = 25 * CV.KPH_TO_MS  # m/s (6.944)
 
 
 def nv12_y_plane(data, width: int, height: int, stride: int) -> np.ndarray:
@@ -100,6 +107,12 @@ class LaneLineCamera:
             "leftDashedCount": left_count, "rightDashedCount": right_count,
             "candidates": min(int(res.get("candidatesCount", 0)), COUNT_MAX), "inferenceMs": inference_ms,
             "threadCpuMs": thread_cpu_ms}
+
+  def rest(self, frame_id: int, sof_ns: int, now: float) -> dict:
+    """KOVA kova_cpuopt_1207: this due frame is not inferred (below REST_SPEED): valid=false, rule R counts anew."""
+    self.last_at = now
+    self.counter = DashedCounter()
+    return invalid_result(int(frame_id), int(sof_ns))
 
 
 def lane_line_message(result: dict):
@@ -186,6 +199,43 @@ def record_engine(engine) -> None:
     pass
 
 
+class CarSpeed:
+  """KOVA kova_cpuopt_1207: the newest carState vEgo (m/s), None before the first one. Never waits (a conflated socket,
+  read only when a frame is due, about once an interval)."""
+
+  def __init__(self, sock=None):
+    import openpilot.cereal.messaging as messaging
+    self.messaging = messaging
+    self.sock = messaging.sub_sock("carState", conflate=True) if sock is None else sock
+    self.v_ego: float | None = None
+
+  def __call__(self) -> float | None:
+    msg = self.messaging.recv_one_or_none(self.sock)
+    if msg is not None:
+      self.v_ego = float(msg.carState.vEgo)
+    return self.v_ego
+
+
+def car_speed():
+  """KOVA kova_cpuopt_1207: CarSpeed(), or None when it cannot subscribe (then no rest: inference as before)."""
+  try:
+    return CarSpeed()
+  except Exception:
+    return None
+
+
+def resting(speed) -> bool:
+  """KOVA kova_cpuopt_1207: the car is below REST_SPEED. An unknown speed (no reader, no carState yet, a read error)
+  infers as before."""
+  if speed is None:
+    return False
+  try:
+    v_ego = speed()
+  except Exception:
+    return False
+  return v_ego is not None and v_ego < REST_SPEED
+
+
 def rest(pm, sleep=time.sleep, steps: int | None = None) -> None:
   """OpenCV or the model did not load: valid=false every LANE_INTERVAL_S, nothing else (steps: tests)."""
   n = 0
@@ -196,8 +246,9 @@ def rest(pm, sleep=time.sleep, steps: int | None = None) -> None:
 
 
 def camera_loop(pm, engine, client_factory, log: _Log, clock=time.monotonic, sleep=time.sleep,
-                steps: int | None = None, interval_s: float = LANE_INTERVAL_S) -> None:
-  """carrot run_road_camera (steps: loop turns, tests). kova_cpuopt_1207: interval_s (engine_interval)."""
+                steps: int | None = None, interval_s: float = LANE_INTERVAL_S, speed=None) -> None:
+  """carrot run_road_camera (steps: loop turns, tests). kova_cpuopt_1207: interval_s (engine_interval) and speed (the
+  carState vEgo reader for resting)."""
   camera = LaneLineCamera(engine, interval_s)
   client = None
   n = 0
@@ -216,6 +267,13 @@ def camera_loop(pm, engine, client_factory, log: _Log, clock=time.monotonic, sle
         continue
       now = clock()
       if not camera.due(now):
+        continue
+      if resting(speed):
+        # KOVA kova_cpuopt_1207 (3단계): below REST_SPEED no inference, valid=false (rule R: no result); the next look comes
+        # one interval later without polling the camera in between
+        # KOVA: 시속 25 km 밑 — 계산 없이 valid=false 만 보내고 한 간격 쉼
+        pm.send("kovaLaneLine", lane_line_message(camera.rest(client.frame_id, client.timestamp_sof, now)))
+        sleep(camera.interval_s)
         continue
       y = nv12_y_plane(buf.data, buf.width, buf.height, buf.stride)
       result = camera.run(y, buf.width, buf.height, client.frame_id, client.timestamp_sof, now)
@@ -266,8 +324,10 @@ def set_low_priority() -> None:
 
 
 def main(pm=None, client_factory=road_camera_client, wheel: Path = WHEEL_PATH, sha256: str = WHEEL_SHA256,
-         root: Path = DEVICE_ROOT, model_path=None, log=None, steps: int | None = None, sleep=None, clock=None) -> None:
-  """kovalaned (the arguments are for tests and the worker smoke run; the manager calls main() without any)."""
+         root: Path = DEVICE_ROOT, model_path=None, log=None, steps: int | None = None, sleep=None, clock=None,
+         speed=None) -> None:
+  """kovalaned (the arguments are for tests and the worker smoke run; the manager calls main() without any).
+  kova_cpuopt_1207: speed is the carState vEgo reader for resting; without pm (the manager run) car_speed()."""
   sleep = time.sleep if sleep is None else sleep
   clock = time.monotonic if clock is None else clock
   set_cores()  # before OpenCV makes its worker threads (carrot create_server)
@@ -275,6 +335,7 @@ def main(pm=None, client_factory=road_camera_client, wheel: Path = WHEEL_PATH, s
   if pm is None:
     import openpilot.cereal.messaging as messaging
     pm = messaging.PubMaster(["kovaLaneLine"])
+    speed = car_speed() if speed is None else speed
   log = _Log(log)
   engine, error = load_engine(wheel, sha256, root, model_path)
   if engine is None:
@@ -282,7 +343,8 @@ def main(pm=None, client_factory=road_camera_client, wheel: Path = WHEEL_PATH, s
     rest(pm, sleep=sleep, steps=steps)
     return
   record_engine(engine)
-  camera_loop(pm, engine, client_factory, log, clock=clock, sleep=sleep, steps=steps, interval_s=engine_interval(engine))
+  camera_loop(pm, engine, client_factory, log, clock=clock, sleep=sleep, steps=steps, interval_s=engine_interval(engine),
+              speed=speed)
 
 
 if __name__ == "__main__":
