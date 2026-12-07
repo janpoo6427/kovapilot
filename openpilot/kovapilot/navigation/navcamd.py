@@ -31,6 +31,10 @@ from openpilot.kovapilot.navigation.kova_navi_v2_server import V2Server
 from openpilot.kovapilot.navigation.road_limit import RoadLimitTracker, valid_limit
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_HU_ADDR, SIGNAL_TIMEOUT_NS, VEHICLE_SOURCE, \
   VehicleCameraTracker, decode_hda_info_4a3, decode_navi_hu
+# The stock navigation section zone (kova_stocksectfix_1208).
+# KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 순정 구간단속.
+from openpilot.kovapilot.navigation.vehicle_navi import (ALT_NAVI_ADDRS, NAVI_POSITION_4B4_ADDR, NAVI_SEGMENT_4B9_ADDR,
+                                                         SECTION_SOURCE, VehicleSectionTracker, decode_navi_position_4b4)
 
 
 LOOP_S = 0.05
@@ -45,6 +49,10 @@ NAVIGATION_INTERVAL_NS = 200_000_000
 # KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
 # the threads it starts (the v2 server) follow
 NAVCAMD_CORE = 7
+# A CAN-FD car's stock section zone frames on the camera warning's bus, and the app's section event ids (EventTracker kind-number).
+# KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): CAN-FD 차는 같은 버스에서 구간 프레임도 읽음, 앱 구간 이벤트 id 는 section-번호.
+SECTION_FRAME_ADDRS = frozenset((NAVI_POSITION_4B4_ADDR, NAVI_SEGMENT_4B9_ADDR, *ALT_NAVI_ADDRS))
+APP_SECTION_PREFIX = "section-"
 
 
 def vehicle_navi_signal(CP) -> tuple[int, int] | None:
@@ -85,6 +93,12 @@ class NavCamera:
     # (reception ns, odo m) of the traffic_signal and crossroad distances (kovaNavigation, recorded only)
     self.point_anchors: dict[str, tuple[int, float]] = {}
     self.vehicle = VehicleCameraTracker(VEHICLE_SOURCE, session)
+    # The stock navigation section zone (CAN-FD 0x4B4 + 0x4A3) while the app reports no section (section_step).
+    # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 앱이 구간을 안 보낼 때 순정 구간단속을 구간으로.
+    self.section = VehicleSectionTracker(SECTION_SOURCE, session)
+    self.navi_position: tuple[int, int] | None = None  # (mono ns, 0x4B4 POS_RANGE_AVG_SPEED) of the last 0x4B4
+    self.segment_4b9_seen = False
+    self.alt_navi_seen = False  # an 8-byte 0x4B5 / 0x4DE: GV80-style stock navigation, 0x4B4 is no zone average there
     # Road limit events only while plannerd follows them (navigation.road_speed_limit_profile).
     self.road_limit = RoadLimitTracker(session) if road_limit else None
     self.signal = signal
@@ -122,6 +136,20 @@ class NavCamera:
         warning = decode_navi_hu(dat) if address == NAVI_HU_ADDR else decode_hda_info_4a3(dat, self.is_metric)
         if warning is not None:
           self.warning = event.logMonoTime, warning
+      # CAN-FD: the section zone frames on the same bus.
+      # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): CAN-FD 는 같은 버스 0x4B4·0x4B9·0x4B5·0x4DE 도 읽음.
+      elif address == HDA_INFO_4A3_ADDR and frame.address in SECTION_FRAME_ADDRS and frame.src == bus:
+        self._section_frame(frame.address, bytes(frame.dat), event.logMonoTime)
+
+  def _section_frame(self, address: int, dat: bytes, mono_ns: int) -> None:
+    if address == NAVI_POSITION_4B4_ADDR:
+      average = decode_navi_position_4b4(dat)
+      if average is not None:
+        self.navi_position = mono_ns, average
+    elif address == NAVI_SEGMENT_4B9_ADDR:
+      self.segment_4b9_seen = True
+    elif len(dat) == 8:
+      self.alt_navi_seen = True
 
   def receive(self, data: bytes, address, now_ns: int, network) -> str:
     # While the v2 app reports, UDP 7706 cameras are not followed twice.
@@ -162,6 +190,9 @@ class NavCamera:
     # carrot uses the stock warning only while no navigation app is connected.
     self.vehicle.update(warning, now_ns, self.odo_m, suppressed=connected)
     events += self.vehicle.step(now_ns, self.odo_m)
+    # The stock section zone while the app reports no section; cameras, bumps and road limits stay as they are.
+    # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 앱 구간이 없을 때만 순정 구간, 카메라·방지턱·도로 제한은 그대로.
+    events += self.section_step(now_ns, events, warning)
     if self.road_limit is not None:
       road_limit = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
       ego_mps = self.last_speed[1] if self.last_speed is not None else 0.0
@@ -169,6 +200,19 @@ class NavCamera:
       # Appended last: when a batch is full, cameras keep their place.
       events += self.road_limit.step(now_ns, self.odo_m)
     return events[:CAMERA_BATCH_LIMIT]
+
+  def section_step(self, now_ns: int, events: list[dict], warning) -> list[dict]:
+    """The stock section zone events of this step (kova_stocksectfix_1208). events: this step's app and stock camera events, an
+    app section present there ends the stock zone; warning: this step's 0x4A3 (None: missing, stale or the stock source off)."""
+    # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 그 걸음에 앱 구간(다가감)이 있으면 순정 구간 끝, 0x4B4 끊김·GV80 꼴은 안 씀.
+    position = self.navi_position
+    zone_average = self.segment_4b9_seen or not self.alt_navi_seen
+    average = position[1] if position is not None and zone_average and 0 <= now_ns - position[0] <= SIGNAL_TIMEOUT_NS else None
+    source = self.app.tracker.source
+    app_section = any(event["source"] == source and event["state"] == "present" and event["eventId"].startswith(APP_SECTION_PREFIX)
+                      for event in events)
+    self.section.update(average, warning, now_ns, app_section=app_section, is_metric=self.is_metric)
+    return self.section.step(now_ns)
 
   def remote(self):
     """Where the 7705 advertisement goes: the app that is sending, else broadcast."""

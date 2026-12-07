@@ -25,6 +25,19 @@ CAMERA_DISTANCE_TIME_S = 6.0
 CONTROLLED_ACCESS_LINK_CLASSES = frozenset((1, 2, 3))  # freeway, IC, JC
 SIGNAL_TIMEOUT_NS = 1_000_000_000
 PASSED_REPORT_NS = 1_000_000_000
+# The stock navigation section zone on CAN-FD (carrot _update_vehicle_navi_events): 0x4B4 POS_RANGE_AVG_SPEED is 0 outside a
+# zone, 0x4A3 SPEED_LIMIT its limit; 0x4B4 is no zone average on GV80-style cars (0x4B5 / 0x4DE without 0x4B9).
+# KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 순정 구간단속 = 0x4B4 평균 속도(구간 밖 0)·0x4A3 제한(carrot 꼴), GV80 꼴는 안 씀.
+NAVI_POSITION_4B4_ADDR = 0x4B4
+NAVI_SEGMENT_4B9_ADDR = 0x4B9
+ALT_NAVI_ADDRS = frozenset((0x4B5, 0x4DE))
+SECTION_SOURCE = "vehicle_navi_section"
+# A zone: 0 < average < 510 (carrot < 511; 510 came only at the start, with limit 255 — rlog 12/07 17:38, 19:20) and
+# 30 < limit < 255; 0 < limit <= 30 ends it, limit 0 or 255 keeps it as it is.
+# KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 구간 = 평균 1~509(510 은 시동 때만 본 값)·제한 31~254, 제한 30 이하면 끝, 0·255 면 그대로.
+SECTION_START_AVG = 510
+SECTION_MIN_LIMIT = 30
+SECTION_INVALID_LIMIT = 255
 
 
 @dataclass(frozen=True)
@@ -114,3 +127,84 @@ class VehicleCameraTracker:
     return {"source": self.source, "session": self.session, "eventId": camera.event_id, "sequence": self.sequence,
             "observedMonoTime": now_ns, "state": state, "roadMatch": True, "verifiedSinglePoint": True,
             "distanceM": float(distance_m), "targetMps": float(camera.limit_kph / 3.6) if state != "clear" else 0.0}
+
+
+def decode_navi_position_4b4(dat: bytes) -> int | None:
+  # POS_RANGE_AVG_SPEED 21|9@1+ (carrot NEW_MSG_4B4, 8 bytes): the zone's average speed, 0 outside a zone
+  # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 0x4B4 구간 평균 속도(구간 밖 0), 8바이트만 읽음.
+  if len(dat) != 8:
+    return None
+  return (int.from_bytes(dat, "little") >> 21) & 0x1FF
+
+
+@dataclass
+class VehicleSection:
+  event_id: str
+  limit_kph: float
+
+
+@dataclass
+class VehicleSectionTracker:
+  """The stock navigation section zone as a section event like the app's (distance 0 inside, its limit as it is) while the
+  app reports no section; an app section ends it, and that zone stays ended until the stock zone ends (app priority)."""
+  # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 앱 구간이 없을 때만 순정 구간(거리 0·제한 그대로), 앱 구간이 오면 끝·그 구간은 다시 안 씀.
+  source: str
+  session: str
+  current: VehicleSection | None = None
+  retired: list[tuple[VehicleSection, str, int]] = field(default_factory=list)
+  app_owned: bool = False  # the app reported a section during this stock zone
+  next_id: int = 0
+  sequence: int = 0
+
+  def _retire(self, state: str, now_ns: int) -> None:
+    if self.current is not None:
+      self.retired.append((self.current, state, now_ns))
+      self.current = None
+
+  def update(self, average: int | None, warning: NaviWarning | None, now_ns: int, *, app_section: bool,
+             is_metric: bool = True) -> None:
+    """average: 0x4B4 POS_RANGE_AVG_SPEED, None when missing, stale or no zone average on this car. warning: 0x4A3, None
+    when missing, stale or the stock source is off. app_section: the app reports a section now."""
+    if average is None or warning is None:
+      self.app_owned = False
+      self._retire("clear", now_ns)
+      return
+    if not 0 < average < SECTION_START_AVG:
+      self.app_owned = False
+      self._retire("passed", now_ns)
+      return
+    if app_section or self.app_owned:
+      self.app_owned = True
+      self._retire("passed", now_ns)
+      return
+    raw = round(warning.limit_kph if is_metric else warning.limit_kph / MPH_TO_KPH)
+    if 0 < raw <= SECTION_MIN_LIMIT:
+      self._retire("passed", now_ns)
+      return
+    if not (SECTION_MIN_LIMIT < raw < SECTION_INVALID_LIMIT and warning.limit_kph <= MAX_LIMIT_KPH):
+      return  # limit 0 or 255: the zone stays as it is (carrot)
+    if self.current is not None and self.current.limit_kph != warning.limit_kph:
+      self._retire("passed", now_ns)
+    if self.current is None:
+      self.next_id += 1
+      self.current = VehicleSection(f"car-section-{self.next_id}", warning.limit_kph)
+
+  def step(self, now_ns: int) -> list[dict]:
+    events = []
+    keep = []
+    for section, state, retired_ns in self.retired:
+      if state == "clear":
+        events.append(self._event(section, now_ns, "clear"))
+      elif now_ns - retired_ns <= PASSED_REPORT_NS:
+        events.append(self._event(section, now_ns, "passed"))
+        keep.append((section, state, retired_ns))
+    self.retired = keep
+    if self.current is not None:
+      events.append(self._event(self.current, now_ns, "present"))
+    return events
+
+  def _event(self, section: VehicleSection, now_ns: int, state: str) -> dict:
+    self.sequence += 1
+    return {"source": self.source, "session": self.session, "eventId": section.event_id, "sequence": self.sequence,
+            "observedMonoTime": now_ns, "state": state, "roadMatch": True, "verifiedSinglePoint": True,
+            "distanceM": 0.0, "targetMps": float(section.limit_kph / 3.6) if state != "clear" else 0.0}
