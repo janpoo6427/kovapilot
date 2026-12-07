@@ -77,7 +77,8 @@ def test_off_and_driver_inputs_still_end_it_at_once(change):
   runtime.select(P.moreRelaxed)
   sm = runtime_inputs()
   now = 1_000_000_000
-  assert constrain(runtime, sm, now) == (0.0, True)  # the start hold runs with the cancel flag on
+  # the launch runs with the cancel flag on: rises at once (no start hold since kova_relaunch_1207), stop request under 0.1 m/s^2
+  assert constrain(runtime, sm, now) == (LAUNCH_PROFILE[P.moreRelaxed].jerk * DT_MDL, True)
   if change == "disengaged":
     sm["carControl"].enabled = False
   elif change == "inactive":

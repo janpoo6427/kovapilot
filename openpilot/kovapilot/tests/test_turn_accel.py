@@ -168,9 +168,9 @@ def test_launch_into_a_turn_keeps_the_launch(level):
     i += 1
   assert i == r.start_hold_ns // DT_NS
   prev = 0.0
-  for k in range(30):  # rolling below 0.3 m/s in the turn: still the creep cap
+  for k in range(30):  # rolling below 0.3 m/s in the turn (kova_relaunch_1207: no creep cap any more, the turn cap)
     prev, _ = drive(profile, i + 1 + k, v=0.1, radius=10, target=1.5, prev=prev)
-    assert prev <= r.creep_accel + 1e-9
+    assert prev <= r.turn.accel_cap + 1e-9
   assert profile.phase == LaunchPhase.turn and not profile.moved
   # moved, in the turn: the level cap, then a standstill is a new launch
   drive(profile, i + 40, v=kph(8), radius=10, prev=2.0)

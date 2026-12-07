@@ -14,7 +14,7 @@ from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
 from openpilot.kovapilot.longitudinal.launch_profile import (GO_FORGET_NS, RELEASE_SPEED_BP, LaunchPhase, LaunchProfile, LaunchReaction,
                                                              TurnReaction)
-from openpilot.kovapilot.longitudinal.lead_restart import DEPARTURE_CONFIRM_NS, LeadObservation
+from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.kovapilot.tests.test_personality_cruise_accel import as_before
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
@@ -38,18 +38,20 @@ def held_frames(profile, start=0, target=1.0):
 
 def test_table_is_the_approved_one():
   # kova_launchaccel_1205 / kova_launchaccelpush_1205 (janpoo 2026-12-05 16:14 '1. A 2. A', 17:00 '1.B 2.B 3.A'): levels 2-4
-  # launch faster; leaving a turn keeps the values of before (the `turn` part)
+  # launch faster; leaving a turn keeps the values of before (the `turn` part). kova_relaunch_1207 (janpoo 2026-12-07 11:16:10
+  # '1. A 2. A'): no level waits any more (levels 3 and 4 had 0.2 s / 0.2 s / 0.5 and 0.45 s / 0.5 s / 0.4), rise and cap stay
   assert LAUNCH_PROFILE == {
     P.aggressive: LaunchReaction(0, None, None, None, 2.0, TurnReaction(None, 2.0)),
     P.standard: LaunchReaction(0, None, None, 2.0, 1.8, TurnReaction(1.6, 1.6)),
-    P.relaxed: LaunchReaction(200_000_000, 200_000_000, 0.5, 1.3, 1.4, TurnReaction(1.0, 1.2)),
-    P.moreRelaxed: LaunchReaction(450_000_000, 500_000_000, 0.4, 0.8, 1.1, TurnReaction(0.6, 0.9)),
+    P.relaxed: LaunchReaction(0, None, None, 1.3, 1.4, TurnReaction(1.0, 1.2)),
+    P.moreRelaxed: LaunchReaction(0, None, None, 0.8, 1.1, TurnReaction(0.6, 0.9)),
   }
   assert LAUNCH_PROFILE[P.aggressive].accel_cap == ACCEL_MAX
   assert RELEASE_SPEED_BP == pytest.approx((20 / 3.6, 40 / 3.6))
 
 
-@pytest.mark.parametrize("level,frames", [(P.aggressive, 0), (P.standard, 0), (P.relaxed, 4), (P.moreRelaxed, 9)])
+# kova_relaunch_1207: no start hold on any level (levels 3 and 4 held 4 and 9 frames before)
+@pytest.mark.parametrize("level,frames", [(P.aggressive, 0), (P.standard, 0), (P.relaxed, 0), (P.moreRelaxed, 0)])
 def test_start_hold_by_level(level, frames):
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   step(profile, 0, target=-0.3, should_stop=True)  # stopped, planner still stops
@@ -65,17 +67,20 @@ def test_creep_cap_until_the_car_moves(level):
   i, prev = held_frames(profile) + 1, 0.0
   outs = []
   stops = []
-  for _ in range(40):  # still standing: rises at the jerk limit up to the creep cap only
+  # kova_relaunch_1207: no creep cap any more (levels 3 and 4 had 0.5 and 0.4 m/s^2): standing, the rise goes on at the jerk
+  # limit to the level cap and the stop request ends at the planner's own 0.1 m/s^2 stop line, as on levels 1 and 2
+  assert r.creep_accel is None
+  for _ in range(40):  # still standing: rises at the jerk limit (no creep cap)
     prev, stop = step(profile, i, target=1.5, prev=prev)
     outs.append(prev)
     stops.append(stop)
     i += 1
-  assert not stop and max(outs) == pytest.approx(r.creep_accel)
-  # the stop request stays until the rise reaches the creep cap: the brakes go only with the creep acceleration
-  assert stops == [a < r.creep_accel for a in outs] and stops[0]
+  assert not stop and max(outs) == pytest.approx(r.accel_cap)
+  # the stop request stays under the planner's 0.1 m/s^2 stop line only
+  assert stops == [a < 0.1 for a in outs] and stops[0]
   assert np.diff([0.0] + outs).max() <= r.jerk * DT_MDL + 1e-9
-  prev, _ = step(profile, i, target=1.5, standing=False, v=0.5, prev=prev)  # moving: above the creep cap
-  assert prev == pytest.approx(r.creep_accel + r.jerk * DT_MDL)
+  prev, _ = step(profile, i, target=1.5, standing=False, v=0.5, prev=prev)  # moving: the level cap below 20 km/h
+  assert prev == pytest.approx(r.accel_cap)
 
 
 @pytest.mark.parametrize("level", (P.relaxed, P.moreRelaxed))
@@ -86,7 +91,7 @@ def test_standstill_flicker_while_starting_is_not_a_new_launch(level):
   for k in range(30):  # the wheels start to turn: standstill flickers below MOVED_SPEED
     flick = k % 3 == 1
     prev, stop = step(profile, i + k, target=1.5, standing=not flick, v=0.05 if flick else 0.0, prev=prev)
-    assert prev > 0.0 and prev <= r.creep_accel + 1e-9  # never held again, still the creep cap
+    assert prev > 0.0 and prev <= r.accel_cap + 1e-9  # never held again (kova_relaunch_1207: no creep cap, the level cap)
   assert profile.phase == LaunchPhase.ramp and not profile.moved
 
 
@@ -151,11 +156,12 @@ def test_only_lowers_and_never_clears_a_stop(level):
 @pytest.mark.parametrize("level", (P.relaxed, P.moreRelaxed))
 def test_short_dip_does_not_restart_the_hold(level):
   frames = LAUNCH_PROFILE[level].start_hold_ns // DT_NS
+  assert frames == 0  # kova_relaunch_1207: no start hold on any level
   profile = LaunchProfile(LAUNCH_PROFILE[level])
-  assert step(profile, 0) == (0.0, True)  # wants to move: the hold starts
+  assert step(profile, 0)[0] > 0.0  # wants to move: rises at once (no hold since kova_relaunch_1207)
   for i in range(1, 4):  # radar noise: the target dips under 0 for 0.15 s
     assert step(profile, i, target=-0.05) == (-0.05, False)  # the planner's own decision passes
-  assert held_frames(profile, 4) == frames - 4  # the hold still ends on time
+  assert held_frames(profile, 4) == max(0, frames - 4)  # never held (a hold would still end on time)
   # a dip of GO_FORGET_NS starts it over
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   step(profile, 0)
@@ -201,9 +207,11 @@ def test_stopped_lead_departure_then_lead_hold(level):
     d, v = (6.0, 0.0) if t < leaves else (6.0 + 2.0 * (t - leaves), 2.0)
     go = t >= 1.0  # the planner wants to move from 1 s (it would not with the lead standing, this checks the hold)
     out.append(step(profile, i, target=0.8 if go else -0.2, should_stop=not go, lead=lead_at(t, d, v)))
-  first_moving = next(i for i in range(140) if 2.0 * (i * DT_MDL - 2.0) >= 0.8)
-  confirmed = first_moving + DEPARTURE_CONFIRM_NS // DT_NS
-  release = confirmed + r.lead_hold_ns // DT_NS + (r.lead_hold_ns % DT_NS > 0)
+  # kova_relaunch_1207 (janpoo 2026-12-07 10:51:51 'depart as soon as the departure is detected'): no level waits on the lead
+  # any more (levels 3 and 4 waited until the departure was confirmed, 0.8 m at 0.35 m/s for 0.25 s, and 0.2 / 0.5 s more):
+  # the launch rises in the frame the planner first wants to move (1 s), the planner's own stop decision before it
+  assert r.lead_hold_ns is None
+  release = 20
   assert all(stop and accel <= 0.0 for accel, stop in out[:release])  # stop request kept: no roll back
   assert all(o == (0.0, True) for o in out[20:release])
   assert out[release][0] == pytest.approx(r.jerk * DT_MDL) and out[release][1]  # rising, stop kept under 0.1 m/s^2
