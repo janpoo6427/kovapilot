@@ -61,7 +61,7 @@ model like the sr learner (Params KovaLaneCenteringLearned, every minute and whe
 LEARNED_VERSION starts from 0, and nothing is learned or used before modeld knows its model (model_key()). With the
 setting 0 none of it runs: the same bytes as before at every speed, and the saved values are not touched.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 import numpy as np
@@ -216,15 +216,25 @@ class Sample:
   right_prob: float
   path_x: np.ndarray  # modelV2.position
   path_y: np.ndarray
+  # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): what this model frame worked out already (centre(), path_at(), the grids
+  # increasing), shared by the samples of one frame (LaneCentering.step: same lines, same path); None works it all out
+  # KOVA: 한 프레임에 같은 선·같은 거리 보간을 한 번만(값은 그대로), None 이면 전처럼 매번.
+  memo: dict | None = field(default=None, repr=False, compare=False)
 
 
-def at(xs, ys, x: float) -> float | None:
-  """Linear interpolation of y at x along increasing xs; None outside the data (carrot at())."""
+def at(xs, ys, x: float, memo: dict | None = None, grid: str = "") -> float | None:
+  """Linear interpolation of y at x along increasing xs; None outside the data (carrot at()).
+  memo/grid (kova_cpuopt4_1207): whether xs increases is looked at once per frame for that grid name."""
   if len(xs) < 2 or len(xs) != len(ys) or not math.isfinite(x):
     return None
   if x < xs[0] or x > xs[-1]:
     return None
-  if not np.all(np.diff(xs) > 0.):  # KOVA: a grid that does not increase gives no point
+  increasing = memo.get(grid) if memo is not None else None
+  if increasing is None:
+    increasing = bool(np.all(np.diff(xs) > 0.))
+    if memo is not None:
+      memo[grid] = increasing
+  if not increasing:  # KOVA: a grid that does not increase gives no point
     return None
   value = float(np.interp(x, xs, ys))
   return value if math.isfinite(value) else None
@@ -241,11 +251,28 @@ def curve_accel(sample: Sample) -> float:
 
 def centre(sample: Sample, x: float) -> tuple[float, float] | None:
   """The lane centre and width at x."""
-  left = at(sample.lane_x, sample.left_y, x)
-  right = at(sample.lane_x, sample.right_y, x)
-  if left is None or right is None:
-    return None
-  return (left + right) / 2., right - left
+  memo = sample.memo
+  key = ("centre", x)
+  if memo is not None and key in memo:
+    return memo[key]
+  left = at(sample.lane_x, sample.left_y, x, memo, "lane_x")
+  right = at(sample.lane_x, sample.right_y, x, memo, "lane_x")
+  found = None if left is None or right is None else ((left + right) / 2., right - left)
+  if memo is not None:
+    memo[key] = found
+  return found
+
+
+def path_at(sample: Sample, x: float) -> float | None:
+  """The model path's lateral position at x (kova_cpuopt4_1207: once per frame with the memo)."""
+  memo = sample.memo
+  key = ("path", x)
+  if memo is not None and key in memo:
+    return memo[key]
+  point = at(sample.path_x, sample.path_y, x, memo, "path_x")
+  if memo is not None:
+    memo[key] = point
+  return point
 
 
 def car_offset(sample: Sample) -> float | None:
@@ -268,7 +295,7 @@ def offsets(sample: Sample) -> tuple[float, float] | None:
   car = car_offset(sample)
   look = lookahead(sample.speed)
   far = centre(sample, look)
-  point = at(sample.path_x, sample.path_y, look)
+  point = path_at(sample, look)
   if near is None or car is None or far is None or point is None:
     return None
   width = near[1]
@@ -386,6 +413,7 @@ class Inputs:
   right_prob: float
   path_x: np.ndarray
   path_y: np.ndarray
+  memo: dict | None = field(default=None, repr=False, compare=False)  # kova_cpuopt4_1207: Sample.memo of this frame
 
 
 def _arr(values) -> np.ndarray:
@@ -446,7 +474,7 @@ def geometry_low(sample: Sample, shift: float):
   car = car_offset(sample)
   look = lookahead(sample.speed)
   far = centre(sample, look)
-  point = at(sample.path_x, sample.path_y, look)
+  point = path_at(sample, look)
   if near is None or car is None or far is None or point is None:
     return None
   width = near[1]
@@ -815,7 +843,7 @@ class LaneCentering:
       return 0.
     sample = Sample(strength=1.0, allowed=self.reason == "", speed=i.v_ego, model_curvature=i.model_curvature,
                     lane_x=i.lane_x, left_y=i.left_y, right_y=i.right_y, left_prob=i.left_prob, right_prob=i.right_prob,
-                    path_x=i.path_x, path_y=i.path_y)
+                    path_x=i.path_x, path_y=i.path_y, memo=i.memo)
     correction = self.centering.update(sample)
     if not math.isfinite(correction):
       self.centering = Centering(self.dt)
@@ -837,7 +865,7 @@ class LaneCentering:
       return base
     sample = Sample(strength=1.0, allowed=True, speed=i.v_ego, model_curvature=i.model_curvature, lane_x=i.lane_x,
                     left_y=i.left_y, right_y=i.right_y, left_prob=i.left_prob, right_prob=i.right_prob, path_x=i.path_x,
-                    path_y=i.path_y)
+                    path_y=i.path_y, memo=i.memo)
     dk = self.learner.update(sample, self.cond_reason != "", self.shape_ok)
     if not math.isfinite(dk):
       self.learner.disengage()
@@ -879,6 +907,7 @@ class LaneCentering:
       lane_x=_arr(lines[1].x), left_y=_arr(lines[1].y), right_y=_arr(lines[2].y),
       left_prob=float(probs[1]), right_prob=float(probs[2]),
       path_x=_arr(model.position.x), path_y=_arr(model.position.y),
+      memo={},  # KOVA kova_cpuopt4_1207: one per model frame (Sample.memo)
     )
     return self.step(i)
 
