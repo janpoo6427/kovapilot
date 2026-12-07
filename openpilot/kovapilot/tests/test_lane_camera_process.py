@@ -41,13 +41,14 @@ def test_dashed_results_in_a_row():
   assert c.update(t, True, lc.LINE_DASHED, lc.LINE_SOLID) == (1, 0)
   assert c.update(t + 400_000_000, True, lc.LINE_DASHED, lc.LINE_DASHED) == (2, 1)
   assert c.update(t + 800_000_000, True, lc.LINE_DASHED, lc.LINE_NONE) == (3, 0)
-  assert c.update(t + 1_600_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (1, 1)  # neighbours more than 0.8 s apart
-  assert c.update(t + 2_400_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (2, 2)  # exactly 0.8 s apart still counts
-  assert c.update(t + 2_800_000_001, True, lc.LINE_SOLID, lc.LINE_NONE) == (0, 0)  # solid / no candidate: from 0
-  assert c.update(t + 3_200_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (1, 1)
-  assert c.update(t + 3_600_000_001, False, lc.LINE_DASHED, lc.LINE_DASHED) == (0, 0)  # an invalid result: from 0
+  # 12/07 janpoo B 1.5 s (kova_dashwin_1207): the threshold pins 0.8 -> 1.5 s, the later times moved by 1.4 s
+  assert c.update(t + 2_300_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (1, 1)  # neighbours more than 1.5 s apart
+  assert c.update(t + 3_800_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (2, 2)  # exactly 1.5 s apart still counts
+  assert c.update(t + 4_200_000_001, True, lc.LINE_SOLID, lc.LINE_NONE) == (0, 0)  # solid / no candidate: from 0
+  assert c.update(t + 4_600_000_001, True, lc.LINE_DASHED, lc.LINE_DASHED) == (1, 1)
+  assert c.update(t + 5_000_000_001, False, lc.LINE_DASHED, lc.LINE_DASHED) == (0, 0)  # an invalid result: from 0
   for i in range(300):
-    c.update(t + 4 * SEC + i * 400_000_000, True, lc.LINE_DASHED, lc.LINE_SOLID)
+    c.update(t + 5_400_000_000 + i * 400_000_000, True, lc.LINE_DASHED, lc.LINE_SOLID)
   assert (c.left, c.right) == (lc.COUNT_MAX, 0)
 
 
@@ -55,14 +56,15 @@ def test_rule_r_reads_only_a_fresh_valid_result():
   now = 10 * SEC
   line = SimpleNamespace(valid=True, leftDashedCount=3, rightDashedCount=2)
   assert lc.lane_camera_counts(line, now - lc.LANE_CAMERA_MAX_AGE_NS, now) == (3, 2)
-  assert lc.lane_camera_counts(line, now - lc.LANE_CAMERA_MAX_AGE_NS - 1, now) is None  # older than 0.8 s
+  assert lc.lane_camera_counts(line, now - lc.LANE_CAMERA_MAX_AGE_NS - 1, now) is None  # older than 1.5 s (12/07 janpoo B)
   assert lc.lane_camera_counts(line, now + 1, now) is None  # not received yet at this time
   assert lc.lane_camera_counts(line, 0, now) is None  # never received
   assert lc.lane_camera_counts(SimpleNamespace(valid=False, leftDashedCount=9, rightDashedCount=9), now, now) is None
   assert lc.lane_camera_counts(None, now, now) is None
   assert lc.dashed_on_side((3, 2), True) and not lc.dashed_on_side((3, 2), False)
   assert not lc.dashed_on_side(None, True) and not lc.dashed_on_side((2, 255), True)
-  assert (lc.LANE_CAMERA_MIN_DASHED, lc.DASHED_MAX_GAP_NS, lc.LANE_CAMERA_MAX_AGE_NS) == (3, 800_000_000, 800_000_000)
+  # 12/07 janpoo B 1.5 s (kova_dashwin_1207; 0.8 s before)
+  assert (lc.LANE_CAMERA_MIN_DASHED, lc.DASHED_MAX_GAP_NS, lc.LANE_CAMERA_MAX_AGE_NS) == (3, 1_500_000_000, 1_500_000_000)
 
 
 # ---- the setting

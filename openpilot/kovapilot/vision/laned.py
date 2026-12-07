@@ -15,7 +15,7 @@ carrot's road camera lane loop (selfdrive/carrot/xiaoge/v_asm_server.py VASMServ
 
 One kovaLaneLine per result (frame, both lines and scores, candidates, the dashed results in a row for rule R
 (kovapilot/vision/lane_camera.py), the infer() wall and thread CPU time). Nothing else is kept: old results are never
-reused (the automatic lane change drops a result older than 0.8 s). OpenCV comes from the wheel in this repository
+reused (the automatic lane change drops a result older than 1.5 s). OpenCV comes from the wheel in this repository
 (opencv_wheel.py). When OpenCV or the model does not load, kovalaned logs it once and only publishes valid=false every
 LANE_INTERVAL_S: it does not exit (no start / crash loop) and rule R then never holds. The manager starts it only onroad
 with the setting 1 or 2, after the onroad start-up has settled (system/manager/lane_camera_startup.py), in a fresh
@@ -45,7 +45,7 @@ cores, rule R never held, core 1 above 95 % above 25 km/h):
     go to CORES (0-3, as before), logged once, and the next inference start tries core 6 again. The start-up stays CORES.
   * the model on OpenCV DNN alone with LANE_CV2_THREADS (1) every LANE_CAM_INTERVAL_S (0.65 s): one inference on core 6
     took 428.6 ms on OpenCV and 563.7 ms on onnxruntime, one thread each (the comma, 12/07 21:39, tmp/lanebench_1207), so
-    with the share core 6 has left while driving OpenCV keeps rule R's 0.8 s gap. onnxruntime is not loaded
+    with the share core 6 has left while driving OpenCV keeps rule R's 1.5 s gap. onnxruntime is not loaded
     (LANE_ONNXRUNTIME; lane_onnxruntime.py, its wheel and load_engine's onnxruntime path stay).
   The start record (cloudlog 'kovalaned engine') shows the path, threads, interval, cores, fallback cores and nice.
 """

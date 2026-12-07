@@ -14,9 +14,12 @@ change in modeld (kovapilot/lateral/auto_lane_change.py, which decides):
 
 Rule R (janpoo 2026-12-03 22:40 A, 23:09 carrot frame, 23:35 plan approved; fixed before counting, kova_laneguard_1203):
 the last LANE_CAMERA_MIN_DASHED (3) lane camera results of the blinker side are all dashed, neighbouring results are at
-most DASHED_MAX_GAP_NS (0.8 s) apart and the last one is at most LANE_CAMERA_MAX_AGE_NS (0.8 s) old. A solid line, no
-candidate or an invalid result counts again from 0. Results come every 0.4 s (carrot), so R holds about 1 s after the
-line turned dashed. Dashed / solid are carrot lane_inference.py's (class 1 dashed; 0, 2, 5 solid).
+most DASHED_MAX_GAP_NS (1.5 s) apart and the last one is at most LANE_CAMERA_MAX_AGE_NS (1.5 s) old. A solid line, no
+candidate or an invalid result counts again from 0. kovalaned infers only while the automatic lane change waits at that
+block, a result every 0.65 s on core 6 (kova_lanecam_1207), so on a dashed line R holds about 2 s after the wait starts.
+Both times were 0.8 s until kova_dashwin_1207 (janpoo 2026-12-07 21:50:49 B, 23:04:33 approved): on the 12/07 drive the
+results came 1.15-1.25 s apart (kova_drivecpu_1207) and R never held, and one late result restarted the count.
+Dashed / solid are carrot lane_inference.py's (class 1 dashed; 0, 2, 5 solid).
 """
 
 LANE_CAMERA_KEY = "steering.lane_camera_nav_edge"
@@ -26,8 +29,10 @@ MODES = (MODE_OFF, MODE_RECORD, MODE_RELEASE)
 
 LINE_NONE, LINE_DASHED, LINE_SOLID = -1, 0, 1  # lane_inference leftLine / rightLine
 LANE_CAMERA_MIN_DASHED = 3
-DASHED_MAX_GAP_NS = 800_000_000  # neighbouring results at most 0.8 s apart
-LANE_CAMERA_MAX_AGE_NS = 800_000_000  # the last result at most 0.8 s old (its logMonoTime)
+# KOVA kova_dashwin_1207 (janpoo 12/07 21:50:49 B, 23:04:33 approved): 0.8 -> 1.5 s, results 1.15-1.25 s apart on 12/07
+# KOVA: 점선 결과 사이·마지막 결과 나이 0.8 → 1.5초(janpoo 12/07 B·승인, 차에서 결과 1.15~1.25초마다)
+DASHED_MAX_GAP_NS = 1_500_000_000  # neighbouring results at most 1.5 s apart
+LANE_CAMERA_MAX_AGE_NS = 1_500_000_000  # the last result at most 1.5 s old (its logMonoTime)
 COUNT_MAX = 255  # kovaLaneLine leftDashedCount / rightDashedCount are UInt8
 MODE_CACHE_S = 1.0  # the manager reads the setting at most once a second
 

@@ -12,7 +12,7 @@ so this block also comes up while there is a lane on that side. This setting add
 blinker side:
 
 - **Rule R** (fixed before counting, `kovapilot/vision/lane_camera.py`): the last 3 lane camera results of the blinker side
-  are all dashed, neighbouring results at most 0.8 s apart, the last one at most 0.8 s old. A solid line, no candidate or
+  are all dashed, neighbouring results at most 1.5 s apart, the last one at most 1.5 s old. A solid line, no candidate or
   an invalid result counts again from 0. Results come every 0.4 s, so R holds about 1 s after the line turned dashed.
 - R only **lifts** the `nav_edge` block of that side. The blind-spot monitor, the model side lane, radar, rear cells,
   driver monitoring, the start delay and the speed check stay as they are. R never adds a block.

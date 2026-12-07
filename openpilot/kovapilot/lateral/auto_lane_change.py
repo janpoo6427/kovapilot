@@ -28,7 +28,7 @@ follow the personality) when
     lane blocks, the camera through the model lane check above; without lane info only the camera and radar decide;
     selfdrived shows 'Outermost Lane'; the nudge and the driver's own lane change are not changed); with
     steering.lane_camera_nav_edge 2 the lane line camera lifts that block for the blinker side while rule R holds there
-    (kovapilot/vision/lane_camera.py: the last 3 results of that line dashed within 0.8 s; janpoo 2026-12-03 23:42), 1
+    (kovapilot/vision/lane_camera.py: the last 3 results of that line dashed within 1.5 s; janpoo 2026-12-03 23:42), 1
     only records it (modelV2.meta.kovaLaneCameraRelease); every other check here stays and R adds no block,
   * driver monitoring is off, or on and not warning,
   * the driver has not braked or steered the other way since the blinker came on, and this blinker has not already
@@ -1184,7 +1184,7 @@ class AutoLaneChange:
       self.lane_camera_mode = lane_camera
     else:
       self.lane_camera_mode = read_lane_camera_mode(params) if params is not None else LANE_CAMERA_OFF
-    self.lane_camera = None  # (left, right) dashed results in a row of a kovaLaneLine within 0.8 s, None otherwise
+    self.lane_camera = None  # (left, right) dashed results in a row of a kovaLaneLine within 1.5 s, None otherwise
     self.lane_camera_release = LaneCameraRelease.none  # modelV2.meta.kovaLaneCameraRelease of this frame
     self.state = AutoState.none
     # kova_lcfix_1206 steering.lane_change_one_touch_hold (module docstring)
@@ -1419,7 +1419,7 @@ class AutoLaneChange:
 
   @staticmethod
   def read_lane_camera(sm, now_ns: int | None):
-    """(left, right) dashed results in a row of kovaLaneLine while its last result is valid and within 0.8 s; None
+    """(left, right) dashed results in a row of kovaLaneLine while its last result is valid and within 1.5 s; None
     without kovaLaneLine in sm (setting 0, tests, old replays), a time or a fresh valid result."""
     if now_ns is None:
       return None

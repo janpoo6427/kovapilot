@@ -86,7 +86,7 @@ def test_block_stays_without_rule_r_or_in_0_and_1(case):
   if case == "two_dashed":
     kw = {"left": 2}
   elif case == "stale":
-    kw = {"age": 0.9}  # the last result older than 0.8 s
+    kw = {"age": 1.6}  # the last result older than 1.5 s (12/07 janpoo B 1.5 s; 0.9 / 0.8 s before)
   elif case == "invalid":
     kw = {"valid": False}
   elif case == "other_side":
@@ -108,7 +108,7 @@ def test_block_stays_without_rule_r_or_in_0_and_1(case):
 
 
 def test_freshness_edge_and_rule_r_from_the_message():
-  d = LaneDrive(lanes=(3, 1), age=0.8)  # exactly 0.8 s old still counts
+  d = LaneDrive(lanes=(3, 1), age=1.5)  # exactly 1.5 s old still counts (12/07 janpoo B 1.5 s; 0.8 s before)
   d.blinker("left")
   d.seconds(3.0)
   assert started(d)
