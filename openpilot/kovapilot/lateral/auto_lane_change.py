@@ -550,11 +550,15 @@ def side_lane_width(model, side: int, v_ego: float) -> tuple[float, float, float
   if len(inner.x) == 0 or len(outer.x) == 0 or len(edge.x) == 0:
     return 0.0, 0.0, 0.0
   x = max(v_ego * SIDE_LANE_LOOKAHEAD, 5.0)
-  y_inner = float(np.interp(x, inner.x, inner.y))
-  to_edge = abs(y_inner - float(np.interp(x, edge.x, edge.y)))
-  width = min(abs(y_inner - float(np.interp(x, outer.x, outer.y))), to_edge)
+  # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): each line as float arrays once (np.interp made the same arrays from
+  # the capnp lists at every call) and both distances in one np.interp (the same per element), the same values.
+  # KOVA: 선 목록을 한 번만 배열로, 두 거리를 한 번에(값 그대로).
   x_far = max(v_ego * SIDE_EDGE_LOOKAHEAD, 10.0)
-  to_edge_far = abs(float(np.interp(x_far, inner.x, inner.y)) - float(np.interp(x_far, edge.x, edge.y)))
+  y_inner, y_inner_far = np.interp([x, x_far], np.asarray(inner.x, dtype=float), np.asarray(inner.y, dtype=float)).tolist()
+  y_edge, y_edge_far = np.interp([x, x_far], np.asarray(edge.x, dtype=float), np.asarray(edge.y, dtype=float)).tolist()
+  to_edge = abs(y_inner - y_edge)
+  width = min(abs(y_inner - float(np.interp(x, outer.x, outer.y))), to_edge)
+  to_edge_far = abs(y_inner_far - y_edge_far)
   return width, to_edge, to_edge_far
 
 
@@ -604,13 +608,18 @@ def side_radar_objects(points, model, side: int) -> list[tuple[int, float, float
   if len(lines) < 4 or len(lines[1].x) == 0 or len(lines[2].x) == 0:
     return []
   towards = -1.0 if side == 0 else 1.0
+  # KOVA kova_cpuopt4_1207 (janpoo 12/07 10:17:31): both lines at all points' distances in one np.interp each (np.interp
+  # made the line arrays from the capnp lists for each point; per element it is the same), and the width clip in plain
+  # floats: the same values (also NaN, inf). KOVA: 점마다 하던 선 보간·배열 바꾸기를 한 번에(값 그대로).
+  side_points = [point for point in points if not is_scc_track(point.trackId)]  # kova_stopaeb2_1206: not the SCC point
+  if not side_points:
+    return []
+  xs = np.array([point.dRel + RADAR_TO_CAMERA for point in side_points], dtype=float)
+  lefts = np.interp(xs, np.asarray(lines[1].x, dtype=float), np.asarray(lines[1].y, dtype=float)).tolist()
+  rights = np.interp(xs, np.asarray(lines[2].x, dtype=float), np.asarray(lines[2].y, dtype=float)).tolist()
   objects = []
-  for point in points:
-    if is_scc_track(point.trackId):  # kova_stopaeb2_1206: the stock camera SCC point is not a side lane object
-      continue
-    x = point.dRel + RADAR_TO_CAMERA
-    left, right = float(np.interp(x, lines[1].x, lines[1].y)), float(np.interp(x, lines[2].x, lines[2].y))
-    width = float(np.clip(abs(right - left), RADAR_LANE_WIDTH_MIN, RADAR_LANE_WIDTH_MAX))
+  for point, left, right in zip(side_points, lefts, rights, strict=True):
+    width = float(min(max(abs(right - left), RADAR_LANE_WIDTH_MIN), RADAR_LANE_WIDTH_MAX))
     lateral = towards * (-point.yRel - (left if side == 0 else right))
     if RADAR_LANE_MIN <= lateral <= width + RADAR_LANE_EXTRA:
       objects.append((point.trackId, point.dRel, point.vRel, lateral))
