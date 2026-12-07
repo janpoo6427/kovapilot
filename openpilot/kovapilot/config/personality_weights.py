@@ -46,17 +46,22 @@ TURN_PROFILE = {
 # "1칸은 민첩하게 4칸은 느긋하지만 지금보다는 좀 더 빠르게", 16:14 "1. A 2. A", 17:00 "1.B 2.B 3.A"): standard rises at 2.0 m/s^3 to 1.8 m/s^2 (was
 # 1.6, 1.6), relaxed holds 0.2 s / 0.2 s, creeps at 0.5 and rises at 1.3 to 1.4 (was 0.3 s / 0.3 s, 0.4, 1.0, 1.2), moreRelaxed
 # holds 0.45 s / 0.5 s, creeps at 0.4 and rises at 0.8 to 1.1 (was 0.6 s / 0.65 s, 0.3, 0.6, 0.9); aggressive as it was.
+# Since kova_relaunch_1207 (janpoo 2026-12-07 10:51:51 'depart as soon as the departure is detected, whatever the gap; the levels
+# differ only in the acceleration', 11:16:10 '1. A 2. A') no level waits: no start hold, no hold on a stopped lead's departure (it
+# never ended when the radar lost or replaced the leaving lead, logs 000007e6 / 000007e9 2026-12-07: only the driver started) and
+# no creep cap, so every level keeps the planner's own 0.1 m/s^2 stop line as levels 1 and 2 did; the rise and the cap stay.
 # Leaving a turn keeps the values of before (TURN_PROFILE).
-# KOVA: 출발 표(정차에서 떠날 때만) — 2칸 저크 2.0·상한 1.8, 3칸 대기 0.2 s·앞차 0.2 s·처음 0.5·저크 1.3·상한 1.4, 4칸 0.45 s·0.5 s·0.4·0.8·1.1(1칸 그대로).
+# KOVA: 출발 표(정차에서 떠날 때만) — 12/07 kova_relaunch_1207 부터 1~4칸 모두 기다림 없이 바로 출발(대기 0·앞차 떠남 기다림 없음·굴러가기 전
+# 문턱 없음, 멈춤 줄은 플래너 0.1 m/s²), 칸별 차이는 오름·상한만: 1칸 제한 없음·2.0, 2칸 저크 2.0·상한 1.8, 3칸 1.3·1.4, 4칸 0.8·1.1.
 # 회전에서 나올 때는 이 표가 아니라 TURN_PROFILE(지금 값)을 쓴다.
 LAUNCH_PROFILE = {
   P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0,
                                turn=TURN_PROFILE[P.aggressive]),
   P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=2.0, accel_cap=1.8,
                              turn=TURN_PROFILE[P.standard]),
-  P.relaxed: LaunchReaction(start_hold_ns=200_000_000, lead_hold_ns=200_000_000, creep_accel=0.5, jerk=1.3, accel_cap=1.4,
+  P.relaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.3, accel_cap=1.4,
                             turn=TURN_PROFILE[P.relaxed]),
-  P.moreRelaxed: LaunchReaction(start_hold_ns=450_000_000, lead_hold_ns=500_000_000, creep_accel=0.4, jerk=0.8, accel_cap=1.1,
+  P.moreRelaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=0.8, accel_cap=1.1,
                                 turn=TURN_PROFILE[P.moreRelaxed]),
 }
 
