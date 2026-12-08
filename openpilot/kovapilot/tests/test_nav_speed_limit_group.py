@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
 from opendbc.car.structs import car
+from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
                                                       ROAD_LIMIT_SOURCE, CameraRuntime, camera_event_kind, read_profiles)
@@ -57,7 +58,8 @@ def settings():
 def test_road_limit_and_bump_use_the_camera_choices():
   all_settings = settings()
   camera = all_settings[CAMERA_PROFILE_KEY]
-  for key in (ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY):
+  # kova_paramstree_1208: the road speed limit profile is retired (the road limit of the sync 2 follows the driving personality)
+  for key in (SPEED_BUMP_PROFILE_KEY,):
     setting = all_settings[key]
     assert setting["options"] == camera["options"] == [0, 1, 2, 3]
     assert setting["optionTitles"] == camera["optionTitles"]
@@ -65,11 +67,8 @@ def test_road_limit_and_bump_use_the_camera_choices():
     assert setting["defaultValue"] == 0
     for field in ("groupId", "type", "access", "risk", "applyPolicy", "savePolicy", "availability"):
       assert setting[field] == camera[field], field
-    # kova_speedfix_1204: the road speed limit profile also needs the road speed limit sync 'Raise and lower' (a setting
-    # dependency, no condition); the vehicle conditions are the camera's as before
+    # kova_speedfix_1204: the vehicle conditions are the camera's as before
     assert [d["condition"] for d in setting["dependencies"] if "condition" in d] == [d["condition"] for d in camera["dependencies"]]
-  assert [(d["setting"], d["equals"]) for d in all_settings[ROAD_LIMIT_PROFILE_KEY]["dependencies"] if "condition" not in d] == [
-    ("navigation.road_speed_limit_sync", 2)]
   assert all("condition" in d for d in all_settings[SPEED_BUMP_PROFILE_KEY]["dependencies"])
 
 
@@ -92,15 +91,15 @@ def test_bundles_draw_each_family_as_one_item():
       assert setting["groupId"] == bundles[setting["bundleId"]]["groupId"]
   assert members == {
     # kova_limitsync_1203: the road speed limit sync sits next to the road speed limit profile; kova_settingsfix_1204: the
-    # profile after its parent, the sync
-    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_PROFILE_KEY, SPEED_BUMP_PROFILE_KEY],
+    # profile after its parent, the sync; kova_paramstree_1208: the profile retired, the sync between the camera and the bump
+    "navigation.speed_limits": [CAMERA_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY],
     "cruise.curve_slowdowns": [CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY],
   }
   assert bundles["navigation.speed_limits"]["title"]["ko"] == "내비 속도 제한"
   assert bundles["cruise.curve_slowdowns"]["title"]["ko"] == "커브 감속"
   document = KovaParamsStore(MemoryBackend()).document()
   assert document["bundles"] == catalog["bundles"]
-  assert {s["key"]: s.get("bundleId") for s in document["settings"]}[ROAD_LIMIT_PROFILE_KEY] == "navigation.speed_limits"
+  assert {s["key"]: s.get("bundleId") for s in document["settings"]}[ROAD_LIMIT_SYNC_KEY] == "navigation.speed_limits"
 
 
 @pytest.mark.parametrize("change", ["unknown_bundle", "other_group", "empty_bundle", "duplicate", "not_list", "no_title"])
@@ -109,7 +108,8 @@ def test_invalid_bundles_are_rejected(change):
   if change == "unknown_bundle":
     catalog["settings"][0]["bundleId"] = "missing"
   elif change == "other_group":
-    next(s for s in catalog["settings"] if s["key"] == ROAD_LIMIT_PROFILE_KEY)["groupId"] = "cruise"
+    # kova_paramstree_1208: the item is in the cruise group now and the profile retired - the sync into another group
+    next(s for s in catalog["settings"] if s["key"] == ROAD_LIMIT_SYNC_KEY)["groupId"] = "steering"
   elif change == "empty_bundle":
     catalog["bundles"].append({**catalog["bundles"][0], "id": "unused"})
   elif change == "duplicate":
@@ -132,16 +132,18 @@ def test_speed_bumps_keep_the_saved_camera_profile_until_changed(saved, bump):
   store.initialize_storage()
   values = backend.value["values"]
   assert values[SPEED_BUMP_PROFILE_KEY] == bump
-  assert values[ROAD_LIMIT_PROFILE_KEY] == 0 and values[NAV_TURN_SLOWDOWN_KEY] == 0
+  # kova_paramstree_1208: the road speed limit profile retired - the road speed limit sync is the other new key there (default 0)
+  assert values[ROAD_LIMIT_SYNC_KEY] == 0 and values[NAV_TURN_SLOWDOWN_KEY] == 0
   assert values[CAMERA_PROFILE_KEY] == (saved or {}).get(CAMERA_PROFILE_KEY, 0)
   store.initialize_storage()
   assert backend.value["values"] == values
 
 
 def test_profiles_are_read_per_kind():
+  # kova_paramstree_1208: the road speed limit profile 3 (late) is now the sync 2 at the driving personality level 1 (aggressive)
   state = {"schemaVersion": 1, "revision": 0,
-           "values": {CAMERA_PROFILE_KEY: 2, ROAD_LIMIT_PROFILE_KEY: 3, SPEED_BUMP_PROFILE_KEY: 1}}
-  assert read_profiles({"KovaParams": state}) == {CAMERA_KIND: 2, ROAD_LIMIT_KIND: 3, BUMP_KIND: 1}
+           "values": {CAMERA_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_KEY: 2, SPEED_BUMP_PROFILE_KEY: 1}}
+  assert read_profiles({"KovaParams": state}, log.LongitudinalPersonality.aggressive) == {CAMERA_KIND: 2, ROAD_LIMIT_KIND: 3, BUMP_KIND: 1}
   assert read_profiles({"KovaParams": None}) == {CAMERA_KIND: 0, ROAD_LIMIT_KIND: 0, BUMP_KIND: 0}
   bad = {"schemaVersion": 1, "revision": 0, "values": {ROAD_LIMIT_PROFILE_KEY: True}}
   assert read_profiles({"KovaParams": bad})[ROAD_LIMIT_KIND] == 0

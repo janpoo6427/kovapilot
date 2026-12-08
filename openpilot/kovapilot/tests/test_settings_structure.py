@@ -51,6 +51,8 @@ KEY_TEXT = {
   "cruise.nav_turn_slowdown": {"openpilot/kovapilot/config/kova_params.py"},
   "cruise.lane_change_speed": {"openpilot/kovapilot/longitudinal/lane_change_speed.py"},
   "cruise.accelerator_sync_stock_shadow": {"openpilot/kovapilot/config/kova_params.py"},
+  # kova_paramstree_1208: the labs switch (its constant LABS_ENABLED_KEY)
+  "labs.enabled": {"openpilot/kovapilot/config/kova_params.py"},
   "power.auto_power_off_minutes": {"openpilot/kovapilot/config/power_off_settings.py"},
   "cruise.openpilot_longitudinal": {"openpilot/kovapilot/gateway/native_longitudinal.py"},
   "software.auto_update": {"openpilot/kovapilot/gateway/auto_update.py"},
@@ -130,7 +132,7 @@ def _readers():
   from openpilot.kovapilot.bridges import camera_runtime
   from openpilot.kovapilot.bridges.road_limit_sync import read_road_limit_sync
   from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
-  from openpilot.kovapilot.config.cruise_sync_settings import read_cruise_sync_settings
+  from openpilot.kovapilot.config.cruise_sync_settings import read_cruise_sync_settings, read_labs_enabled
   from openpilot.kovapilot.config.curve_slowdown_settings import read_curve_slowdown
   from openpilot.kovapilot.config.power_off_settings import stored_auto_power_off_minutes
   from openpilot.kovapilot.display.brightness import load_display_brightness
@@ -178,7 +180,6 @@ def _readers():
     "steering.auto_blinker": read_auto_blinker,
     "engagement.auto_cruise": read_auto_cruise,
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),
-    "navigation.road_speed_limit_profile": lambda p: camera_runtime.read_profile(p, "navigation.road_speed_limit_profile"),
     "navigation.speed_bump_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_bump_profile"),
     "navigation.road_speed_limit_sync": stored(read_road_limit_sync),
     "display.onroad_screen_mode": load_screen_mode,
@@ -186,6 +187,7 @@ def _readers():
     "display.onroad_brightness_fixed": lambda p: load_display_brightness(p).fixed,
     "cruise.accelerator_sync": stored(lambda s: read_cruise_sync_settings(s)[0]),
     "cruise.accelerator_sync_stock_shadow": stored(lambda s: read_cruise_sync_settings(s)[1]),
+    "labs.enabled": stored(read_labs_enabled),
     "cruise.curve_slowdown": lambda p: read_curve_slowdown(p, "cruise.curve_slowdown"),
     "cruise.nav_turn_slowdown": lambda p: read_curve_slowdown(p, "cruise.nav_turn_slowdown"),
     "cruise.lane_change_speed": read_lane_change_speed,
@@ -212,7 +214,9 @@ def test_t3_every_value_the_app_saves_reaches_the_car_and_a_broken_store_gives_e
     setting = BY_KEY[key]
     for value in _values_of(setting):
       kova_params_cache._shared = None
-      got = _as_number(read(FakeParams({key: value})))
+      # kova_paramstree_1208: the stock ACC sync diagnostics runs under the labs switch - saved with it on
+      saved = {key: value, "labs.enabled": 1} if key == "cruise.accelerator_sync_stock_shadow" else {key: value}
+      got = _as_number(read(FakeParams(saved)))
       assert got == value, (key, value, got)
     kova_params_cache._shared = None
     broken = _as_number(read(FakeParams(broken=True)))
@@ -238,8 +242,9 @@ def test_t4_conditions_name_existing_things_and_parents_come_just_before():
       between = keys[keys.index(parent) + 1:keys.index(setting["key"])]
       assert all(sc.parent_of(BY_KEY[k]) == parent for k in between), (setting["key"], between)
   loop = deepcopy(CATALOG)
-  sync = next(s for s in loop["settings"] if s["key"] == "navigation.road_speed_limit_sync")
-  sync["dependencies"].append({"setting": "navigation.road_speed_limit_profile", "equals": 1, "title": {"ko": "x", "en": "x"}})
+  # kova_paramstree_1208: the road speed limit profile is retired - the loop through another parent and its child
+  parent = next(s for s in loop["settings"] if s["key"] == "steering.lane_change_mode")
+  parent.setdefault("dependencies", []).append({"setting": "steering.lane_camera_nav_edge", "equals": 1, "title": {"ko": "x", "en": "x"}})
   with pytest.raises(KovaParamsValidationError, match="loop"):
     validate_catalog(loop)
   missing = deepcopy(CATALOG)
@@ -276,7 +281,9 @@ def _all_met():
 
 def test_t6_hidden_exactly_when_a_condition_does_not_hold():
   values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_sync": 2, "steering.stock_hda_sync": 0,
-                                                              "steering.lane_change_mode": 2}
+                                                              "steering.lane_change_mode": 2,
+                                                              # kova_paramstree_1208: the parent of the one-touch hold, the labs switch
+                                                              "steering.auto_blinker": 2, "labs.enabled": 1}
   shown = sc.evaluate(SETTINGS, values, _all_met(), CATALOG["conditions"])
   assert {key for key, item in shown.items() if item["visibility"] != sc.SHOWN} == set()
   for setting in SETTINGS:
@@ -292,20 +299,21 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
         if visibility == sc.UNSUPPORTED:
           assert "이 차는 지원 안 함" in item["guide"]["ko"] and "not supported on this car" in item["guide"]["en"]
   # the guide lists only what does not hold, in definition order, the same step once
-  item = sc.evaluate(SETTINGS, {**values, "navigation.road_speed_limit_sync": 0},
+  # (kova_paramstree_1208: the road speed limit profile is retired - the same shape, a longitudinal condition and a setting value)
+  item = sc.evaluate(SETTINGS, {**values, "steering.lane_change_mode": 0},
                      {**_all_met(), sc.LONGITUDINAL: sc.UNMET, "openpilotCruiseSpeedOwner": sc.UNMET},
-                     CATALOG["conditions"])["navigation.road_speed_limit_profile"]
-  assert [d.get("condition") or d["setting"] for d in item["hiddenBy"]] == [sc.LONGITUDINAL, "navigation.road_speed_limit_sync"]
-  assert item["guide"]["ko"] == ("'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 " +
-                                 "② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값으로 하기")
-  assert item["parent"] == "navigation.road_speed_limit_sync"
+                     CATALOG["conditions"])["cruise.lane_change_speed"]
+  assert [d.get("condition") or d["setting"] for d in item["hiddenBy"]] == [sc.LONGITUDINAL, "steering.lane_change_mode"]
+  assert item["guide"]["ko"] == ("'차선 변경 속도 맞추기' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 " +
+                                 "② '차선 변경' 설정을 '조향 개입 시'·'자동' 값 중 하나로 하기")
+  assert item["parent"] == "steering.lane_change_mode"
   sync = sc.evaluate(SETTINGS, values, {**_all_met(), sc.LONGITUDINAL: sc.UNMET, "openpilotCruiseSpeedOwner": sc.UNMET},
                      CATALOG["conditions"])["navigation.road_speed_limit_sync"]
   assert sync["guide"]["ko"].count("다시 시동하기") == 1  # the two longitudinal conditions say the same: once
   # the longitudinal switch lists what it brings (decision 1 A: they stay in their own place)
   longitudinal = shown["cruise.openpilot_longitudinal"]
   brings = [s["key"] for s in SETTINGS if any(d.get("condition") == sc.LONGITUDINAL for d in s.get("dependencies", ()))]
-  assert longitudinal["dependents"] == brings and len(brings) == 10
+  assert longitudinal["dependents"] == brings and len(brings) == 9  # kova_paramstree_1208: the road speed limit profile retired
   assert all(shown[key]["parent"] is None for key in brings if not any("condition" not in d for d in BY_KEY[key]["dependencies"]))
 
 

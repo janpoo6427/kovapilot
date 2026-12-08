@@ -25,7 +25,9 @@ def test_profiles_read_again_only_when_the_saved_settings_changed(tmp_path, monk
   live = LiveProfiles(params, read_profiles(params), poll_ns=0)
   assert live.poll(1) is None and live.reads == 0  # unchanged: one stat, no read
   time.sleep(0.01)
-  _save(store, "navigation.road_speed_limit_profile", 2)
+  # kova_paramstree_1208: the road speed limit profile is retired - the sync 2 turns the road limit kind on, at the standard
+  # level (2칸) the balanced profile 2 (no selfdriveState here)
+  _save(store, "navigation.road_speed_limit_sync", 2)
   changed = live.poll(2)
   assert changed == {CAMERA_KIND: 0, BUMP_KIND: 0, ROAD_LIMIT_KIND: 2} and live.reads == 1
   assert live.poll(3) is None and live.reads == 1

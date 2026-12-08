@@ -20,6 +20,21 @@ LANE_CHANGE_START_DELAY_S = {
   P.moreRelaxed: 1.5,
 }
 
+# KOVA kova_paramstree_1208 (janpoo 2026-12-08 13:01:07 'the early / balanced / late profile of the road speed limit sync from the
+# driving personality', 13:33:17 '3-2. A'): the profile the road limit runtime of the sync 2 (raise and lower) runs in plannerd
+# (bridges/camera_runtime.py read_profiles, road_limit_switch), in place of the retired navigation.road_speed_limit_profile.
+# The profile changes the speed back up after a limit rises or ends (navigation/camera_profile.py RECOVERY_ACCEL_MPS2: 3 0.8,
+# 2 0.55, 1 0.35 m/s^2); slowing down to a lower limit starts at once at up to 1.2 m/s^2 on every level (navigation/road_limit.py,
+# STOCK_NAVI_DECEL_MPS2). Unknown (no selfdriveState yet) is standard.
+# KOVA: 동기화 2 의 도로 제한 프로필 = 주행 성향 칸 — 1칸 근접(3)·2칸 균형(2)·3·4칸 여유(1). 프로필은 제한이 오르거나 끝난 뒤 다시
+# 빨라지는 가속(0.8·0.55·0.35 m/s²)만 바꾸고, 줄이기는 모든 칸이 받자마자 최대 1.2 m/s².
+ROAD_LIMIT_PROFILE = {
+  P.aggressive: 3,
+  P.standard: 2,
+  P.relaxed: 1,
+  P.moreRelaxed: 1,
+}
+
 # Leaving a turn (openpilot longitudinal, janpoo 2026-11-30 1A, 2A, 3; kovapilot/longitudinal/launch_profile.py turn): the
 # acceleration rise (m/s^3 or None) and the cap below 20 km/h (m/s^2, opened to ACCEL_MAX at 40 km/h) from a turn on until the
 # state is done. Since kova_launchaccelpush_1205 (janpoo 2026-12-05 17:00 '2.B': the acceleration leaving a turn stays as it
@@ -160,6 +175,11 @@ def personality_key(personality) -> int:
 
 def personality_value(table: dict, personality):
   return table[personality_key(personality)]
+
+
+def road_limit_profile(personality) -> int:
+  """KOVA kova_paramstree_1208: the road limit profile of the sync 2 for this personality (ROAD_LIMIT_PROFILE; unknown: standard)."""
+  return personality_value(ROAD_LIMIT_PROFILE, personality)
 
 
 def received_personality(sm):

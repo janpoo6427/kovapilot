@@ -342,6 +342,8 @@ def run_plannerd(monkeypatch, folder, *, changes, frames=6, with_path=True):
     pass
 
   inputs = planner_inputs()
+  # kova_paramstree_1208: the road limit profile follows the driving personality - the profile 2 of ROAD_ON is the level 2 (standard)
+  inputs["selfdriveState"].personality = "standard"
   inputs.frame = 0
   inputs.updated = {"modelV2": True}
   inputs.logMonoTime = {"modelV2": 0}

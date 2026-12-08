@@ -10,7 +10,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, CAMERA_MIN_FINISH_M,
                                                       ROAD_LIMIT_KIND, ROAD_LIMIT_SOURCE, CameraRuntime, LiveProfiles,
                                                       camera_cruise_speed, profile_switches, publish_plannerd_profiles,
-                                                      read_profiles)
+                                                      read_profiles, road_limit_switch)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
@@ -18,6 +18,8 @@ from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_li
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, NAV_TURN_SLOWDOWN_KEY
 from openpilot.kovapilot.config.kova_params_cache import param_stamp
+# KOVA kova_paramstree_1208: the driving personality of the frame for the road limit profile. KOVA: 도로 제한 프로필 = 주행 성향 칸.
+from openpilot.kovapilot.config.personality_weights import received_personality
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
 from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
@@ -65,6 +67,11 @@ def main():
   delay = CP.longitudinalActuatorDelay
   longitudinal_supported = CP.openpilotLongitudinalControl and not CP.dashcamOnly
   profiles = read_profiles(params) if longitudinal_supported else {}
+  # KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): what the saved settings say (the road limit kind on
+  # while the road speed limit sync is 2); the road limit runtime runs the profile of the driving personality, worked out every
+  # frame from selfdriveState (camera_runtime.road_limit_switch, no Params read) and taken as a new saved profile is.
+  # KOVA: 저장값이 말하는 것(동기화 2 면 도로 제한 켬) — 도로 제한 프로필은 매 프레임 주행 성향 칸, 바뀌면 지금 프로필 바꿈 길로.
+  saved_profiles = dict(profiles)
 
   def speed_runtime(kind: str, estimated_distance_sources: dict[str, float] | None) -> CameraRuntime | None:
     # Cameras, speed bumps and road limits share kovaCameraEvents; each kind follows its own profile.
@@ -204,7 +211,11 @@ def main():
       longitudinal_planner.publish(sm, pm)
       if live_profiles is not None:
         if (changed := live_profiles.poll(now_ns)) is not None:
+          saved_profiles = changed  # KOVA kova_paramstree_1208
           pending_profiles = {kind: value for kind, value in changed.items() if value != profiles.get(kind, 0)}
+        # KOVA kova_paramstree_1208: the road limit kind follows the driving personality of this frame while the sync is 2, else 0.
+        # KOVA: 도로 제한은 이 프레임의 주행 성향 칸(동기화 2 일 때), 아니면 0.
+        pending_profiles = road_limit_switch(pending_profiles, profiles, saved_profiles, received_personality(sm))
         ready = profile_switches(pending_profiles, {CAMERA_KIND: camera_cap, ROAD_LIMIT_KIND: road_limit_cap, BUMP_KIND: bump_cap})
         if ready:
           for kind, value in ready.items():

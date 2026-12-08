@@ -1,4 +1,5 @@
-"""Road speed limit as kovaCameraEvents (navigation.road_speed_limit_profile).
+"""Road speed limit as kovaCameraEvents (while navigation.road_speed_limit_sync is 2; kova_paramstree_1208: the profile follows the
+driving personality, the road speed limit profile setting is retired).
 
 The limit comes from the carrot-compatible app over WebSocket v2 (speed.road_limit_kph) while the
 app is connected, else from the stock navigation CAN (carrot carrot_serv: CS.speedLimit only while
@@ -15,13 +16,15 @@ unknown or stale limit reports the old one passed, so plannerd returns with the 
 """
 from dataclasses import dataclass, field
 
-from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_PROFILE_KEY
+from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_SYNC_KEY
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2, speed_ramp
 from openpilot.kovapilot.navigation.kova_navi_udp import MAX_LIMIT_KPH, MIN_LIMIT_KPH
 from openpilot.kovapilot.navigation.vehicle_navi import CAMERA_DISTANCE_TIME_S, PASSED_REPORT_NS
 
 
-ROAD_LIMIT_KEY = ROAD_LIMIT_PROFILE_KEY
+# KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07): the setting that turns the road limit events on (the sync 2), not a profile.
+# KOVA: 도로 제한 사건을 켜는 설정 = 동기화(2 일 때).
+ROAD_LIMIT_KEY = ROAD_LIMIT_SYNC_KEY
 ROAD_LIMIT_SOURCE = "road_limit"
 # Room for the plannerd approach: its smallest cruise jerk (longitudinal_planner min(J_CRUISE_VALS)),
 # a response reserve and the camera finish margin (camera_profile.target_distance, profile 3).

@@ -415,11 +415,12 @@ def test_the_setting_definition_and_the_one_judgement():
           setting["applyPolicy"], setting["readers"]) == ("enum", "switch", [0, 1], 0, 0, "immediate",
                                                           ["openpilot.kovapilot.lateral.auto_lane_change"])
   assert setting["title"]["ko"] == "차선 변경 시도 대기시 원터치 방향지시등 유지"
+  # kova_paramstree_1208 (janpoo 12/08 12:48:24 4 A): under the automatic turn signal 2 (its parent, the first setting value), then
+  # the lane change 2; the value condition of before (optionRequires 1: the turn signal 2, fallback 0) is that dependency now
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in setting["dependencies"]] == [
-    "blindSpotMonitor", ("steering.lane_change_mode", 2), "blinkerOutput"]
-  rule = setting["optionRequires"]["1"]
-  assert rule["fallback"] == 0 and [(d["setting"], d["equals"]) for d in rule["requires"]] == [("steering.auto_blinker", 2)]
-  assert sc.parent_of(setting) == "steering.lane_change_mode"
+    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput"]
+  assert "optionRequires" not in setting
+  assert sc.parent_of(setting) == "steering.auto_blinker"
   keys = [s["key"] for s in catalog["settings"]]
   assert keys.index(KEY) == keys.index("steering.lane_camera_nav_edge") + 1
   # the KovaLink row is off at the off value and active at 1

@@ -84,7 +84,9 @@ def test_cruise_config_preserves_legacy_then_uses_shared_settings(tmp_path):
   params.put(KOVA_PARAMS_KEY, {
     "schemaVersion": 1,
     "revision": 3,
-    "values": {"display.onroad_brightness_fixed": 75, "navigation.speed_camera_profile": 2},
+    # KOVA kova_paramstree_1208: the stock ACC sync diagnostics runs under the labs switch - saved with it on
+    # KOVA: 진단은 실험실 밑 — 실험실 켬 값만 더함(기대값 그대로).
+    "values": {"display.onroad_brightness_fixed": 75, "navigation.speed_camera_profile": 2, "labs.enabled": 1},
   }, block=True)
   params.put_bool("CruiseAcceleratorSync", True, block=True)
   params.put_bool("CruiseAcceleratorSyncStockShadow", True, block=True)

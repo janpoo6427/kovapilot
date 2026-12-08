@@ -83,12 +83,14 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     BRIGHTNESS_MODE_KEY: 1, "navigation.speed_camera_profile": 2, "display.onroad_brightness_fixed": 75,
     "power.auto_power_off_minutes": 1440, "display.onroad_screen_mode": 0,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
-    "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+    "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
     "navigation.road_speed_limit_sync": 0,  # kova_limitsync_1203, default off
     "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
     "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
     "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
     "steering.stock_lfa_green": 0,  # kova_lfagreen3_1208: new key, default 0 (off)
+    # kova_paramstree_1208: the road speed limit profile retired (not kept), the labs switch new (default 0)
+    "labs.enabled": 0,
   }
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
@@ -147,12 +149,13 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       AUTO_CRUISE_KEY: 0, "steering.lane_change_mode": 1, "steering.stock_hda_sync": 1, "steering.stock_hda_road_override": 0,
     "steering.stock_hands_off_clear": 1, "steering.lane_centering": 0, "steering.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
-      "navigation.road_speed_limit_profile": 0, "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
+      "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
       "navigation.road_speed_limit_sync": 0,
       "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
       "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
       "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
       "steering.stock_lfa_green": 0,  # kova_lfagreen3_1208: new key, default 0 (off)
+      "labs.enabled": 0,  # kova_paramstree_1208: new key, default 0 (off); the road speed limit profile retired
     },
   }
   assert backend.put_calls[0][2] is True
@@ -296,17 +299,23 @@ def test_janpoo_comma_settings_need_no_write():
   # navigation.road_speed_limit_sync, kova_laneguardfix_1203 steering.lane_camera_nav_edge (all default 0): that comma's
   # store gets these keys once, nothing else
   # kova_lclowflag_1205 added steering.lane_centering_low (default 1), kova_lcfix_1206 steering.lane_change_one_touch_hold (0)
+  # kova_paramstree_1208 added labs.enabled (0) and retired navigation.road_speed_limit_profile: the saved 0 is dropped in the
+  # same one write
   new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
               "steering.lane_camera_nav_edge", "steering.lane_centering_low", "steering.lane_change_one_touch_hold",
-              "steering.stock_lfa_green"}  # kova_lfagreen3_1208: new key, default 0 (off)
-  assert set(values) | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
+              "steering.stock_lfa_green",  # kova_lfagreen3_1208: new key, default 0 (off)
+              "labs.enabled"}
+  retired = {"navigation.road_speed_limit_profile"}
+  assert set(values) - retired | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
   backend = MemoryBackend({"schemaVersion": 1, "revision": 31, "values": dict(values)})
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == 1
-  assert backend.value["values"] == {**values, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
+  kept = {key: value for key, value in values.items() if key not in retired}
+  assert backend.value["values"] == {**kept, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
                                     "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0,
                                     "steering.lane_centering_low": 1, "steering.lane_change_one_touch_hold": 0,
-                                    "steering.stock_lfa_green": 0}  # kova_lfagreen3_1208
+                                    "steering.stock_lfa_green": 0,  # kova_lfagreen3_1208
+                                    "labs.enabled": 0}
   writes = len(backend.put_calls)
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == writes

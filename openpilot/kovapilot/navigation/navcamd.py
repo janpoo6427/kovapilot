@@ -99,7 +99,9 @@ class NavCamera:
     self.navi_position: tuple[int, int] | None = None  # (mono ns, 0x4B4 POS_RANGE_AVG_SPEED) of the last 0x4B4
     self.segment_4b9_seen = False
     self.alt_navi_seen = False  # an 8-byte 0x4B5 / 0x4DE: GV80-style stock navigation, 0x4B4 is no zone average there
-    # Road limit events only while plannerd follows them (navigation.road_speed_limit_profile).
+    # Road limit events only while plannerd follows them (navigation.road_speed_limit_sync 2; kova_paramstree_1208: the road
+    # speed limit profile setting is retired, the profile follows the driving personality in plannerd).
+    # KOVA: 도로 제한 사건은 동기화 2 일 때만(프로필은 plannerd 가 주행 성향 칸으로).
     self.road_limit = RoadLimitTracker(session) if road_limit else None
     self.signal = signal
     # The stock warning becomes camera events only while plannerd follows them; it is read anyway for
@@ -392,8 +394,9 @@ def main():
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   # this start: plannerd names the same CarParams file stamp with the profiles it runs (kova_settingsapply2_1203 (마))
   start = param_stamp(params, "CarParams")
-  # plannerd reads camera events only with openpilot longitudinal and a speed camera, speed bump or
-  # road speed limit profile; the guidance (kovaNavigation) is published on every drive.
+  # plannerd reads camera events only with openpilot longitudinal and a speed camera or speed bump profile or the road speed
+  # limit sync 2 (kova_paramstree_1208: read_profiles gives the road limit kind not 0 then); the guidance (kovaNavigation) is
+  # published on every drive.
   profiles = read_profiles(params) if CP.openpilotLongitudinalControl and not CP.dashcamOnly else {}
   profile = max(profiles.values(), default=0)
   # KOVA kova_settingsapply_1203 B: a profile turned on while driving gets its inputs from then on. kova_settingsapply2_1203

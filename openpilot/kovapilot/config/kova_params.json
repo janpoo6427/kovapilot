@@ -5,6 +5,15 @@
   "locales": ["ko", "en"],
   "groups": [
     {
+      "id": "engagement",
+      "order": 50,
+      "title": {"ko": "주행 보조", "en": "Driving assistance"},
+      "description": {
+        "ko": "openpilot이 주행 보조를 맡는 방식(종방향 제어·항시 조향·자동 크루즈) 설정입니다.",
+        "en": "How openpilot takes on driving assistance (longitudinal control, always-on steering, automatic cruise)."
+      }
+    },
+    {
       "id": "steering",
       "order": 100,
       "title": {"ko": "조향", "en": "Steering"},
@@ -14,10 +23,10 @@
       }
     },
     {
-      "id": "navigation",
-      "order": 200,
-      "title": {"ko": "내비게이션", "en": "Navigation"},
-      "description": {"ko": "내비게이션 기반 주행 보조 설정입니다.", "en": "Navigation-based driving assistance settings."}
+      "id": "cruise",
+      "order": 150,
+      "title": {"ko": "크루즈", "en": "Cruise"},
+      "description": {"ko": "크루즈 설정속도와 감속(내비 속도 제한·커브) 관련 설정입니다.", "en": "Cruise set speed and slowdown (navigation speed limits, curves) settings."}
     },
     {
       "id": "display",
@@ -27,12 +36,6 @@
         "ko": "comma 장치 화면 표시와 관련된 사용자 설정입니다. 차량 제어에는 영향을 주지 않습니다.",
         "en": "User settings for the comma device screen. They do not affect vehicle control."
       }
-    },
-    {
-      "id": "cruise",
-      "order": 300,
-      "title": {"ko": "크루즈", "en": "Cruise"},
-      "description": {"ko": "크루즈 설정속도 관련 설정입니다.", "en": "Cruise set speed settings."}
     },
     {
       "id": "power",
@@ -45,17 +48,26 @@
       "order": 500,
       "title": {"ko": "소프트웨어", "en": "Software"},
       "description": {"ko": "콤마 소프트웨어 업데이트 설정입니다. 차량 제어에는 영향을 주지 않습니다.", "en": "Comma software update settings. They do not affect vehicle control."}
+    },
+    {
+      "id": "labs",
+      "order": 900,
+      "title": {"ko": "실험실", "en": "Labs"},
+      "description": {
+        "ko": "시험 중인 기능과 진단입니다. '실험실 기능'을 끄면 밑의 설정이 보이지 않고 차에서도 꺼진 것과 같습니다(저장값은 그대로).",
+        "en": "Features under test and diagnostics. With 'Labs features' off the settings below are hidden and off on the car as well (their saved values stay)."
+      }
     }
   ],
   "bundles": [
     {
       "id": "navigation.speed_limits",
-      "groupId": "navigation",
-      "order": 100,
+      "groupId": "cruise",
+      "order": 120,
       "title": {"ko": "내비 속도 제한", "en": "Navigation speed limits"},
       "description": {
-        "ko": "카메라, 도로 제한속도, 과속방지턱 감속과 도로 제한 속도 동기화를 한 항목에서 따로 고릅니다.",
-        "en": "Choose speed camera, road speed limit and speed bump slowdown and the road speed limit sync separately in one item."
+        "ko": "과속 카메라 감속, 도로 제한 속도 동기화, 과속방지턱 감속을 한 항목에서 따로 고릅니다.",
+        "en": "Choose speed camera slowdown, the road speed limit sync and speed bump slowdown separately in one item."
       }
     },
     {
@@ -154,8 +166,8 @@
       "dependencies": [
         {"condition": "independentLateralControl", "title": {"ko": "독립 횡제어 지원 및 연동", "en": "Independent lateral control support and integration"}}
       ],
-      "groupId": "steering",
-      "order": 100,
+      "groupId": "engagement",
+      "order": 110,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
@@ -341,7 +353,7 @@
       "offValue": 0,
       "readers": ["openpilot.kovapilot.lateral.lane_centering"],
       "groupId": "steering",
-      "order": 108,
+      "order": 100,
       "type": "enum",
       "control": "switch",
       "options": [
@@ -379,7 +391,7 @@
       "offValue": 0,
       "readers": ["openpilot.kovapilot.lateral.lane_centering"],
       "groupId": "steering",
-      "order": 109,
+      "order": 101,
       "type": "enum",
       "control": "switch",
       "options": [
@@ -472,17 +484,12 @@
       "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
       "dependencies": [
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
+        {"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}},
         {"setting": "steering.lane_change_mode", "equals": 2, "title": {"ko": "차선 변경 '자동'", "en": "Lane change 'Automatic'"}},
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
       ],
-      "optionRequires": {
-        "1": {
-          "requires": [{"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}}],
-          "fallback": 0
-        }
-      },
       "groupId": "steering",
-      "order": 111,
+      "order": 121,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
@@ -514,7 +521,7 @@
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
       ],
       "groupId": "steering",
-      "order": 112,
+      "order": 120,
       "type": "enum",
       "options": [0, 1, 2],
       "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "내비 회전·진출입 램프", "en": "Navigation turns and ramps"}, "2": {"ko": "내비 회전·진출입 램프 + 차선 변경", "en": "Navigation turns, ramps and lane changes"}},
@@ -538,8 +545,8 @@
       "dependencies": [
         {"condition": "autoCruiseCapable", "title": {"ko": "자동 크루즈 지원", "en": "Automatic cruise support"}}
       ],
-      "groupId": "steering",
-      "order": 80,
+      "groupId": "engagement",
+      "order": 120,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
@@ -564,9 +571,9 @@
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
-      "groupId": "navigation",
+      "groupId": "cruise",
       "bundleId": "navigation.speed_limits",
-      "order": 100,
+      "order": 120,
       "type": "enum",
       "options": [0, 1, 2, 3],
       "optionTitles": {
@@ -591,14 +598,14 @@
       "key": "navigation.road_speed_limit_sync",
       "statusTitle": {"ko": "제한 속도 동기화", "en": "Speed limit sync"},
       "offValue": 0,
-      "readers": ["openpilot.kovapilot.bridges.road_limit_sync"],
+      "readers": ["openpilot.kovapilot.bridges.road_limit_sync", "openpilot.kovapilot.bridges.camera_runtime"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
         {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}}
       ],
-      "groupId": "navigation",
+      "groupId": "cruise",
       "bundleId": "navigation.speed_limits",
-      "order": 102,
+      "order": 121,
       "type": "enum",
       "options": [0, 1, 2],
       "optionTitles": {
@@ -609,40 +616,8 @@
       "defaultValue": 0,
       "title": {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"},
       "description": {
-        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 이때 줄이는 세기와 돌아오는 성향은 도로 제한속도 프로필이 정합니다(프로필을 끄면 크루즈 감속). 도로 제한속도 프로필과 같은 지금 제한속도(연결된 내비 앱(TMAP), 없으면 순정 내비)를 쓰고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다.",
-        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). The road speed limit profile then selects how the car slows down and resumes (with the profile off, the cruise deceleration). Uses the same current limit as the road speed limit profile (the connected navigation app (TMAP), else the stock navigation) and changes the set speed once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once."
-      },
-      "access": "readWrite",
-      "risk": "control",
-      "applyPolicy": "immediate",
-      "savePolicy": "anytime",
-      "availability": "available"
-    },
-    {
-      "key": "navigation.road_speed_limit_profile",
-      "statusTitle": {"ko": "제한 속도 감속", "en": "Speed limit slowdown"},
-      "offValue": 0,
-      "readers": ["openpilot.kovapilot.bridges.camera_runtime"],
-      "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"setting": "navigation.road_speed_limit_sync", "equals": 2, "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}
-      ],
-      "groupId": "navigation",
-      "bundleId": "navigation.speed_limits",
-      "order": 103,
-      "type": "enum",
-      "options": [0, 1, 2, 3],
-      "optionTitles": {
-        "0": {"ko": "사용 안 함", "en": "Off"},
-        "1": {"ko": "여유", "en": "Early"},
-        "2": {"ko": "균형", "en": "Balanced"},
-        "3": {"ko": "근접", "en": "Late"}
-      },
-      "defaultValue": 0,
-      "title": {"ko": "도로 제한속도 프로필", "en": "Road speed limit profile"},
-      "description": {
-        "ko": "도로 제한 속도 동기화가 '올리고 내리기'일 때, 설정 속도를 낮은 도로 제한속도로 맞추며 줄이는 세기와 제한이 높아지거나 없어지면 돌아오는 성향을 설정합니다. 동기화가 '끔'이나 '올리기만'이면 도로 제한속도로 줄이지 않고 운전자가 정한 설정 속도대로 갑니다. 그 제한 동안 크루즈 버튼이나 크루즈 악셀 동기화로 설정 속도를 바꾸면 그 제한으로는 줄이지 않습니다. 순정 내비나 연결된 내비 앱(TMAP)의 지금 제한속도를 씁니다. 주행 중에도 바로 적용됩니다(지금 줄이고 있는 지점이 끝난 뒤부터).",
-        "en": "With the road speed limit sync on 'Raise and lower', selects how the car slows down to a lower road speed limit as the set speed goes to it, and how quickly it resumes when the limit rises or ends. With the sync off or on 'Raise only', the car does not slow down to the road speed limit and follows the set speed you chose. After you change the set speed with the cruise buttons or the cruise accelerator sync under a limit, the car does not slow down to that limit. Uses the current limit from the stock navigation or the connected navigation app (TMAP). Applies at once, also while driving (after the point that slows the car now)."
+        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 더 낮은 제한을 받으면 바로 줄이기 시작해 최대 1.2 m/s²로 그 제한까지 줄이고, 제한이 오르거나 끝나면 다시 빨라지는 가속은 차 간격 칸(주행 성향)을 따릅니다(1칸 0.8, 2칸 0.55, 3·4칸 0.35 m/s²). 지금 제한속도는 연결된 내비 앱(TMAP), 없으면 순정 내비에서 받고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 설정 속도를 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다(주행 중 차 간격 칸을 바꾸면 지금 줄이고 있는 제한이 끝난 뒤부터).",
+        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). On a lower limit the car starts slowing down at once, at up to 1.2 m/s², to that limit; when the limit rises or ends it speeds up again at the rate of the distance button level (driving personality): level 1 0.8, level 2 0.55, levels 3 and 4 0.35 m/s². The current limit comes from the connected navigation app (TMAP), else the stock navigation, and the set speed changes once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once (a new distance button level while driving: after the limit that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",
@@ -658,9 +633,9 @@
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
       ],
-      "groupId": "navigation",
+      "groupId": "cruise",
       "bundleId": "navigation.speed_limits",
-      "order": 104,
+      "order": 122,
       "type": "enum",
       "options": [0, 1, 2, 3],
       "optionTitles": {
@@ -845,10 +820,11 @@
       "readers": ["openpilot.kovapilot.longitudinal.lane_change_speed"],
       "dependencies": [
         {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-        {"condition": "radarTracks", "title": {"ko": "레이더 자료", "en": "Radar data"}}
+        {"condition": "radarTracks", "title": {"ko": "레이더 자료", "en": "Radar data"}},
+        {"setting": "steering.lane_change_mode", "in": [1, 2], "title": {"ko": "차선 변경 '조향 개입 시'·'자동'", "en": "Lane change 'On steering input' or 'Automatic'"}}
       ],
-      "groupId": "cruise",
-      "order": 160,
+      "groupId": "steering",
+      "order": 112,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
@@ -866,16 +842,40 @@
       "availability": "available"
     },
     {
+      "key": "labs.enabled",
+      "statusTitle": {"ko": "실험실", "en": "Labs"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.config.cruise_sync_settings"],
+      "groupId": "labs",
+      "order": 100,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "실험실 기능", "en": "Labs features"},
+      "description": {
+        "ko": "켜면 시험 중인 기능과 진단 설정(지금은 순정 ACC 동기화 진단)이 이 밑에 보이고 쓸 수 있습니다. 끄면 그 설정들이 보이지 않고 차에서도 꺼진 것과 같습니다(저장값은 그대로라 다시 켜면 전처럼). 바로 적용됩니다.",
+        "en": "When on, the features under test and the diagnostics (now the stock ACC sync diagnostics) show below and can be used. When off they are hidden and off on the car as well (their saved values stay, so turning it on again brings them back as they were). Applies at once."
+      },
+      "access": "readWrite",
+      "risk": "behavior",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "cruise.accelerator_sync_stock_shadow",
       "statusTitle": {"ko": "순정 ACC 진단", "en": "Stock ACC check"},
       "offValue": 0,
       "readers": ["openpilot.kovapilot.config.cruise_sync_settings"],
       "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
         {"condition": "stockCruiseSpeedOwner", "title": {"ko": "순정 ACC 설정속도 제어", "en": "Stock ACC cruise set speed control"}},
         {"condition": "acceleratorDisengagementOff", "title": {"ko": "가속페달을 밟을 때 주행 보조 해제 · 끔", "en": "Disengage on accelerator pedal · Off"}}
       ],
-      "groupId": "cruise",
-      "order": 200,
+      "groupId": "labs",
+      "order": 101,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
@@ -975,8 +975,8 @@
       "offValue": 0,
       "storage": {"kind": "params", "param": "AlphaLongitudinalEnabled"},
       "readers": ["openpilot.selfdrive.car.card"],
-      "groupId": "cruise",
-      "order": 290,
+      "groupId": "engagement",
+      "order": 100,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],

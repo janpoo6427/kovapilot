@@ -387,3 +387,12 @@ def effective_values(catalog: dict[str, Any], values: dict[str, Any], conditions
 def car_effective(setting: dict[str, Any], values: dict[str, Any], CP, params=None) -> Any:
   """The value the car runs for one setting with this start's CarParams (the manager: the lane camera process)."""
   return evaluate([setting], values, facts(CP, params))[setting["key"]]["effective"]
+
+
+def setting_effective(setting: dict[str, Any], values: dict[str, Any]) -> Any:
+  """KOVA kova_paramstree_1208 (janpoo 12/08 12:48:24 decision 6): the value the car runs for one setting by its setting
+  dependencies, its car conditions taken as met: for a reader that leaves those to the car code as before (card: the stock ACC
+  sync diagnostics only logs in stock ACC), so a setting under the labs switch is off on the car while the switch is off.
+  KOVA: 설정 값 조건(실험실 스위치)만 같은 판단으로 — 차 조건은 지금처럼 읽는 코드가 스스로."""
+  met = {dependency["condition"]: MET for dependency in setting.get("dependencies", ()) if "condition" in dependency}
+  return evaluate([setting], values, met)[setting["key"]]["effective"]

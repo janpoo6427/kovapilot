@@ -3,7 +3,9 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from openpilot.kovapilot.config.kova_params import CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, KovaParamsError, KovaParamsStore
+from openpilot.kovapilot.config.kova_params import (CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, LABS_ENABLED_KEY, KovaParamsError,
+                                                   KovaParamsStore, bundled_setting)
+from openpilot.kovapilot.config.setting_conditions import setting_effective
 
 
 def read_cruise_sync_settings(store: KovaParamsStore) -> tuple[bool, bool]:
@@ -11,7 +13,22 @@ def read_cruise_sync_settings(store: KovaParamsStore) -> tuple[bool, bool]:
     values = store.values()
   except (KovaParamsError, RuntimeError):
     return False, False
-  return values[CRUISE_SYNC_KEY] == 1, values[CRUISE_SYNC_SHADOW_KEY] == 1
+  # KOVA kova_paramstree_1208 (janpoo 12/08 12:48:24 decision 6 'a labs option, its settings under it, not shown while it is off'):
+  # the diagnostics is under the labs switch; with it off it is hidden and off on the car (the same judgement, setting_conditions;
+  # the saved value stays). With it on as before (its car conditions are card's own: it only logs in stock ACC).
+  # KOVA: 실험실이 꺼져 있으면 진단은 숨고 차에서도 꺼짐(같은 조건 판단, 저장값 그대로). 실험실 켬이면 지금과 같음.
+  stock_shadow = setting_effective(bundled_setting(CRUISE_SYNC_SHADOW_KEY), values)
+  return values[CRUISE_SYNC_KEY] == 1, stock_shadow == 1
+
+
+def read_labs_enabled(store) -> int:
+  """KOVA kova_paramstree_1208: labs.enabled (LABS_ENABLED_KEY) as the car takes it, 0 when unreadable; the settings under it
+  take it through their dependency (read_cruise_sync_settings)."""
+  try:
+    value = store.values().get(LABS_ENABLED_KEY, 0)
+  except (KovaParamsError, RuntimeError):
+    return 0
+  return value if type(value) is int and value in (0, 1) else 0
 
 
 def _applied_path() -> Path:

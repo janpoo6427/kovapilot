@@ -17,7 +17,7 @@ from openpilot.common.constants import CV
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
 from openpilot.kovapilot.bridges.road_limit_sync import (LIMIT_TIMEOUT_NS, RoadLimitSyncBridge, read_road_limit_sync,
                                                        road_limit_sync_supported)
-from openpilot.kovapilot.config.kova_params import (ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
+from openpilot.kovapilot.config.kova_params import (ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
                                                   load_bundled_catalog)
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.longitudinal.road_limit_sync import (RAISE_AND_LOWER, RAISE_ONLY, SYNC_HOLD_NS, RoadLimitSync, limit_number,
@@ -130,7 +130,8 @@ def synced(monkeypatch, set_kph, limit, **kwargs):
 
 def test_catalog_item_next_to_the_road_speed_limit_profile():
   settings = {setting["key"]: setting for setting in load_bundled_catalog()["settings"]}
-  sync, profile = settings[ROAD_LIMIT_SYNC_KEY], settings[ROAD_LIMIT_PROFILE_KEY]
+  # kova_paramstree_1208: the road speed limit profile is retired; the sync sits between the camera and the bump profile
+  sync, camera = settings[ROAD_LIMIT_SYNC_KEY], settings["navigation.speed_camera_profile"]
   assert ROAD_LIMIT_SYNC_KEY == "navigation.road_speed_limit_sync"
   assert sync["title"] == {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"}
   assert (sync["type"], sync["options"], sync["defaultValue"]) == ("enum", [0, 1, 2], 0)
@@ -144,9 +145,10 @@ def test_catalog_item_next_to_the_road_speed_limit_profile():
   assert "Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it." in en
   assert "Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down)." in en
   for field in ("groupId", "bundleId", "access", "risk", "savePolicy", "availability"):
-    assert sync[field] == profile[field], field
-  # kova_settingsfix_1204: the profile follows its parent, the sync (a setting dependency is drawn under its parent)
-  assert sync["order"] < profile["order"] < settings[SPEED_BUMP_PROFILE_KEY]["order"]
+    assert sync[field] == camera[field], field
+  # kova_settingsfix_1204: the profile follows its parent, the sync (a setting dependency is drawn under its parent);
+  # kova_paramstree_1208: no profile any more, the sync in the item between the camera and the bump
+  assert camera["order"] < sync["order"] < settings[SPEED_BUMP_PROFILE_KEY]["order"]
   assert sync["applyPolicy"] == "immediate"  # card reads it every 0.1 s
   # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
   assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner"]

@@ -7,9 +7,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from openpilot.kovapilot.bridges.camera_shadow import CameraShadow
-from openpilot.kovapilot.config.kova_params import (KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend, ROAD_LIMIT_PROFILE_KEY,
+from openpilot.kovapilot.config.kova_params import (KovaParamsError, KovaParamsStore, ParamsKovaParamsBackend, ROAD_LIMIT_SYNC_KEY,
                                                    SPEED_BUMP_PROFILE_KEY)
 from openpilot.kovapilot.config.kova_params_cache import file_stamp, saved_stamp
+from openpilot.kovapilot.config.personality_weights import road_limit_profile
+from openpilot.kovapilot.longitudinal.road_limit_sync import RAISE_AND_LOWER
 from openpilot.kovapilot.navigation.camera_input import CameraInput, MAX_CAMERA_AGE_NS
 from openpilot.kovapilot.navigation.camera_profile import CAMERA_PROFILE_KEY, PROFILE_ACCEL_MPS2, PROFILE_JERK_MPS3
 
@@ -19,9 +21,13 @@ CAMERA_BATCH_LIMIT = 16
 MAX_TRACKED_CAMERAS = 256
 MAX_MOTION_SAMPLE_GAP_NS = 250_000_000
 # kovaCameraEvents carries speed cameras, speed bumps and the road speed limit; each kind has its own
-# profile setting and its own CameraRuntime in plannerd.
+# profile and its own CameraRuntime in plannerd.
 CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND = "camera", "bump", "road_limit"
-PROFILE_KEYS = {CAMERA_KIND: CAMERA_PROFILE_KEY, BUMP_KIND: SPEED_BUMP_PROFILE_KEY, ROAD_LIMIT_KIND: ROAD_LIMIT_PROFILE_KEY}
+# KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): the setting each kind follows. The road limit kind has
+# no profile setting any more (navigation.road_speed_limit_profile retired): it is on while the road speed limit sync is 2 (raise
+# and lower) and runs the profile of the driving personality (personality_weights.ROAD_LIMIT_PROFILE).
+# KOVA: 도로 제한은 프로필 설정 없이 동기화 2 일 때 켜지고, 프로필은 주행 성향 칸(1칸 근접·2칸 균형·3·4칸 여유)을 따름.
+PROFILE_KEYS = {CAMERA_KIND: CAMERA_PROFILE_KEY, BUMP_KIND: SPEED_BUMP_PROFILE_KEY, ROAD_LIMIT_KIND: ROAD_LIMIT_SYNC_KEY}
 ROAD_LIMIT_SOURCE = "road_limit"  # navigation/road_limit.py
 # KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A'): plannerd's speed cameras reach their limit at least this far before the
 # camera whatever the profile (CameraRuntime min_finish_m; road limits and speed bumps keep 0).
@@ -42,9 +48,27 @@ def read_camera_profile(params) -> int:
   return read_profile(params, CAMERA_PROFILE_KEY)
 
 
-def read_profiles(params) -> dict[str, int]:
-  """Profile of every kovaCameraEvents kind, 0 when off or unreadable."""
-  return {kind: read_profile(params, key) for kind, key in PROFILE_KEYS.items()}
+def read_profiles(params, personality=None) -> dict[str, int]:
+  """Profile of every kovaCameraEvents kind, 0 when off or unreadable. KOVA kova_paramstree_1208: the road limit kind runs the
+  profile of the driving personality (None or unknown: standard) while the road speed limit sync is 2, else 0.
+  KOVA: 도로 제한 = 동기화 2 일 때 주행 성향 칸의 프로필, 아니면 0."""
+  profiles = {kind: read_profile(params, key) for kind, key in PROFILE_KEYS.items() if kind != ROAD_LIMIT_KIND}
+  on = read_profile(params, PROFILE_KEYS[ROAD_LIMIT_KIND]) == RAISE_AND_LOWER
+  profiles[ROAD_LIMIT_KIND] = road_limit_profile(personality) if on else 0
+  return profiles
+
+
+def road_limit_switch(pending: dict[str, int], running: dict[str, int], saved: dict[str, int], personality) -> dict[str, int]:
+  """KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17): plannerd's pending profile changes with the road limit kind
+  of this frame: the driving personality's profile while the saved settings turn the road limit on (saved[ROAD_LIMIT_KIND]
+  not 0: the sync 2), else 0. A new level while driving waits as a new saved profile does (profile_switches: until the road
+  limit point slowing the car now and its way back up are finished). The personality comes from selfdriveState, no Params.
+  KOVA: 주행 중 칸을 바꾸면 저장 프로필 바꿈과 같은 길(지금 줄이던 구간이 끝난 뒤) — 매 프레임 Params 읽기 0."""
+  wanted = road_limit_profile(personality) if saved.get(ROAD_LIMIT_KIND) else 0
+  pending = {kind: value for kind, value in pending.items() if kind != ROAD_LIMIT_KIND}
+  if wanted != running.get(ROAD_LIMIT_KIND, 0):
+    pending[ROAD_LIMIT_KIND] = wanted
+  return pending
 
 
 # KOVA kova_settingsapply_1203 B (janpoo 2026-12-03 21:50 "주행 중에 바로 바꿔도 되는 건 그렇게 해"): the profiles are read again

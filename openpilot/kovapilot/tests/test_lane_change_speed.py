@@ -362,7 +362,8 @@ def test_not_for_cars_without_radar_or_openpilot_longitudinal():
 def test_setting_in_catalog_and_reader_default():
   settings = {s["key"]: s for s in json.loads(CATALOG_PATH.read_text(encoding="utf-8"))["settings"]}
   s = settings[lcs.LANE_CHANGE_SPEED_KEY]
-  assert (s["groupId"], s["options"], s["defaultValue"], s["applyPolicy"]) == ("cruise", [0, 1], 1, "immediate")
+  # kova_paramstree_1208 (janpoo 12/08 12:48:24 5 A): drawn in the steering group under the lane change 1 or 2
+  assert (s["groupId"], s["options"], s["defaultValue"], s["applyPolicy"]) == ("steering", [0, 1], 1, "immediate")
   # kova_settingsfix_1204: plannerd makes it only with radar tracks (not CP.radarUnavailable): a condition now
-  assert [d["condition"] for d in s["dependencies"]] == ["openpilotLongitudinalApplied", "radarTracks"]
+  assert [d["condition"] for d in s["dependencies"] if "condition" in d] == ["openpilotLongitudinalApplied", "radarTracks"]
   assert lcs.read_lane_change_speed(None) is lcs.SPEED_DEFAULT is True

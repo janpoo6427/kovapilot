@@ -8,6 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from openpilot.kovapilot.config.cruise_sync_settings import read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, CURVE_SLOWDOWN_KEY, KOVA_PARAMS_KEY, KovaParamsStore
 from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
+from openpilot.kovapilot.config.kova_params import LABS_ENABLED_KEY  # kova_paramstree_1208
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.gateway import lan
 from openpilot.kovapilot.gateway.git_maintenance import GitRepository
@@ -113,7 +114,8 @@ def test_gateway_reports_saved_and_applied_dependency_states_without_rewriting_p
         return await response.json()
 
       def state(item, condition):
-        return next(d["state"] for d in item["dependencies"] if d["condition"] == condition)
+        # kova_paramstree_1208: a setting dependency (the labs switch over the diagnostics) has no condition
+        return next(d["state"] for d in item["dependencies"] if d.get("condition") == condition)
 
       assert state(await setting(CRUISE_SYNC_KEY), "openpilotLongitudinalApplied") == "unknown"
       # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
@@ -336,7 +338,10 @@ def test_gateway_updates_cruise_config_seen_by_another_store():
       assert settings[CRUISE_SYNC_KEY]["appliedValue"] == 0
       assert read_cruise_sync_settings(runtime) == (True, False)
 
-      payload = {"key": CRUISE_SYNC_SHADOW_KEY, "value": 1, "expectedRevision": 1}
+      # kova_paramstree_1208: the diagnostics runs under the labs switch - labs on first
+      payload = {"key": LABS_ENABLED_KEY, "value": 1, "expectedRevision": 1}
+      assert (await client.post("/v1/kova-params/update", json=payload)).status == 200
+      payload = {"key": CRUISE_SYNC_SHADOW_KEY, "value": 1, "expectedRevision": 2}
       response = await client.post("/v1/kova-params/update", json=payload)
       assert response.status == 200
       assert read_cruise_sync_settings(runtime) == (True, True)

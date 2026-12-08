@@ -23,12 +23,19 @@ _LEGACY_BRIGHTNESS_MODES = {
 CURVE_SLOWDOWN_KEY = "cruise.curve_slowdown"
 NAV_TURN_SLOWDOWN_KEY = "cruise.nav_turn_slowdown"
 CAMERA_PROFILE_KEY = "navigation.speed_camera_profile"
+# KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): retired - the road limit slowdown of the sync 2 follows
+# the driving personality (personality_weights.ROAD_LIMIT_PROFILE); the key stays for RETIRED_KEYS (a saved value is not read).
+# KOVA: 은퇴 — 동기화 2 의 도로 제한 감속은 주행 성향 칸을 따름. 저장값은 안 읽고 다음 쓰기에서 지움.
 ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
 # kova_limitsync_1203 (janpoo 12/03 20:18): raise a lower cruise set speed to the road speed limit (card)
 ROAD_LIMIT_SYNC_KEY = "navigation.road_speed_limit_sync"
 SPEED_BUMP_PROFILE_KEY = "navigation.speed_bump_profile"
 CRUISE_SYNC_KEY = "cruise.accelerator_sync"
 CRUISE_SYNC_SHADOW_KEY = "cruise.accelerator_sync_stock_shadow"
+# KOVA kova_paramstree_1208 (janpoo 12/08 12:48:24 decision 6): the labs switch; the settings under it (now the stock ACC sync
+# diagnostics) are shown and run only while it is on (a setting dependency, config/setting_conditions.py).
+# KOVA: 실험실 스위치 — 그 밑 설정(지금은 순정 ACC 동기화 진단)은 켜져 있을 때만 보이고 돎.
+LABS_ENABLED_KEY = "labs.enabled"
 LEGACY_PARAM_KEYS = {
   CRUISE_SYNC_KEY: "CruiseAcceleratorSync",
   CRUISE_SYNC_SHADOW_KEY: "CruiseAcceleratorSyncStockShadow",
@@ -46,8 +53,11 @@ RENAMED_KEYS = {
 }
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
-# personality (kovapilot/config/personality_weights.py).
-RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, *RENAMED_KEYS})
+# personality (kovapilot/config/personality_weights.py). navigation.road_speed_limit_profile (kova_paramstree_1208): the road
+# limit slowdown of the sync 2 follows the driving personality too, nothing carried over (janpoo 12/08 13:01:07).
+# KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
+RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
+                          *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting
 # with "storage" is kept outside the KovaParams store (a stock Params key the gateway reads and writes: openpilot
