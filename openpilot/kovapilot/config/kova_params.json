@@ -163,8 +163,8 @@
       "defaultValue": 0,
       "title": {"ko": "항시 조향", "en": "Always-on steering"},
       "description": {
-        "ko": "지원 차량(현대·기아·제네시스)에서 크루즈를 한 번 켜거나 LFA 버튼(CAN FD 차량)을 누르면 크루즈가 꺼져도 조향 보조를 이어 갑니다. 브레이크를 밟는 동안, 핸들을 직접 돌리는 동안, 정차 중에는 멈췄다가 다시 이어 가고, LFA 버튼을 다시 누르거나 P·R 단으로 바꾸거나 고장이 나면 꺼집니다. 다음 시동부터 적용됩니다.",
-        "en": "On supported vehicles (Hyundai, Kia, Genesis), steering assist continues after cruise turns off once cruise was engaged or the LFA button was pressed (CAN FD vehicles). It pauses while braking, while you steer, and at standstill, and turns off with the LFA button, in P or R, or on a fault. Applies from the next start."
+        "ko": "지원 차량(현대·기아·제네시스)에서 켜면 크루즈로 켠 조향 보조를 크루즈가 꺼진 뒤(브레이크·CANCEL)에도 이어 갑니다. LFA 버튼(CAN FD 차량)은 이 설정과 상관없이 콤마 조향을 켜고 끄며, LFA 버튼으로 켠 조향은 크루즈 없이도 이어 갑니다. 브레이크를 밟거나 핸들을 직접 돌려도 조향은 이어 가고, 정차 중·회생 제동 중·N·P·R 단(정차 중 안전띠를 풀거나 문을 열 때 포함)에는 멈췄다가 다시 이어 가며, LFA 버튼을 다시 누르거나 고장·운전자 감시 마지막 경고가 나면 꺼집니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai, Kia, Genesis), steering assist engaged with cruise continues after cruise turns off (brake, CANCEL). The LFA button (CAN FD vehicles) turns comma steering on and off whatever this setting, and steering turned on with it continues without cruise. Steering continues while you brake or steer; it pauses at standstill, during regenerative braking and in N, P or R (also an unlatched belt or open door while stopped) and resumes, and turns off with the LFA button, on a fault or at the last driver monitoring warning. Applies from the next start."
       },
       "access": "readWrite",
       "risk": "control",

@@ -326,8 +326,10 @@ def test_apply_flag_once_per_session():
   assert apply_always_on_lateral(cp, True)
   assert always_on_lateral_enabled(cp)
   assert cp.alternativeExperience == ALTERNATIVE_EXPERIENCE.ALLOW_AEB | ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
-  assert not apply_always_on_lateral(cp, False)
-  assert cp.alternativeExperience == ALTERNATIVE_EXPERIENCE.ALLOW_AEB
+  # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): this CAN FD car keeps the flag with the setting off (the LFA button), LfaOnly set
+  # KOVA kova_lfabtn_1208: CAN FD 차는 설정 끔이어도 비트 켬(LFA 버튼) + LfaOnly 칸 켬 — 옛 기대값(비트 0)을 새 뜻으로.
+  assert apply_always_on_lateral(cp, False) and cp.kovaAlwaysOnLateralLfaOnly
+  assert cp.alternativeExperience == ALTERNATIVE_EXPERIENCE.ALLOW_AEB | ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
   unsupported = _cp(always_on=False, passive=True)
   assert not apply_always_on_lateral(unsupported, True)
   assert unsupported.alternativeExperience == 0

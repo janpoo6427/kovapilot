@@ -66,7 +66,9 @@ def _session_flags(cp) -> SessionFlags:
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
   }
   flag = {
-    ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL),
+    # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): the LFA-only car has the flag with the setting off (the LFA button), the
+    # applied setting is off there. KOVA kova_lfabtn_1208: LFA 로만 켜는 차는 비트가 있어도 적용 값 = 끔(저장값과 같게).
+    ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL) and not bool(getattr(cp, "kovaAlwaysOnLateralLfaOnly", False)),
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
   }

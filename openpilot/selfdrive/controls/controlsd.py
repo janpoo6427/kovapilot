@@ -117,6 +117,10 @@ class Controls:
     CC.latActive = steering_requested(ss) and \
                    not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or (self.CP.steerAtStandstill and ss.active))
+    # KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): always-on lateral is engaged (also paused) - the car controller
+    # of an LFA-only car (CarParams.kovaAlwaysOnLateralLfaOnly) treats the panda flag as always-on lateral only while this is set.
+    # KOVA kova_lfabtn_1208: 항시 조향 켜짐(쉼 포함)을 차 쪽에 알림 — LFA 로만 켜는 차는 이 칸일 때만 항시 조향으로 봄.
+    CC.kovaAlwaysOnLateralEngaged = bool(getattr(ss, "alwaysOnLateralEngaged", False))
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
     # KOVA kova_stopaeb2_1206 E1: the planner brakes for a standing lead it may hit; with longitudinal active (no accelerator, no
     # brake, engaged) the car controller sends that request down at jerk 10 (opendbc hyundaicanfd.py STOPPED_LEAD_JERK)

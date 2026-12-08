@@ -40,13 +40,23 @@ This runtime owns the openpilot side, which must stay within that permission:
   The nudge toward a lane change (000007c3 16:48:50.43, the reason for the cd892f852 exception) is covered by this too;
   steering against an automatic lane change still ends it (AutoLaneChange opposite_steer), as with cruise engaged.
   KOVA: 상시 조향만 켜진 때도 핸들을 잡으면 조향을 멈추지 않는다(크루즈 켜진 때와 같은 한 길). 힘만 매끄럽게 줄이고 놓으면 천천히 돌려받는다.
+- KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): the LFA button turns comma steering on and off whatever the
+  setting on the cars whose panda reads it (CarParams.kovaAlwaysOnLateralLfaOnly with the setting off, the panda flag set as
+  with it on). There a cruise engagement does not arm always-on lateral: cruise steers and its steering ends with cruise, as
+  without the flag. The LFA button arms it by the same rules as with the setting on (no entry block) and it then outlives
+  cruise; the LFA button while cruise steers turns the steering off (driver_off, cruise drives on) and the next press arms
+  always-on lateral. A new cruise engagement turns the steering off by the LFA button on again, also with the setting off
+  (vault 10-Rules/FEATURE_DEFINITIONS.md "크루즈가 켜질 때 조향이 꺼져 있으면 같이 켠다"). Pause, disarm and alerts are unchanged.
+  KOVA kova_lfabtn_1208: 설정 끔 CAN FD 차 — 크루즈 켜짐은 항시 조향을 켜지 않고(크루즈 조향은 크루즈와 같이 꺼짐), LFA 버튼은 켬과
+  같은 규칙으로 항시 조향을 켬(크루즈가 꺼져도 이어 감). 크루즈 조향 중 LFA = 조향만 꺼짐, 다음 LFA = 항시 조향 켬. 새 크루즈 켜짐은
+  LFA 로 끈 조향을 다시 켬(끔에서도). 쉼·꺼짐·알림은 그대로.
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.engagement.always_lateral import LateralInputs, LateralState, next_lateral_state
 from openpilot.kovapilot.engagement.driver_condition import DRIVER_CONDITION_EVENTS, STOPPED_GEARS, stopped
-from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, lfa_button_engages
+from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, always_on_lateral_lfa_only, lfa_button_engages
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 EventName = log.OnroadEvent.EventName
@@ -96,6 +106,9 @@ class AlwaysLateralRuntime:
   def __init__(self, CP):
     self.available = always_on_lateral_enabled(CP)
     self.lfa_button = self.available and lfa_button_engages(CP)
+    # KOVA kova_lfabtn_1208: a cruise engagement arms always-on lateral only with the setting on (not the LFA-only car)
+    # KOVA kova_lfabtn_1208: 크루즈 켜짐이 항시 조향을 켜는지 = 설정 켬(LFA 로만 켜는 차는 아님)
+    self.cruise_arms = self.available and not always_on_lateral_lfa_only(CP)
     self.state = LateralState.DISABLED
     self.enabled_prev = False
     self.owner_prev = False  # always-on lateral was the only lateral owner
@@ -160,7 +173,8 @@ class AlwaysLateralRuntime:
     # steering now: always-on lateral, or engaged cruise unless the driver turned the steering off
     steering = self.engaged or (enabled and not self.driver_off)
     toggle_off = lfa_pressed and steering
-    request = cruise_engaged or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
+    # KOVA kova_lfabtn_1208: the cruise engagement arms it only with cruise_arms (the LFA button always)
+    request = (cruise_engaged and self.cruise_arms) or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
 
     was_engaged = self.engaged
     self.state = next_lateral_state(self.state, LateralInputs(
@@ -174,8 +188,10 @@ class AlwaysLateralRuntime:
     self.active = self.state is LateralState.ACTIVE and not CS.regenBraking
     if toggle_off:
       self.driver_off = True
-    elif self.engaged:
-      self.driver_off = False  # on again: the LFA button or a new cruise engagement
+    elif self.engaged or (cruise_engaged and not self.cruise_arms):
+      # on again: the LFA button or a new cruise engagement (KOVA kova_lfabtn_1208: with the LFA-only car too, which cruise does
+      # not arm; KOVA kova_lfabtn_1208: LFA 로만 켜는 차도 새 크루즈 켜짐이면 LFA 로 끈 조향을 다시 켬)
+      self.driver_off = False
 
     # alerts only matter while openpilot is not engaged, otherwise its own alerts apply
     owner = self.engaged and not enabled
