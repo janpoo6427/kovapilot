@@ -37,6 +37,7 @@ STOCK_CRUISE_FACTS = {
   "stockHdaSyncCapable": "unsupported",
   "handsOffClearCapable": "unsupported",
   "autoCruiseCapable": "unsupported",
+  "stockLfaGreenCapable": "unsupported",  # kova_lfagreen3_1208
 }
 DASHCAM_FACTS = {**STOCK_CRUISE_FACTS, "openpilotCruiseSpeedOwner": "unknown", "stockCruiseSpeedOwner": "unknown",
                  "independentLateralControl": "unsupported", "blindSpotMonitor": "unsupported"}

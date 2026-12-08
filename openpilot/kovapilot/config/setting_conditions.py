@@ -49,6 +49,7 @@ class CarFacts:
   stock_hda_sync: bool | None = None
   hands_off_clear: bool | None = None
   auto_cruise: bool | None = None
+  stock_lfa_green: bool | None = None  # kova_lfagreen3_1208
 
 
 class _WithOpenpilotLongitudinal:
@@ -95,6 +96,13 @@ def hands_off_clear_capable(cp) -> bool:
   return stock_hands_off_clear_available(cp)  # card apply_stock_hands_off_clear
 
 
+def stock_lfa_green_capable(cp) -> bool:
+  """KOVA kova_lfagreen3_1208: the stock LFA green flag (Hyundai/Kia CAN FD angle steering, the camera MDPS mirror).
+  KOVA kova_lfagreen3_1208: 순정 LFA 켜기 비트를 받는 차(card apply_stock_lfa_green 과 같은 판단)."""
+  from openpilot.kovapilot.vehicle.stock_lfa_green import stock_lfa_green_available
+  return stock_lfa_green_available(cp)  # card apply_stock_lfa_green
+
+
 def openpilot_auto_engage_capable(cp) -> bool:
   """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
   kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
@@ -124,7 +132,8 @@ def car_facts(cp) -> CarFacts:
   return CarFacts(longitudinal=longitudinal, independent_lateral=_guarded(always_on_lateral_supported, cp),
                   blind_spot=_guarded(blind_spot_monitor, cp), blinker=_guarded(blinker_output, cp),
                   radar=_guarded(radar_tracks, cp), stock_hda_sync=_guarded(stock_hda_sync_capable, cp),
-                  hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp))
+                  hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
+                  stock_lfa_green=_guarded(stock_lfa_green_capable, cp))
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -177,6 +186,7 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     "stockHdaSyncCapable": fact("stock_hda_sync"),
     "handsOffClearCapable": fact("hands_off_clear"),
     "autoCruiseCapable": fact("auto_cruise"),
+    "stockLfaGreenCapable": fact("stock_lfa_green"),  # kova_lfagreen3_1208
   }
 
 

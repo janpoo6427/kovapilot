@@ -34,6 +34,7 @@ DASHCAM_FACTS = {
   "stockHdaSyncCapable": "unsupported",
   "handsOffClearCapable": "unsupported",
   "autoCruiseCapable": "unsupported",
+  "stockLfaGreenCapable": "unsupported",  # kova_lfagreen3_1208
 }
 
 

@@ -22,6 +22,8 @@ from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
 from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, keep_camera_hda_road,
                                                         read_stock_hands_off_clear, read_stock_hda_road)
+# KOVA kova_lfagreen3_1208: stock LFA green flag (steering.stock_lfa_green). KOVA kova_lfagreen3_1208: 순정 LFA 켜기 비트.
+from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green, read_stock_lfa_green
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
 from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
@@ -181,6 +183,9 @@ class Car:
     apply_stock_hda_road(self.CP, read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or
                          keep_camera_hda_road(self.CP))
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # KOVA kova_lfagreen3_1208 (janpoo 12/08 13:21·13:33·13:37·14:27): stock LFA green while openpilot steers
+    # (steering.stock_lfa_green, default off), also chosen once per session. KOVA kova_lfagreen3_1208: 순정 LFA 켜기(다음 시동부터).
+    apply_stock_lfa_green(self.CP, read_stock_lfa_green(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
     # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)

@@ -38,6 +38,13 @@
       "guide": null
     },
     {
+      "id": "steering.stock_lfa_green",
+      "name": "콤마 조향 중 순정 LFA 켜기",
+      "state": "supported",
+      "reason": null,
+      "guide": null
+    },
+    {
       "id": "steering.lane_centering",
       "name": "차로 가운데 보정",
       "state": "supported",

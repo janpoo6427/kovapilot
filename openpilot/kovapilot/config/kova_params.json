@@ -133,6 +133,12 @@
       "unsupportedReason": {"ko": "순정 손 놓음 경고를 지울 수 없는 차", "en": "the stock hands-off warning cannot be removed on this car"}
     },
     {
+      "id": "stockLfaGreenCapable",
+      "title": {"ko": "콤마 조향 중 순정 LFA 켜기 지원(현대·기아 CAN FD 각도 조향)", "en": "Stock LFA on while openpilot steers support (Hyundai/Kia CAN FD angle steering)"},
+      "guide": {"ko": "순정 카메라로 핸들 모터 사본을 보내는 차", "en": "a car whose stock camera gets the openpilot copy of the steering motor frame"},
+      "unsupportedReason": {"ko": "순정 카메라로 핸들 모터 사본을 보내지 않는 차", "en": "the stock camera does not get the steering motor copy on this car"}
+    },
+    {
       "id": "autoCruiseCapable",
       "title": {"ko": "자동 크루즈 지원", "en": "Automatic cruise support"},
       "guide": {"ko": "크루즈를 자동으로 켤 수 있는 차", "en": "a car whose cruise can be turned on automatically"},
@@ -280,6 +286,48 @@
       "description": {
         "ko": "지원 차량(현대·기아 CAN FD 각도 조향)에서 openpilot이 조향하는 동안 순정 카메라가 계기판에 보내는 손 놓음 경고(소리·표시, 0x12A)를 지웁니다. 다른 경고와 신호는 그대로이고, openpilot이 조향하지 않을 때는 순정 경고가 그대로 나옵니다. openpilot 운전자 모니터링 경고는 바뀌지 않습니다. 다음 시동부터 적용됩니다.",
         "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering), removes the stock camera hands-off warning (sound and display, 0x12A) sent to the cluster while openpilot steers. Other warnings and signals stay as they are, and the stock warning shows as before when openpilot does not steer. openpilot driver monitoring alerts do not change. Applies from the next start."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "steering.stock_lfa_green",
+      "statusTitle": {"ko": "순정 LFA 켜기", "en": "Stock LFA on"},
+      "offValue": 0,
+      "errorValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.stock_lfa_green"],
+      "dependencies": [
+        {"condition": "stockLfaGreenCapable", "title": {"ko": "콤마 조향 중 순정 LFA 켜기 지원", "en": "Stock LFA on while openpilot steers support"}}
+      ],
+      "groupId": "steering",
+      "order": 108,
+      "type": "enum",
+      "control": "switch",
+      "options": [
+        0,
+        1
+      ],
+      "optionTitles": {
+        "0": {
+          "ko": "끔",
+          "en": "Off"
+        },
+        "1": {
+          "ko": "켬",
+          "en": "On"
+        }
+      },
+      "defaultValue": 0,
+      "title": {
+        "ko": "콤마 조향 중 순정 LFA 켜기",
+        "en": "Stock LFA on while openpilot steers"
+      },
+      "description": {
+        "ko": "지원 차량(현대·기아 CAN FD 각도 조향)에서 순정 카메라로 가는 핸들 모터 사본을 옛 carrot 판처럼 보내 순정 LFA를 켜 둡니다. 콤마가 조향할 때 계기판 LFA가 초록으로 보이고, 순정 차로 변경 판단(아이콘·소리)이 돌아올 수 있습니다. 10초마다 0.4초 손이 닿은 것처럼 보내므로 콤마가 조향을 쉬는 동안에도 순정 '핸들을 잡으세요' 경고가 뜨지 않습니다(openpilot 운전자 모니터링 경고는 그대로). 콤마가 멈추면 순정 LFA가 곧바로 조향을 이을 수 있습니다. 다음 시동부터 적용됩니다.",
+        "en": "On supported vehicles (Hyundai/Kia CAN FD angle steering), sends the steering motor copy to the stock camera the way the old carrot build did, so the stock LFA stays on. While openpilot steers the cluster LFA shows green, and the stock lane change judgement (icons and chimes) may come back. Every 10 s it reports a hand on the wheel for 0.4 s, so the stock 'keep hands on the steering wheel' warning does not show, also while openpilot rests (openpilot driver monitoring alerts stay). When openpilot stops, the stock LFA may take over the steering at once. Applies from the next start."
       },
       "access": "readWrite",
       "risk": "control",

@@ -31,10 +31,12 @@ ALWAYS_ON_KEY = "steering.always_on"
 STOCK_HDA_SYNC_KEY = "steering.stock_hda_sync"
 STOCK_HDA_ROAD_KEY = "steering.stock_hda_road_override"
 STOCK_HANDS_OFF_CLEAR_KEY = "steering.stock_hands_off_clear"
+STOCK_LFA_GREEN_KEY = "steering.stock_lfa_green"  # kova_lfagreen3_1208
 AUTO_BLINKER_KEY = "steering.auto_blinker"
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
 # the settings card applies through CarParams flags once per session (card.py, before pandad sets the panda safety)
-SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HDA_SYNC_KEY, STOCK_HDA_ROAD_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY)
+SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HDA_SYNC_KEY, STOCK_HDA_ROAD_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY,
+                STOCK_LFA_GREEN_KEY)
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
   from openpilot.kovapilot.vehicle.stock_hda_road import keep_camera_hda_road, stock_hands_off_clear_available, stock_hda_road_available
   from openpilot.kovapilot.vehicle.stock_hda_sync import stock_hda_sync_supported
+  from openpilot.kovapilot.vehicle.stock_lfa_green import stock_lfa_green_available
 
   experience = int(cp.alternativeExperience)
   configs = list(cp.safetyConfigs)
@@ -66,6 +69,7 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HDA_ROAD_KEY: stock_hda_road_available(cp),
     STOCK_HANDS_OFF_CLEAR_KEY: stock_hands_off_clear_available(cp),
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
+    STOCK_LFA_GREEN_KEY: stock_lfa_green_available(cp),
   }
   flag = {
     ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL),
@@ -73,6 +77,7 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HDA_ROAD_KEY: bool(experience & AE.STOCK_HDA_ROAD),
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
+    STOCK_LFA_GREEN_KEY: bool(experience & AE.STOCK_LFA_GREEN),
   }
   # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
   # function as the condition autoCruiseCapable, config/setting_conditions.py)

@@ -29,6 +29,7 @@ KEY_TEXT = {
   "steering.stock_hda_sync": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_sync.py"},
   "steering.stock_hda_road_override": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_road.py"},
   "steering.stock_hands_off_clear": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_road.py"},
+  "steering.stock_lfa_green": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_lfa_green.py"},  # kova_lfagreen3_1208
   "steering.lane_centering": {"openpilot/kovapilot/lateral/lane_centering.py"},
   "steering.lane_centering_low": {"openpilot/kovapilot/lateral/lane_centering.py"},
   "steering.lane_change_mode": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/navigation_status.py",
@@ -91,7 +92,7 @@ class FakeParams(Backend):
 
 # ---- T1 one key once ---------------------------------------------------------------------------------------------
 def test_t1_keys_are_unique_and_written_only_where_they_were():
-  assert len(KEYS) == len(set(KEYS)) == 26
+  assert len(KEYS) == len(set(KEYS)) == 27  # kova_lfagreen3_1208: + steering.stock_lfa_green
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -142,6 +143,7 @@ def _readers():
   from openpilot.kovapilot.navigation.nav_blinker import read_auto_blinker
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_steering
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear, read_stock_hda_road
+  from openpilot.kovapilot.vehicle.stock_lfa_green import read_stock_lfa_green  # kova_lfagreen3_1208
   from openpilot.kovapilot.vehicle.stock_hda_sync import read_stock_hda_sync
   from openpilot.kovapilot.vision.lane_camera import read_lane_camera_mode
 
@@ -167,6 +169,7 @@ def _readers():
     "steering.stock_hda_sync": stored(read_stock_hda_sync),
     "steering.stock_hda_road_override": stored(read_stock_hda_road),
     "steering.stock_hands_off_clear": stored(read_stock_hands_off_clear),
+    "steering.stock_lfa_green": stored(read_stock_lfa_green),  # kova_lfagreen3_1208
     "steering.lane_centering": read_lane_centering,
     "steering.lane_centering_low": read_lane_centering_low,
     "steering.lane_change_mode": read_lane_change_mode,
