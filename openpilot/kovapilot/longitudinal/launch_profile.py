@@ -43,6 +43,18 @@ acceleration under 0.1 m/s^2) while the lead ahead drives off (log 000007ed 19:4
   Losing the lead after it left (20 m away, off to the side) does not end it.
 - once per stop each, also over a reset (a short brake press); a stop is over once the car moves at MOVED_SPEED.
 Without `lead_go` (None) constrain is as it was.
+
+Standing release confirm (kova_standrelease_1208, janpoo 2026-12-08 10:43:14 decision 1 A, 11:17:09 approved): standing and
+allowed, the stop that comes in (the planner's; while following the lead off the other candidates') must stay off for the
+reaction's stand_release_confirm_ns before the launch state lets the brakes go. Until then it gives the target as it comes in with
+the stop request, as in a frame that stops (never 0: the plan feeds back as the next a_prev); the target at or under 0 too. On again
+sooner, a reset (not allowed) or the car moving (MOVED_SPEED, the next standstill is a new stop): from the start; the standstill
+flag flickering as the wheels start to turn neither holds again nor starts it over. The frame it lets go rises from where the stop
+first went off, so the launch is the one without the wait, only later. The model's wish to go wavering about the 0.1 m/s^2 stop
+line (log 000007f0 2026-12-08 08:23:11 / 08:25:19: off for 0.05-0.39 s) no longer lets the brakes go and grip again. 0 (the
+default): as before. Rolling (not standing) and not allowed are as before.
+KOVA: 서 있을 때 들어오는 '서라'가 이어서 칸의 시간(1~4칸 0.5초) 넘게 꺼져야 브레이크를 놓음(그동안 목표는 그대로·서라 참),
+놓는 프레임은 처음 꺼진 때 값에서 칸별 오름 — 0.5초 늦게 같은 출발, 굴러가는 중·출발 상태 꺼짐은 그대로.
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -95,6 +107,9 @@ class LaunchReaction:
   jerk: float | None            # m/s^3 at most while rising (launch, and turn without `turn`); None: no limit
   accel_cap: float              # m/s^2 at most below RELEASE_SPEED_BP[0] (launch, and turn without `turn`)
   turn: TurnReaction | None = None  # the rise and cap from a turn on until done; None: the launch ones
+  # KOVA kova_standrelease_1208 (janpoo 12/08 10:43:14 정할 것 1 A, 11:17:09 승인): standing, the stop that comes in must stay
+  # off this long (ns) before the brakes go; 0: at once, as before. KOVA: 서 있을 때 서라가 이만큼 이어서 꺼져야 놓음(0 = 바로).
+  stand_release_confirm_ns: int = 0
 
 
 class LaunchPhase(IntEnum):
@@ -170,6 +185,11 @@ class LaunchProfile:
     self.straight_since: int | None = None
     self.departure.reset()
     self._lead_go_reset()
+    # KOVA kova_standrelease_1208: the standing release confirm from the start (since: the stop came in off, from: the rise base)
+    # KOVA: 서 있을 때 놓기 확인을 처음부터(언제부터 꺼졌나·놓을 때 오름의 출발값).
+    self.stand_release_since: int | None = None
+    self.stand_release_from: float | None = None
+    self.stand_released = False
 
   def _lead_go_end(self) -> None:
     """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
@@ -235,6 +255,32 @@ class LaunchProfile:
     if r.lead_hold_ns is None or not self.departure.armed:
       return True
     return self.lead_clear_since is not None and now_ns - self.lead_clear_since >= r.lead_hold_ns
+
+  def _stand_release(self, standing: bool, should_stop: bool, v_ego: float, previous_accel: float,
+                     now_ns: int) -> tuple[bool, float | None]:
+    """kova_standrelease_1208 (the module text): (the stop to go on with, the rise base of the frame that lets go or None).
+    Standing with the stop off for less than stand_release_confirm_ns: the stop stays on. On again sooner, the car moving
+    (MOVED_SPEED, as a new launch) or a reset (not allowed, before this): from the start. Once let go it stays so while the
+    standstill flag flickers as the wheels start to turn (rolling under MOVED_SPEED is no new stop). A confirm of 0 changes nothing.
+    KOVA: 서 있고 서라가 꺼진 지 칸의 시간이 안 됐으면 서라 참 그대로, 됐으면 그 프레임에 놓고 처음 꺼진 때 값에서 오름,
+    놓은 뒤 바퀴가 구르며 정차 표시가 깜빡여도 다시 안 잡음(서라 다시 참·시속 1 km 넘게 움직임·reset 이면 처음부터)."""
+    confirm = self.reaction.stand_release_confirm_ns
+    if confirm <= 0 or should_stop or v_ego >= MOVED_SPEED:
+      self.stand_release_since = self.stand_release_from = None
+      self.stand_released = False
+      return should_stop, None
+    if self.stand_released:
+      return False, None
+    if standing:
+      if self.stand_release_since is None:
+        # the frame before stopped (or the confirm starts here): the launch without the wait would rise from its output
+        self.stand_release_since, self.stand_release_from = now_ns, float(previous_accel)
+      if now_ns - self.stand_release_since < confirm:
+        return True, None
+    # confirmed standing, or rolling (no confirm while not standing): let go, this frame rising from where the stop went off
+    self.stand_released = True
+    base, self.stand_release_from = self.stand_release_from, None
+    return False, base
 
   def _lead_go_inputs(self, lead: LeadObservation | None, inputs: LeadGoInputs, *, allowed: bool, standing: bool, v_ego: float,
                       should_stop: bool, target_accel: float, previous_accel: float, now_ns: int) -> tuple[float, bool]:
@@ -312,6 +358,10 @@ class LaunchProfile:
     if not allowed:
       self.reset()
       return target_accel, should_stop
+    # KOVA kova_standrelease_1208 (janpoo 12/08 10:43:14 정할 것 1 A, 11:17:09 승인): standing, the stop that comes in counts as on
+    # until it has been off for the reaction's confirm (every way to let the brakes go below, the target as it comes in).
+    # KOVA: 서 있을 때 서라가 0.5초 넘게 이어서 꺼져야 아래 놓는 길로 감(그전엔 서라 참·목표 그대로).
+    should_stop, release_from = self._stand_release(standing, should_stop, v_ego, previous_accel, now_ns)
     if standing and (self.phase == LaunchPhase.idle or (self.phase in (LaunchPhase.ramp, LaunchPhase.turn) and self.moved)):
       self._stop()
     elif not standing:
@@ -366,7 +416,10 @@ class LaunchProfile:
     if should_stop:
       return target_accel, should_stop
     turn_lat = lat_accel if self.phase == LaunchPhase.turn else None
-    out = min(target_accel, self.accel_limit(v_ego, previous_accel, dt, turn_lat))
+    # KOVA kova_standrelease_1208: the frame that lets go after the confirm rises from where the stop first went off (as without it).
+    # KOVA: 0.5초 채워 놓는 프레임은 서라가 처음 꺼진 때 값에서 칸별 오름(확인 없을 때와 같은 출발).
+    rise_from = previous_accel if release_from is None else release_from
+    out = min(target_accel, self.accel_limit(v_ego, rise_from, dt, turn_lat))
     # lowered under the stop line: keep the stop request like the planner does for its own candidates (0.1 m/s^2 below
     # 0.3 m/s); before the car moves the line is the creep cap, so the brakes go only with the full creep acceleration
     # and a slow rise never stands on the slope with almost no acceleration (no roll back)
