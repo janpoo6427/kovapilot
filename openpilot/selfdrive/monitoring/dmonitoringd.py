@@ -12,25 +12,39 @@ from openpilot.kovapilot.engagement.dm_session_disable import (DriverMonitoringS
                                                                SessionDisableContext, toggled_session_disabled)
 from openpilot.selfdrive.monitoring.policy import DriverMonitoring
 
+# KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): settings are read again by the clock, so a turn-off is seen with no model output.
+# KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): 설정은 시각으로 약 2초마다 다시 읽음 — 모델 결과가 안 와도 꺼짐을 알아챔.
+PARAMS_READ_INTERVAL_S = 2.0
+
 
 def dmonitoringd_thread():
   config_realtime_process([0, 1, 2, 3], 5)
 
   params = Params()
   pm = messaging.PubMaster(['driverMonitoringState'])
-  sm = messaging.SubMaster(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2'], frequency=1 / DT_DMON)
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): wake on each model result like stock (a 20 Hz clock dropped one when the two lined up).
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): 순정처럼 모델 결과가 오면 깨어남 — 20 Hz 시계는 박자가 겹칠 때 결과 하나를 흘렸음.
+  sm = messaging.SubMaster(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2'], poll='driverStateV2')
   car_state_sock = messaging.sub_sock('carState', conflate=False)
   car_control_sock = messaging.sub_sock('carControl', conflate=False)
 
   DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"))
   demo_mode = False
   session_gesture = DriverMonitoringSessionGesture(DRIVER_MONITORING_CONFIG)
-  rk = Ratekeeper(1 / DT_DMON, print_delay_threshold=None)
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): the 20 Hz clock runs only while monitoring is off, new each time it turns off.
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): 20 Hz 시계는 감시 꺼짐 동안만 — 꺼짐으로 들어갈 때마다 새로 시작.
+  rk = None
   reason = disable_reason(params)
+  next_params_read = 0.
 
-  # Keep publishing at 20 Hz even when dmonitoringmodeld is intentionally stopped.
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): monitoring on = one step per model result; off = 20 Hz even with the model stopped.
+  # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): 감시 켬 = 모델 결과 하나마다 한 번, 꺼짐 = 모델이 멈춰도 20 Hz.
   while True:
-    sm.update(0)
+    if reason == DriverMonitoringDisableReason.NONE:
+      rk = None
+      sm.update()
+    else:
+      sm.update(0)
     now_ns = time.monotonic_ns()
     now = now_ns / 1e9
 
@@ -67,19 +81,24 @@ def dmonitoringd_thread():
           DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"))
         break
 
-    if rk.frame % 40 == 0:
+    # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): about every 2 s by the clock (was every 40 ticks of the 20 Hz clock).
+    # KOVA kova_dmfix_1208 (janpoo 12/08 17:08 'A'): 시각으로 약 2초마다(전에는 20 Hz 시계 40번마다).
+    if now >= next_params_read:
+      next_params_read = now + PARAMS_READ_INTERVAL_S
       reason = disable_reason(params)
       demo_mode = params.get_bool("IsDriverViewEnabled")
       DM.always_on = params.get_bool("AlwaysOnDM")
 
     if reason != DriverMonitoringDisableReason.NONE:
+      if rk is None:
+        rk = Ratekeeper(1 / DT_DMON, print_delay_threshold=None)
       dat = disabled_state_packet(reason, params.get_bool("IsRhdDetected"), valid=True)
       pm.send('driverMonitoringState', dat)
       rk.keep_time()
       continue
 
     if not sm.updated['driverStateV2']:
-      rk.keep_time()
+      # iterate when model has new output
       continue
 
     valid = sm.all_checks()
@@ -98,7 +117,6 @@ def dmonitoringd_thread():
      DM.wheelpos_offsetter.filtered_stat.n > DM.settings._WHEELPOS_FILTER_MIN_COUNT and
      DM.wheel_on_right == (DM.wheelpos_offsetter.filtered_stat.M > DM.settings._WHEELPOS_THRESHOLD)):
       params.put_bool("IsRhdDetected", DM.wheel_on_right)
-    rk.keep_time()
 
 def main():
   dmonitoringd_thread()
