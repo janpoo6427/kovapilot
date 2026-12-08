@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite
 
 from openpilot.kovapilot.longitudinal.shadow import SpeedCandidate, select_candidate
@@ -15,6 +15,10 @@ from openpilot.kovapilot.navigation.camera_profile import (
 HURRY_STEP_MPS2 = 0.05
 HURRY_MARGIN = 1.15
 HURRY_MIN_ROOM_M = 1.0
+# Section zone events are present at distance 0 while the car is inside the zone: the app's kova_navi_udp EventTracker
+# "section-N" (UDP and v2) and the stock navigation zone's vehicle_navi VehicleSectionTracker "car-section-N" (Approach.in_section).
+# KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 구간 안(거리 0) 이벤트 = 앱 section-N·순정 car-section-N.
+SECTION_EVENT_PREFIXES = ("section-", "car-section-")
 
 
 @dataclass
@@ -46,10 +50,20 @@ class Approach:
   max_decel_mps2: float | None = None
   hurried: bool = False
   limit_ramp: SpeedRamp | None = None
+  # Inside a section zone (a section event at distance 0) the ramp moves on with the time since it started (ramp_ns), there being no
+  # point ahead to measure; entry_cap_mps: the cap of the section approach this one takes over from (a new limit in the zone), where
+  # its ramp starts when the car is faster (CameraShadow._enter_section).
+  # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 구간 안이면 램프를 시작한 뒤 지난 시간으로 내려감, 같은 구간에서 이어받으면 그때 상한에서 시작.
+  in_section: bool = False
+  ramp_ns: int | None = None
+  entry_cap_mps: float | None = None
 
   def sample(self, profile: int, distance_m: float, ego_mps: float, now_ns: int, eligible: bool) -> dict:
+    # A section approach taking over from another one's cap starts its ramp there when the car is faster; any other at the car's speed.
+    # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 이어받은 구간 다가가기는 그때 상한에서(차가 더 빠를 때), 나머지는 지금처럼 차 속도에서.
+    start_mps = ego_mps if self.entry_cap_mps is None else min(ego_mps, self.entry_cap_mps)
     if self.ramp is None and self.min_finish_m > 0.0 and not self.estimated_distance and not self.hurried:
-      self._hurry_if_short(distance_m, ego_mps)
+      self._hurry_if_short(distance_m, start_mps)
     finish_m = target_distance(3 if self.estimated_distance or self.hurried else profile, self.initial_distance_m, self.target_mps)
     if not self.estimated_distance:
       finish_m = max(finish_m, self.min_finish_m)
@@ -62,22 +76,35 @@ class Approach:
 
     if self.ramp is None:
       reserve_m = ego_mps * self.response_time_s if ego_mps > self.target_mps else 0.0
-      minimum = speed_ramp(max(ego_mps, self.target_mps), self.target_mps, self.decel_limit_mps2, max_jerk_mps3=self.jerk_limit_mps3)
+      minimum = speed_ramp(max(start_mps, self.target_mps), self.target_mps, self.decel_limit_mps2, max_jerk_mps3=self.jerk_limit_mps3)
       # Allow one model update of travel to avoid crossing the calculated start between frames.
       if profile == 1 or self.estimated_distance or self.hurried or distance_m <= finish_m + reserve_m + minimum.distance_m + ego_mps * 0.05:
         self.start_distance_m = distance_m
         self.response_distance_m = reserve_m
+        self.ramp_ns = now_ns
         self.ramp = speed_ramp(minimum.start_mps, self.target_mps, self.decel_limit_mps2, distance_m - finish_m - reserve_m,
                                max_jerk_mps3=self.jerk_limit_mps3)
 
     planned_finish = None
     phase = "waiting"
     self.last_cap_mps = None
-    if self.ramp is not None:
+    if self.ramp is not None and self.in_section and self.ramp_ns is not None:
+      # Inside a section zone the distance stays 0: the cap is the ramp's speed at the time since it started (the same ramp as a
+      # camera's: the jerk limit in and out, at most decel_limit_mps2), the progress the ramp's own distance by then.
+      # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 구간 안은 거리가 늘 0 — 상한 = 시작 뒤 지난 시간의 램프 속도(카메라와 같은 램프).
+      elapsed_s = max(0.0, (now_ns - self.ramp_ns) / 1e9)
+      traveled_m, ramp_mps = self.ramp.sample(elapsed_s)
+      if self.limit_ramp is not None:
+        ramp_mps = min(ramp_mps, self.limit_ramp.sample(elapsed_s)[1])
+      # an earlier now (never in plannerd) keeps the cap reached so far
+      self.last_cap_mps = ramp_mps if traveled_m >= self.progress_m else self.ramp.speed_at_distance(self.progress_m)
+      self.progress_m = max(self.progress_m, traveled_m)
+    elif self.ramp is not None:
       self.progress_m = max(self.progress_m, self.start_distance_m - distance_m)
       self.last_cap_mps = self.ramp.speed_at_distance(self.progress_m)
       if self.limit_ramp is not None:
         self.last_cap_mps = min(self.last_cap_mps, self.limit_ramp.speed_at_distance(self.progress_m))
+    if self.ramp is not None:
       planned_finish = self.start_distance_m - self.ramp.distance_m - self.response_distance_m
       phase = "holding" if self.progress_m >= self.ramp.distance_m else "approach"
     self.was_eligible = eligible
@@ -190,6 +217,9 @@ class CameraShadow:
       return report
 
     active_ids = set()
+    # The section approaches of the last frame, for a new section approach to take over from (_enter_section).
+    # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 지난 프레임의 구간 다가가기 — 새 구간 다가가기가 이어받을 것.
+    sections = {event_id: plan for event_id, plan in self.approaches.items() if plan.in_section}
     for event_id, sources in sorted(current.items()):
       winner = min(sources, key=lambda event: (-event.observed_ns, event.state != "passed", event.source))
       if event_id in self.passed:
@@ -217,6 +247,10 @@ class CameraShadow:
                                                     self.jerk_limit_mps3, self.response_time_s,
                                                     estimated_distance=winner.source in self.estimated_distance_sources,
                                                     min_finish_m=self.min_finish_m, max_decel_mps2=self.max_decel_mps2)
+        # A section event at distance 0: the car is inside the zone (Approach.in_section).
+        # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 거리 0 구간 이벤트 = 구간 안 — 시간으로 내려가는 다가가기.
+        if initial_m == 0.0 and event_id.startswith(SECTION_EVENT_PREFIXES):
+          plan = self.approaches[event_id] = self._enter_section(plan, sections)
       active_ids.add(event_id)
       distance_m = max(0.0, winner.distance_m - traveled_since(winner.observed_ns)) if traveled_since else winner.distance_m
       result = plan.sample(self.profile, distance_m, ego_mps, now_ns, eligible)
@@ -250,6 +284,23 @@ class CameraShadow:
 
   def decel_limit(self, source: str) -> float:
     return self.estimated_distance_sources.get(source, self.decel_limit_mps2)
+
+  @staticmethod
+  def _enter_section(plan: Approach, sections: dict[str, Approach]) -> Approach:
+    """A new section approach (inside the zone). It takes over from the lowest cap of the last frame's section approaches (the stock
+    zone an app section ends, the section of the limit before): the same limit goes on with that one's ramp as it is (no new start),
+    another limit starts its ramp at that cap when the car is faster. Without one it starts at the car's speed."""
+    # KOVA kova_sectentry_1208 (janpoo 12/08 08:39:13 '1. B'): 같은 구간에서 이어받음 — 같은 제한은 그 램프 그대로(다시 시작 0), 다른 제한은 그때 상한에서.
+    plan.in_section = True
+    donors = [(other.last_cap_mps, event_id, other) for event_id, other in sections.items()
+              if other.ramp is not None and other.last_cap_mps is not None and isfinite(other.last_cap_mps)]
+    if not donors:
+      return plan
+    cap, _, donor = min(donors, key=lambda row: (row[0], row[1]))
+    if donor.target_mps == plan.target_mps:
+      return replace(donor)
+    plan.entry_cap_mps = cap
+    return plan
 
   def approach_decel(self, source: str, speed_mps: float) -> float:
     """KOVA kova_camdecelfix_1207: the deceleration planned for this frame's approach of the source that gave this cap — the
