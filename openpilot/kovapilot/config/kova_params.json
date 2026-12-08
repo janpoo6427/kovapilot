@@ -463,7 +463,7 @@
       "availability": "available"
     },
     {
-      "key": "navigation.road_speed_limit_sync",
+      "key": "navigation.road_speed_limit_lower",
       "statusTitle": {"ko": "제한 속도 동기화", "en": "Speed limit sync"},
       "offValue": 0,
       "readers": ["openpilot.kovapilot.bridges.road_limit_sync", "openpilot.kovapilot.bridges.camera_runtime"],
@@ -475,17 +475,14 @@
       "bundleId": "navigation.speed_limits",
       "order": 121,
       "type": "enum",
-      "options": [0, 1, 2],
-      "optionTitles": {
-        "0": {"ko": "끔", "en": "Off"},
-        "1": {"ko": "올리기만", "en": "Raise only"},
-        "2": {"ko": "올리고 내리기", "en": "Raise and lower"}
-      },
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
       "defaultValue": 0,
       "title": {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"},
       "description": {
-        "ko": "도로 제한 속도에 맞춰 크루즈 설정 속도를 바꿉니다. 끔: 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 올리기만: 설정 속도가 도로 제한 속도보다 낮으면 도로 제한 속도까지 올리고, 내리지는 않습니다. 낮은 제한으로 줄이지도 않습니다. 올리고 내리기: 도로 제한 속도가 바뀌면 설정 속도를 그 제한 속도로 맞춥니다(올리고 내림). 더 낮은 제한을 받으면 바로 줄이기 시작해 최대 1.2 m/s²로 그 제한까지 줄이고, 제한이 오르거나 끝나면 다시 빨라지는 가속은 차 간격 칸(주행 성향)을 따릅니다(1칸 0.8, 2칸 0.55, 3·4칸 0.35 m/s²). 지금 제한속도는 연결된 내비 앱(TMAP), 없으면 순정 내비에서 받고, 크루즈가 켜져 달리는 동안 같은 제한이 3초 이어지면 설정 속도를 맞춥니다. 크루즈 버튼(또는 크루즈 악셀 동기화)으로 설정 속도를 바꾸면 그 제한 동안은 그대로 둡니다. 그 제한으로 줄이지도 않습니다(다른 제한이 오거나 새로 켜면 다시 맞춤). 제한 정보가 끊기면 설정 속도는 그대로입니다. 바로 적용됩니다(주행 중 차 간격 칸을 바꾸면 지금 줄이고 있는 제한이 끝난 뒤부터).",
-        "en": "Changes the cruise set speed to follow the road speed limit. Off: does not follow the road speed limit; the car keeps the set speed you chose (cruise buttons, cruise accelerator sync). Raise only: raises the set speed to the road speed limit when it is below the limit, and never lowers it. It does not slow down to a lower limit either. Raise and lower: sets the set speed to the road speed limit when the limit changes (up or down). On a lower limit the car starts slowing down at once, at up to 1.2 m/s², to that limit; when the limit rises or ends it speeds up again at the rate of the distance button level (driving personality): level 1 0.8, level 2 0.55, levels 3 and 4 0.35 m/s². The current limit comes from the connected navigation app (TMAP), else the stock navigation, and the set speed changes once the same limit has lasted 3 s while cruise drives the car. After you change the set speed with the cruise buttons (or the cruise accelerator sync), it is left alone while that limit lasts and the car does not slow down to that limit (another limit or a new engagement syncs again). When the limit is lost, the set speed stays. Applies at once (a new distance button level while driving: after the limit that slows the car now)."
+        "ko": "켜면 크루즈가 켜져 달리는 동안 설정 속도가 도로 제한 속도보다 높고 같은 제한이 3초 이어지면 설정 속도를 그 제한 속도로 내립니다(예: 설정 80, 제한 50 → 50). 설정 속도를 올리지는 않습니다(제한보다 낮으면 그대로). 크루즈 버튼이나 크루즈 악셀 동기화로 설정 속도를 바꾸면(제한보다 높게 올려도) 그 제한이 이어지는 동안은 그대로 둡니다. 브레이크 뒤 다시 켜져도 그대로이고, 다른 제한이 3초 이어지면 다시 봅니다. 제한 정보가 끊기면 설정 속도는 그대로입니다. 더 낮은 제한을 받으면 바로 줄이기 시작해 최대 1.2 m/s²로 그 제한까지 줄이고, 줄이는 동안 제한이 오르거나 끝나면 설정 속도까지 다시 빨라지는 가속은 차 간격 칸(주행 성향)을 따릅니다(1칸 0.8, 2칸 0.55, 3·4칸 0.35 m/s²). 제한으로 내린 뒤에는 제한이 올라도 설정 속도는 그대로이고, 올리는 것은 운전자(크루즈 버튼, 크루즈 악셀 동기화)입니다. 지금 제한속도는 연결된 내비 앱(TMAP), 없으면 순정 내비에서 받습니다. 끄면 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, 크루즈 악셀 동기화)대로 갑니다. 바로 적용됩니다(주행 중 차 간격 칸을 바꾸면 지금 줄이고 있는 제한이 끝난 뒤부터).",
+        "en": "When on, while cruise drives the car and the set speed is above the road speed limit, the set speed is lowered to that limit once the same limit has lasted 3 s (for example set 80, limit 50 -> 50). It never raises the set speed (under the limit it stays). After you change the set speed with the cruise buttons or the cruise accelerator sync (also above the limit), it is left alone while that limit lasts, also when cruise engages again after braking; a different limit that lasts 3 s is looked at again. When the limit is lost, the set speed stays. On a lower limit the car starts slowing down at once, at up to 1.2 m/s², to that limit; when the limit rises or ends during that slowdown it speeds up again to the set speed at the rate of the distance button level (driving personality): level 1 0.8, level 2 0.55, levels 3 and 4 0.35 m/s². Once lowered, the set speed stays when the limit rises; raising it is up to you (cruise buttons, cruise accelerator sync). The current limit comes from the connected navigation app (TMAP), else the stock navigation. Off: the car does not follow the road speed limit and keeps the set speed you chose (cruise buttons, cruise accelerator sync). Applies at once (a new distance button level while driving: after the limit that slows the car now)."
       },
       "access": "readWrite",
       "risk": "control",

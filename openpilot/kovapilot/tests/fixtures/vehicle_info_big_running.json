@@ -89,7 +89,7 @@
       }
     },
     {
-      "id": "navigation.road_speed_limit_sync",
+      "id": "navigation.road_speed_limit_lower",
       "name": "도로 제한 속도 동기화",
       "state": "supported",
       "reason": null,

@@ -6,19 +6,20 @@ VCruiseHelper's set speed (v_cruise_kph, the cluster number) and the cluster set
 card then publishes them as carState.vCruise (x the wheel / cluster ratio) and vCruiseCluster.
 
 KOVA kova_speedfix_1204 (janpoo 12/04 09:04): card also sends its state every step as kovaRoadLimitSync (message()), and
-plannerd (RoadLimitFollow) lets the road speed limit profile slow the car only while that says sync 2 follows the limit.
-KOVA: card이 동기화 상태를 매 걸음 kovaRoadLimitSync로 보내고, plannerd는 그것이 '2가 이 제한을 따름'일 때만 도로 제한 상한을 쓴다.
+plannerd (RoadLimitFollow) lets the road speed limit profile slow the car only while that says the sync follows the limit.
+KOVA: card이 동기화 상태를 매 걸음 kovaRoadLimitSync로 보내고, plannerd는 그것이 '켬이 이 제한을 따름'일 때만 도로 제한 상한을 쓴다.
+KOVA kova_limitlower_1208 (janpoo 12/08 20:11, 20:16): the setting is 0 off / 1 on = lower only (config/kova_params.py
+ROAD_LIMIT_SYNC_KEY); an engagement no longer ends the driver's choice, so card's engaging and start are not used here.
+KOVA kova_limitlower_1208: 설정은 끔·켬(내리기만), 다시 켜도 운전자 바꿈은 그대로라 card 가 주는 engaging·start 는 안 씀.
 """
 from capnp import KjException
 
 import openpilot.cereal.messaging as messaging
-from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CRUISE_BUTTONS, stopped_or_braking
 from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_SYNC_KEY, KovaParamsError
-from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed
 from openpilot.kovapilot.longitudinal.resume_set_speed import Start
-from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, RAISE_AND_LOWER, RAISE_ONLY, RoadLimitSync
+from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON, RoadLimitSync
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
 
 NAVIGATION_SERVICE = "kovaNavigation"
@@ -26,13 +27,13 @@ SYNC_STATE_SERVICE = "kovaRoadLimitSync"  # kova_speedfix_1204: card -> plannerd
 LIMIT_TIMEOUT_NS = 1_000_000_000  # navcamd sends kovaNavigation every 0.2 s; older is no limit
 LIMIT_AHEAD_NS = 100_000_000  # a message logged just after card's time still counts (as hud/navigation.py)
 SYNC_STATE_TIMEOUT_NS = 500_000_000  # card sends kovaRoadLimitSync at 100 Hz; older is no sync (plannerd)
-BRAKE_RESUMES = (Start.BRAKE_MOVING, Start.BRAKE_STOPPED)
-MODES = (OFF, RAISE_ONLY, RAISE_AND_LOWER)
+MODES = (OFF, ON)  # KOVA kova_limitlower_1208: off / on (lower only)
 
 
 def read_road_limit_sync(store) -> int:
-  """navigation.road_speed_limit_sync from KovaParams (CachedKovaValues or KovaParamsStore): 0 off, 1 raise only, 2 raise
-  and lower; off when unreadable or unknown."""
+  """The road speed limit sync (ROAD_LIMIT_SYNC_KEY) from KovaParams (CachedKovaValues or KovaParamsStore): 0 off, 1 on
+  (lower only); off when unreadable or unknown. KOVA kova_limitlower_1208: a saved old navigation.road_speed_limit_sync
+  comes here moved by the store (RENAMED_KEYS: 2 on, 1 and 0 off); another value given here (an old 2, a 3) is off."""
   try:
     value = store.values().get(ROAD_LIMIT_SYNC_KEY, OFF)
   except (KovaParamsError, RuntimeError, OSError):
@@ -78,10 +79,10 @@ class RoadLimitSyncBridge:
              held_buttons, is_metric: bool) -> float | None:
     """Every card step after VCruiseHelper, the engagement and the accelerator sync; returns the new set speed or None.
 
-    mode: the setting (0 off, 1 raise only, 2 raise and lower). engaging: openpilot engages on this step (start: what engaged
-    it, ResumeSetSpeed.last_start). held_buttons: the cruise buttons held (CruiseAcceleratorSyncBridge.held_buttons, already
-    updated for this step)."""
-    if mode not in (RAISE_ONLY, RAISE_AND_LOWER):
+    mode: the setting (0 off, 1 on = lower only). engaging, start: what card gives (openpilot engages on this step,
+    ResumeSetSpeed.last_start), not used since kova_limitlower_1208 (an engagement keeps the driver's choice). held_buttons:
+    the cruise buttons held (CruiseAcceleratorSyncBridge.held_buttons, already updated for this step)."""
+    if mode != ON:
       if self.on_prev:
         self.policy = RoadLimitSync()
       self.on_prev = False
@@ -93,9 +94,10 @@ class RoadLimitSyncBridge:
     driving = engaged and bool(inputs_valid) and not stopped_or_braking(CS) and not CS.accFaulted
     buttons = bool(held_buttons) or any(button.type.raw in CRUISE_BUTTONS for button in CS.buttonEvents)
     limit_kph = self.limit(now_ns)
+    # KOVA kova_limitlower_1208 (janpoo 12/08 20:11): no new engagement (the driver's choice stays) and no speed (no raise bound)
+    # KOVA: 다시 켬·지금 속도는 안 넘김 — 운전자 바꿈은 그 제한 동안 그대로, 올림 없음
     target = self.policy.update(now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric, engaged=engaged,
-                                driving=driving, new_engagement=engaging and start not in BRAKE_RESUMES, buttons=buttons,
-                                set_kph=set_kph, speed_kph=cluster_speed(CS) * CV.MS_TO_KPH)
+                                driving=driving, buttons=buttons, set_kph=set_kph)
     if target is not None:
       self.cruise.v_cruise_kph = self.cruise.v_cruise_cluster_kph = target
       cloudlog.event("road_limit_sync", mode=mode, set_kph=float(set_kph), target_kph=float(target), limit_kph=float(limit_kph))
@@ -116,10 +118,10 @@ class RoadLimitSyncBridge:
 class RoadLimitFollow:
   """plannerd side (kova_speedfix_1204, janpoo 12/04 09:04 "도로 제한 속도 동기화 옵션을 켰을 때만 들어오는 제한 속도에 맞춰 옵션의
   기능을 반영"): the road speed limit profile (plannerd's road limit CameraRuntime) may slow the car only while card's last
-  kovaRoadLimitSync, at most SYNC_STATE_TIMEOUT_NS old, says raise and lower and follows. Off, raise only, a set speed the
-  driver changed under that limit, no sync on this car or card not sending: the runtime gets no cruise speed (cruise()),
-  so it slows the car to no road limit and keeps no approach, hold or recovery cap.
-  KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따르는 동안만(운전자가 바꾸면 다음 새 제한까지 안 씀)."""
+  kovaRoadLimitSync, at most SYNC_STATE_TIMEOUT_NS old, says on and follows (kova_limitlower_1208: on, the old 2). Off, a set
+  speed the driver changed under that limit, no sync on this car or card not sending: the runtime gets no cruise speed
+  (cruise()), so it slows the car to no road limit and keeps no approach, hold or recovery cap.
+  KOVA: 도로 제한 상한은 동기화 켬이 그 제한을 따르는 동안만(운전자가 바꾸면 다음 새 제한까지 안 씀)."""
 
   def __init__(self, *, subscribe: bool = True):
     self.sock = messaging.sub_sock(SYNC_STATE_SERVICE, conflate=True) if subscribe else None
@@ -144,8 +146,8 @@ class RoadLimitFollow:
 
   def follows(self, now_ns: int) -> bool:
     return (self.mono_ns is not None and -LIMIT_AHEAD_NS <= now_ns - self.mono_ns <= SYNC_STATE_TIMEOUT_NS and
-            self.mode == RAISE_AND_LOWER and self.follows_limit)
+            self.mode == ON and self.follows_limit)
 
   def cruise(self, cruise_mps: float | None, now_ns: int) -> float | None:
-    """The cruise speed for the road limit runtime: cruise_mps while sync 2 follows the limit, else None."""
+    """The cruise speed for the road limit runtime: cruise_mps while the sync (on) follows the limit, else None."""
     return cruise_mps if cruise_mps is not None and self.follows(now_ns) else None

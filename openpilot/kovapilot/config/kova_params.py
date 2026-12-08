@@ -37,8 +37,12 @@ STOCK_HDA_ROAD_RETIRED_KEY = "steering.stock_hda_road_override"
 # the car takes it (CAN FD angle steering), as with it saved on; a saved value is not read and is dropped at the next write.
 # KOVA kova_paramstree2_1208: 은퇴 — 콤마 조향 중 순정 LFA 켜기는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
 STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
-# kova_limitsync_1203 (janpoo 12/03 20:18): raise a lower cruise set speed to the road speed limit (card)
-ROAD_LIMIT_SYNC_KEY = "navigation.road_speed_limit_sync"
+# kova_limitsync_1203 (janpoo 12/03 20:18): the road speed limit sync (card). KOVA kova_limitlower_1208 (janpoo 12/08 20:11:50,
+# 20:16:59 '1. A 2. A'): now 0 off / 1 on = lower only under a new key; the old key (0 off, 1 raise only, 2 raise and lower)
+# moves to it (RENAMED_KEYS: 2 on, 1 and 0 off).
+# KOVA: 도로 제한 속도 동기화 — 끔·켬(내리기만) 새 키, 옛 키 값은 옮김(옛 2 → 켬, 옛 1·0 → 끔).
+ROAD_LIMIT_SYNC_KEY = "navigation.road_speed_limit_lower"
+ROAD_LIMIT_SYNC_OLD_KEY = "navigation.road_speed_limit_sync"
 SPEED_BUMP_PROFILE_KEY = "navigation.speed_bump_profile"
 CRUISE_SYNC_KEY = "cruise.accelerator_sync"
 CRUISE_SYNC_SHADOW_KEY = "cruise.accelerator_sync_stock_shadow"
@@ -60,6 +64,10 @@ RENAMED_KEYS = {
   # navigation.auto_blinker 0 (off) / 1 (on, forks and exits; never available, no car could turn the signal on) became
   # steering.auto_blinker 0 (off) / 1 (navigation turns and forks) / 2 (and lane changes), janpoo 2026-11-30 10:57
   "navigation.auto_blinker": ("steering.auto_blinker", {0: 0, 1: 1}),
+  # KOVA kova_limitlower_1208 (janpoo 12/08 20:16:59 '2. A'): the road speed limit sync 0 off / 1 raise only / 2 raise and lower
+  # became 0 off / 1 on (lower only): 2 moves to on, 1 and 0 to off (no raise any more).
+  # KOVA: 옛 2(올리고 내리기) → 켬, 옛 1(올리기만)·0 → 끔.
+  ROAD_LIMIT_SYNC_OLD_KEY: (ROAD_LIMIT_SYNC_KEY, {0: 0, 1: 0, 2: 1}),
 }
 # Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
 # initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving

@@ -11,7 +11,7 @@ from openpilot.kovapilot.config.kova_params import (KovaParamsError, KovaParamsS
                                                    SPEED_BUMP_PROFILE_KEY)
 from openpilot.kovapilot.config.kova_params_cache import file_stamp, saved_stamp
 from openpilot.kovapilot.config.personality_weights import road_limit_profile
-from openpilot.kovapilot.longitudinal.road_limit_sync import RAISE_AND_LOWER
+from openpilot.kovapilot.longitudinal.road_limit_sync import ON as ROAD_LIMIT_SYNC_ON
 from openpilot.kovapilot.navigation.camera_input import CameraInput, MAX_CAMERA_AGE_NS
 from openpilot.kovapilot.navigation.camera_profile import CAMERA_PROFILE_KEY, PROFILE_ACCEL_MPS2, PROFILE_JERK_MPS3
 
@@ -24,9 +24,10 @@ MAX_MOTION_SAMPLE_GAP_NS = 250_000_000
 # profile and its own CameraRuntime in plannerd.
 CAMERA_KIND, BUMP_KIND, ROAD_LIMIT_KIND = "camera", "bump", "road_limit"
 # KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): the setting each kind follows. The road limit kind has
-# no profile setting any more (navigation.road_speed_limit_profile retired): it is on while the road speed limit sync is 2 (raise
-# and lower) and runs the profile of the driving personality (personality_weights.ROAD_LIMIT_PROFILE).
-# KOVA: 도로 제한은 프로필 설정 없이 동기화 2 일 때 켜지고, 프로필은 주행 성향 칸(1칸 근접·2칸 균형·3·4칸 여유)을 따름.
+# no profile setting any more (navigation.road_speed_limit_profile retired): it is on while the road speed limit sync is on
+# (kova_limitlower_1208: off / on = lower only, the old 2 moved to on) and runs the profile of the driving personality
+# (personality_weights.ROAD_LIMIT_PROFILE).
+# KOVA: 도로 제한은 프로필 설정 없이 동기화 켬일 때 켜지고(kova_limitlower_1208, 옛 2 → 켬), 프로필은 주행 성향 칸을 따름.
 PROFILE_KEYS = {CAMERA_KIND: CAMERA_PROFILE_KEY, BUMP_KIND: SPEED_BUMP_PROFILE_KEY, ROAD_LIMIT_KIND: ROAD_LIMIT_SYNC_KEY}
 ROAD_LIMIT_SOURCE = "road_limit"  # navigation/road_limit.py
 # KOVA kova_camdecelfix_1207 (janpoo 12/07 23:49:35 '1. A'): plannerd's speed cameras reach their limit at least this far before the
@@ -50,10 +51,11 @@ def read_camera_profile(params) -> int:
 
 def read_profiles(params, personality=None) -> dict[str, int]:
   """Profile of every kovaCameraEvents kind, 0 when off or unreadable. KOVA kova_paramstree_1208: the road limit kind runs the
-  profile of the driving personality (None or unknown: standard) while the road speed limit sync is 2, else 0.
-  KOVA: 도로 제한 = 동기화 2 일 때 주행 성향 칸의 프로필, 아니면 0."""
+  profile of the driving personality (None or unknown: standard) while the road speed limit sync is on (kova_limitlower_1208:
+  the old 2), else 0.
+  KOVA: 도로 제한 = 동기화 켬일 때 주행 성향 칸의 프로필, 아니면 0."""
   profiles = {kind: read_profile(params, key) for kind, key in PROFILE_KEYS.items() if kind != ROAD_LIMIT_KIND}
-  on = read_profile(params, PROFILE_KEYS[ROAD_LIMIT_KIND]) == RAISE_AND_LOWER
+  on = read_profile(params, PROFILE_KEYS[ROAD_LIMIT_KIND]) == ROAD_LIMIT_SYNC_ON
   profiles[ROAD_LIMIT_KIND] = road_limit_profile(personality) if on else 0
   return profiles
 
@@ -61,7 +63,7 @@ def read_profiles(params, personality=None) -> dict[str, int]:
 def road_limit_switch(pending: dict[str, int], running: dict[str, int], saved: dict[str, int], personality) -> dict[str, int]:
   """KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17): plannerd's pending profile changes with the road limit kind
   of this frame: the driving personality's profile while the saved settings turn the road limit on (saved[ROAD_LIMIT_KIND]
-  not 0: the sync 2), else 0. A new level while driving waits as a new saved profile does (profile_switches: until the road
+  not 0: the sync on), else 0. A new level while driving waits as a new saved profile does (profile_switches: until the road
   limit point slowing the car now and its way back up are finished). The personality comes from selfdriveState, no Params.
   KOVA: 주행 중 칸을 바꾸면 저장 프로필 바꿈과 같은 길(지금 줄이던 구간이 끝난 뒤) — 매 프레임 Params 읽기 0."""
   wanted = road_limit_profile(personality) if saved.get(ROAD_LIMIT_KIND) else 0

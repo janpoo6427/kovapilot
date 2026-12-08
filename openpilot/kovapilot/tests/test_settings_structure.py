@@ -39,7 +39,7 @@ KEY_TEXT = {
                             "openpilot/kovapilot/navigation/nav_blinker.py"},
   "engagement.auto_cruise": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py"},
   "navigation.speed_camera_profile": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/navigation/camera_profile.py"},
-  "navigation.road_speed_limit_sync": {"openpilot/kovapilot/config/kova_params.py"},
+  "navigation.road_speed_limit_lower": {"openpilot/kovapilot/config/kova_params.py"},  # KOVA kova_limitlower_1208: the new key
   "navigation.road_speed_limit_profile": {"openpilot/kovapilot/config/kova_params.py"},
   "navigation.speed_bump_profile": {"openpilot/kovapilot/config/kova_params.py"},
   "display.onroad_screen_mode": {"openpilot/kovapilot/display/screen_mode.py"},
@@ -176,7 +176,7 @@ def _readers():
     "engagement.auto_cruise": read_auto_cruise,
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),
     "navigation.speed_bump_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_bump_profile"),
-    "navigation.road_speed_limit_sync": stored(read_road_limit_sync),
+    "navigation.road_speed_limit_lower": stored(read_road_limit_sync),  # KOVA kova_limitlower_1208: the new key
     "display.onroad_screen_mode": load_screen_mode,
     "display.onroad_brightness_mode": lambda p: load_display_brightness(p).mode,
     "display.onroad_brightness_fixed": lambda p: load_display_brightness(p).fixed,
@@ -276,7 +276,8 @@ def _all_met():
 
 def test_t6_hidden_exactly_when_a_condition_does_not_hold():
   # kova_paramstree2_1208: the stock MAIN/LFA sync value (it showed the stock HDA on all roads) is retired with both
-  values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_sync": 2,
+  # KOVA kova_limitlower_1208: the road speed limit sync is a new key, on = 1 (the old 2)
+  values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_lower": 1,
                                                               "steering.lane_change_mode": 2,
                                                               # kova_paramstree_1208: the parent of the one-touch hold, the labs switch
                                                               "steering.auto_blinker": 2, "labs.enabled": 1}
@@ -304,7 +305,7 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
                                  "② '차선 변경' 설정을 '조향 개입 시'·'자동' 값 중 하나로 하기")
   assert item["parent"] == "steering.lane_change_mode"
   sync = sc.evaluate(SETTINGS, values, {**_all_met(), sc.LONGITUDINAL: sc.UNMET, "openpilotCruiseSpeedOwner": sc.UNMET},
-                     CATALOG["conditions"])["navigation.road_speed_limit_sync"]
+                     CATALOG["conditions"])["navigation.road_speed_limit_lower"]
   assert sync["guide"]["ko"].count("다시 시동하기") == 1  # the two longitudinal conditions say the same: once
   # the longitudinal switch lists what it brings (decision 1 A: they stay in their own place)
   longitudinal = shown["cruise.openpilot_longitudinal"]

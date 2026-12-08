@@ -1,14 +1,17 @@
-"""Road speed limit sync (navigation.road_speed_limit_sync, kova_limitsync_1203). janpoo 12/03 20:18: "만약 현재 크루즈 설정
+"""Road speed limit sync (navigation.road_speed_limit_lower, kova_limitsync_1203). janpoo 12/03 20:18: "만약 현재 크루즈 설정
 속도가 차량 네비든 외부 네비든 도로 제한 속도보다 낮으면 자동으로 도로 제한 속도까지 설정 속도를 맞춰주는 '도로 제한 속도
 동기화' 사용자 설정"; 21:05 "3번으로 하자": 0 off, 1 raise only, 2 raise and lower.
+KOVA kova_limitlower_1208 (janpoo 12/08 20:11:50 "제한속도를 올리는걸 빼야겠네 내리기만 하고 만약 운전자가 제한 속도이상으로 속도를
+올리면 그냥 유지해주는걸로 / 사용자 설정을 변경해야겠어 끔과 켬만 둬야겠다", 20:16:59 "1. A 2. A"): now 0 off, 1 on = lower only,
+under a new key (the old navigation.road_speed_limit_sync 2 moved to on, 1 and 0 to off: config/kova_params.py RENAMED_KEYS).
 
-While openpilot drives the car with cruise engaged and the same road speed limit has lasted SYNC_HOLD_NS, the cruise set
-speed is set to the limit number, so the cluster and the comma screen show that number: 1 only when it is below the limit,
-2 also when it is above.
+While openpilot drives the car with cruise engaged and the same road speed limit has lasted SYNC_HOLD_NS, a cruise set speed
+over the limit is set to the limit number, so the cluster and the comma screen show that number. A set speed at or under the
+limit is left alone: nothing raises it to a limit.
 
 - The limit is the one the road speed limit profile follows, chosen by navcamd (navcamd.road_limit_choice: the v2 app while it
-  reports, else the car navigation while no app is connected) and sent as kovaNavigation.selectedRoadLimitKph. The sync works
-  whether the road speed limit profile is on or off; the profile slows the car only with 2 (the last point).
+  reports, else the car navigation while no app is connected) and sent as kovaNavigation.selectedRoadLimitKph. The road limit
+  cap slows the car only while the sync is on (the last point).
 - The set speed compared and set is the one the driver sees and sets with the buttons (VCruiseHelper.v_cruise_kph, the
   cluster number), not carState.vCruise (that number x the wheel / cluster speed ratio, ea42ac17f: a cluster 84 is about 80.5
   there). Imperial cars: the limit in mph on the cruise button grid (IMPERIAL_INCREMENT), as the accelerator sync. Within
@@ -16,28 +19,26 @@ speed is set to the limit number, so the cluster and the comma screen show that 
 - Driving: engaged (the accelerator does not matter), valid inputs, not braking, stopped or faulted, and no cruise button
   pressed or held; the limit has to last SYNC_HOLD_NS while driving, so a short other value (a junction, rlog 7d1 19:52:05)
   and the first seconds after an engagement change nothing.
-- A raise goes only up to RAISE_REACH_KPH over the current cluster speed (kova_setspd120_1207, janpoo 2026-12-07 05:51 "서행
-  중이었고 시동 후 30kmh를 넘긴적이 없는데 계기판에 설정속도가 120kmh"): the v2 app sent 120 at the end of a route, in
-  parking lots and on a free drive (rlog 7d7, 7d9, 7e4: 120 only at 0-59 km/h, never faster), and the sync raised 28 to 120
-  at 26 km/h (qlog 7e5 05:49:10). A higher limit waits, held, until the car is that fast; lowering (2) is not bound. In the
-  recorded raises the largest gap of a right limit was 52.3 km/h (67 to 100 at 47.7), the smallest of a 120 73.9 (at 46.1).
+- No raise (kova_limitlower_1208): before, 1 and 2 raised a set speed under the limit, so a pedal resume at the current speed
+  (12 under the limit 40, rlog 07f2 8 19:40:04, tmp/setspdup_1208) went to the limit 3 s later, again and again; the raise
+  bound of kova_setspd120_1207 (RAISE_REACH_KPH, 60 km/h over the current cluster speed) went with the raise.
 - A lost limit (0 or none) changes nothing, the set speed stays; the same value coming back is no change (the last valid
   value counts).
 - The driver: a set speed changed while engaged by anything but the sync (the cruise buttons, or the accelerator with the
-  cruise accelerator sync) is left alone while that limit lasts. A different valid limit held SYNC_HOLD_NS, or a new
-  engagement (SET/-, RES/+, MAIN, accelerator), syncs again. Engaging again on the brake release after braking (janpoo 11/30
-  rule 3, resume_set_speed Start.BRAKE_*) is not a new engagement.
+  cruise accelerator sync), also over the limit, is left alone while that limit lasts. A different valid limit held
+  SYNC_HOLD_NS looks again. Engaging again (the brake or accelerator release resume, RES, SET, MAIN) keeps it
+  (kova_limitlower_1208; before, a new engagement synced again). The set speed an engagement takes (the current speed on a
+  pedal resume, resume_set_speed) is no change by the driver: it is set between a disengaged and an engaged step.
 - The road speed limit profile (kova_speedfix_1204, janpoo 12/04 09:04 "도로 제한 속도 동기화 옵션을 켰을 때만 들어오는
-  제한 속도에 맞춰 옵션의 기능을 반영"): its speed cap slows the car only while follows() holds, i.e. with RAISE_AND_LOWER while the
-  cluster number follows the limit (set to it, or to be set once it lasted SYNC_HOLD_NS). Off and RAISE_ONLY never slow the
-  car to a road limit, and once the driver changed the set speed under a limit nothing slows the car to it until the sync
-  follows a limit again (a different limit, or a new engagement). card sends it as kovaRoadLimitSync for plannerd.
+  제한 속도에 맞춰 옵션의 기능을 반영"): its speed cap slows the car only while follows() holds, i.e. on while there is a
+  limit and the driver did not change the set speed under it (a cap over the set speed is never taken up by the planner).
+  Off never slows the car to a road limit, and once the driver changed the set speed under a limit nothing slows the car to
+  it until a different limit held SYNC_HOLD_NS. card sends it as kovaRoadLimitSync for plannerd.
 
-KOVA: 도로 제한 속도 동기화 — 크루즈가 켜져 달리는 동안 같은 도로 제한이 3초 이어지면 설정 속도를 제한 숫자로 맞춘다(1 올리기만,
-2 올리고 내리기). 제한이 끊기면 그대로, 운전자가 바꾸면 그 제한 동안 그대로(제한이 바뀌거나 새로 켜면 다시).
-올릴 때는 '지금 계기 속도 + 60 km/h'까지만(kova_setspd120_1207): 앱이 주차장·경로 끝에서 보낸 120을 서행 중에 따르지 않고,
-차가 그만큼 빨라지면 그때 올린다. 내리기는 그대로.
-도로 제한속도 프로필(상한)은 2(올리고 내리기)에서 숫자가 그 제한을 따르는 동안만 줄인다(follows, kova_speedfix_1204).
+KOVA: 도로 제한 속도 동기화 — 켬이면 크루즈가 켜져 달리는 동안 설정 속도가 도로 제한보다 높고 같은 제한이 3초 이어지면 설정
+속도를 제한 숫자로 내린다(올리지 않음, kova_limitlower_1208 janpoo 12/08 20:11·20:16). 제한이 끊기면 그대로, 운전자가 바꾸면
+(제한보다 높게 올려도) 그 제한 동안 그대로 — 브레이크 뒤 다시 켜도(RES·SET·MAIN·페달 재개) 그대로, 다른 제한이 3초 이어지면
+다시 봄. 도로 제한속도 프로필(상한)은 켬에서 그 제한을 따르는 동안만 줄인다(follows, kova_speedfix_1204).
 """
 from dataclasses import dataclass
 import math
@@ -46,11 +47,11 @@ from openpilot.common.constants import CV
 from openpilot.kovapilot.navigation.kova_navi_udp import MAX_LIMIT_KPH, MIN_LIMIT_KPH
 from openpilot.selfdrive.car.cruise import IMPERIAL_INCREMENT, V_CRUISE_MAX, V_CRUISE_MIN
 
-OFF, RAISE_ONLY, RAISE_AND_LOWER = 0, 1, 2
+# KOVA kova_limitlower_1208 (janpoo 12/08 20:11, 20:16): off / on (lower only); the old 1 raise only and 2 raise and lower
+# moved (config/kova_params.py RENAMED_KEYS). KOVA: 끔·켬(내리기만).
+OFF, ON = 0, 1
 SYNC_HOLD_NS = 3_000_000_000
 SET_EPS_KPH = 0.05  # set speeds are on the 1 km/h (or IMPERIAL_INCREMENT) grid
-# kova_setspd120_1207: a raise goes to a limit at most this much over the current cluster speed (the docstring above)
-RAISE_REACH_KPH = 60.0
 
 
 def limit_number(limit_kph: float | None, is_metric: bool) -> int | None:
@@ -66,12 +67,11 @@ def limit_set_kph(number: int, is_metric: bool) -> float:
   return min(max(kph, float(V_CRUISE_MIN)), float(V_CRUISE_MAX))
 
 
-def sync_set_speed(mode: int, set_kph: float, target_kph: float, speed_kph: float | None = None) -> float | None:
-  """The one place that decides a change of the set speed: the limit set speed when the set speed is below it and the
-  limit is within RAISE_REACH_KPH of the current cluster speed speed_kph (kova_setspd120_1207), and with RAISE_AND_LOWER
-  also when it is above; else None. card always gives speed_kph; None (a caller without a speed) bounds no raise."""
-  reachable = speed_kph is None or target_kph <= speed_kph + RAISE_REACH_KPH
-  if (set_kph < target_kph - SET_EPS_KPH and reachable) or (mode == RAISE_AND_LOWER and set_kph > target_kph + SET_EPS_KPH):
+def sync_set_speed(mode: int, set_kph: float, target_kph: float) -> float | None:
+  """The one place that decides a change of the set speed: on, the limit set speed when the set speed is over it; else None.
+  KOVA kova_limitlower_1208 (janpoo 12/08 20:11): never a raise (before: up to the limit, within RAISE_REACH_KPH of the
+  current speed). KOVA: 켬에서 설정이 제한보다 높을 때만 제한으로 내림, 올림 없음."""
+  if mode == ON and set_kph > target_kph + SET_EPS_KPH:
     return target_kph
   return None
 
@@ -86,15 +86,18 @@ class RoadLimitSync:
   set_prev_kph: float | None = None  # the set speed after the last engaged step
 
   def update(self, *, now_ns: int, mode: int, limit_kph: float | None, is_metric: bool, engaged: bool, driving: bool,
-             new_engagement: bool, buttons: bool, set_kph: float, speed_kph: float | None = None) -> float | None:
+             buttons: bool, set_kph: float) -> float | None:
     """One card step after the cruise buttons and the accelerator sync. Returns the set speed to use, or None.
 
-    speed_kph: the current cluster speed in km/h (the raise bound of sync_set_speed)."""
+    KOVA kova_limitlower_1208: no new_engagement (an engagement keeps the driver's choice) and no speed_kph (no raise bound)."""
     number = limit_number(limit_kph, is_metric)
     if number is not None and number != self.limit:
       self.limit, self.limit_since_ns = number, now_ns
     held = self.limit is not None and now_ns - self.limit_since_ns >= SYNC_HOLD_NS
-    if new_engagement or (self.declined and held and self.limit != self.declined_limit):
+    # KOVA kova_limitlower_1208 (janpoo 12/08 20:11 '운전자가 제한 속도이상으로 속도를 올리면 그냥 유지'): only a different limit
+    # held SYNC_HOLD_NS ends the driver's choice, an engagement (brake or pedal resume, RES, SET, MAIN) does not.
+    # KOVA: 운전자 바꿈은 다른 제한이 3초 이어질 때만 지움(다시 켜도 그대로).
+    if self.declined and held and self.limit != self.declined_limit:
       self.declined = False
     if engaged and self.set_prev_kph is not None and abs(set_kph - self.set_prev_kph) > SET_EPS_KPH:
       self.declined, self.declined_limit = True, self.limit
@@ -103,14 +106,15 @@ class RoadLimitSync:
     elif self.driving_since_ns is None:
       self.driving_since_ns = now_ns
     target = None
-    if (mode in (RAISE_ONLY, RAISE_AND_LOWER) and driving and number is not None and held and not buttons and not self.declined
+    if (mode == ON and driving and number is not None and held and not buttons and not self.declined
         and now_ns - max(self.limit_since_ns, self.driving_since_ns) >= SYNC_HOLD_NS):
-      target = sync_set_speed(mode, set_kph, limit_set_kph(number, is_metric), speed_kph)
+      target = sync_set_speed(mode, set_kph, limit_set_kph(number, is_metric))
     self.set_prev_kph = (set_kph if target is None else target) if engaged else None
     return target
 
   def follows(self, mode: int) -> bool:
-    """RAISE_AND_LOWER and the cluster number follows the last valid limit: set to it, or to be set once it has lasted
-    SYNC_HOLD_NS while driving. False once the driver changed the set speed under that limit (until a different limit
-    held SYNC_HOLD_NS or a new engagement), with no limit, and with OFF or RAISE_ONLY (kova_speedfix_1204)."""
-    return mode == RAISE_AND_LOWER and self.limit is not None and not (self.declined and self.limit == self.declined_limit)
+    """On and the last valid limit is followed: the cluster number is set to it once it has lasted SYNC_HOLD_NS while driving
+    when over it (kova_speedfix_1204). False once the driver changed the set speed under that limit (until a different limit
+    held SYNC_HOLD_NS; kova_limitlower_1208: an engagement keeps it), with no limit, and with OFF.
+    KOVA: 켬·제한 있음·운전자 바꿈 아님일 때 참(plannerd 도로 제한 상한)."""
+    return mode == ON and self.limit is not None and not (self.declined and self.limit == self.declined_limit)

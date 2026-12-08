@@ -84,7 +84,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "power.auto_power_off_minutes": 1440, "display.onroad_screen_mode": 0,
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
     "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
-    "navigation.road_speed_limit_sync": 0,  # kova_limitsync_1203, default off
+    "navigation.road_speed_limit_lower": 0,  # kova_limitsync_1203, default off
     "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
     "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
     "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
@@ -150,7 +150,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
     "steering.stock_hands_off_clear": 1, "steering.lane_centering": 0, "steering.auto_blinker": 0,
       "power.auto_power_off_minutes": 1440,
       "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
-      "navigation.road_speed_limit_sync": 0,
+      "navigation.road_speed_limit_lower": 0,
       "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
       "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
       "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
@@ -296,12 +296,13 @@ def test_janpoo_comma_settings_need_no_write():
             "cruise.curve_slowdown": 1, "cruise.nav_turn_slowdown": 0, "cruise.accelerator_sync_stock_shadow": 1,
             "power.auto_power_off_minutes": 1440, "engagement.auto_cruise": 0, "cruise.lane_change_speed": 1}
   # kova_lanemode2_1202 added steering.lane_centering, kova_clockimpl_1203 display.onroad_screen_mode, kova_limitsync_1203
-  # navigation.road_speed_limit_sync, kova_laneguardfix_1203 steering.lane_camera_nav_edge (all default 0): that comma's
+  # navigation.road_speed_limit_sync (kova_limitlower_1208: now navigation.road_speed_limit_lower), kova_laneguardfix_1203
+  # steering.lane_camera_nav_edge (all default 0): that comma's
   # store gets these keys once, nothing else
   # kova_lclowflag_1205 added steering.lane_centering_low (default 1), kova_lcfix_1206 steering.lane_change_one_touch_hold (0)
   # kova_paramstree_1208 added labs.enabled (0) and retired navigation.road_speed_limit_profile: the saved 0 is dropped in the
   # same one write
-  new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_sync",
+  new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_lower",
               "steering.lane_camera_nav_edge", "steering.lane_centering_low", "steering.lane_change_one_touch_hold",
               "labs.enabled"}  # kova_paramstree2_1208 (B): steering.stock_lfa_green (kova_lfagreen3_1208) retired
   # kova_paramstree2_1208: the stock MAIN/LFA sync and HDA road class retired too (always on): their saved values go in that write
@@ -312,7 +313,7 @@ def test_janpoo_comma_settings_need_no_write():
   assert len(backend.put_calls) == 1
   kept = {key: value for key, value in values.items() if key not in retired}
   assert backend.value["values"] == {**kept, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
-                                    "navigation.road_speed_limit_sync": 0, "steering.lane_camera_nav_edge": 0,
+                                    "navigation.road_speed_limit_lower": 0, "steering.lane_camera_nav_edge": 0,
                                     "steering.lane_centering_low": 1, "steering.lane_change_one_touch_hold": 0,
                                     "labs.enabled": 0}
   writes = len(backend.put_calls)

@@ -11,15 +11,15 @@ sync 2 follows the driving personality, kovapilot/tests/test_paramstree_1208.py)
 definition went with it, the sync row below stays.
 KOVA: 프로필 설정이 은퇴해 프로필 줄·정의 시험 둘은 빠짐(동기화 줄 시험은 그대로).
 """
-from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, RAISE_AND_LOWER
+from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON
 from openpilot.kovapilot.tests.test_gateway_apply_states import car_params
 from openpilot.kovapilot.tests.test_gateway_runtime_states import document
 
 PROFILE = "navigation.road_speed_limit_profile"
-SYNC = "navigation.road_speed_limit_sync"
+SYNC = "navigation.road_speed_limit_lower"  # KOVA kova_limitlower_1208: the new key (on = the old 2)
 
 
 def test_the_sync_row_is_as_before():
   raw = car_params(long=True)
-  rows = {sync: document(raw=raw, values={PROFILE: 2, SYNC: sync})[SYNC]["runtimeStates"] for sync in (OFF, RAISE_AND_LOWER)}
-  assert rows[OFF][0]["state"] == "off" and rows[RAISE_AND_LOWER][0]["state"] in ("active", "waiting")
+  rows = {sync: document(raw=raw, values={PROFILE: 2, SYNC: sync})[SYNC]["runtimeStates"] for sync in (OFF, ON)}
+  assert rows[OFF][0]["state"] == "off" and rows[ON][0]["state"] in ("active", "waiting")

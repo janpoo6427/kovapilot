@@ -142,7 +142,7 @@ def test_speed_bumps_keep_the_saved_camera_profile_until_changed(saved, bump):
 def test_profiles_are_read_per_kind():
   # kova_paramstree_1208: the road speed limit profile 3 (late) is now the sync 2 at the driving personality level 1 (aggressive)
   state = {"schemaVersion": 1, "revision": 0,
-           "values": {CAMERA_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_KEY: 2, SPEED_BUMP_PROFILE_KEY: 1}}
+           "values": {CAMERA_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_KEY: 1, SPEED_BUMP_PROFILE_KEY: 1}}  # KOVA kova_limitlower_1208: on = 1
   assert read_profiles({"KovaParams": state}, log.LongitudinalPersonality.aggressive) == {CAMERA_KIND: 2, ROAD_LIMIT_KIND: 3, BUMP_KIND: 1}
   assert read_profiles({"KovaParams": None}) == {CAMERA_KIND: 0, ROAD_LIMIT_KIND: 0, BUMP_KIND: 0}
   bad = {"schemaVersion": 1, "revision": 0, "values": {ROAD_LIMIT_PROFILE_KEY: True}}

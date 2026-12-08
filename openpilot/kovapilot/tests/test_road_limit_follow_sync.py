@@ -13,6 +13,9 @@ number follows the limit (kova_speedfix_1204, janpoo 2026-12-04 09:04: "동기�
 
 KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다. 0·1이면 운전자가 정한 숫자(버튼·악셀 동기화)대로 가고, 2에서 운전자가
 숫자를 바꾸면 다음 새 제한까지 상한을 안 쓴다(붙잡음 0·굳는 상한 0). 2에서 운전자가 안 바꾸면 바탕과 프레임마다 같다.
+
+KOVA kova_limitlower_1208 (janpoo 12/08 20:11, 20:16): 2 is now on (lower only), 1 moved to off - the raise of 1 is no raise in the
+same scene, a new engagement keeps the driver's choice. KOVA: 2 → 켬, 1 → 끔(같은 장면에서 안 올림), 다시 켜도 운전자 바꿈 그대로.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,13 +29,13 @@ from openpilot.common.realtime import DT_MDL
 import openpilot.cereal.messaging as messaging
 from openpilot.kovapilot.bridges.road_limit_sync import SYNC_STATE_SERVICE, SYNC_STATE_TIMEOUT_NS, RoadLimitFollow
 from openpilot.kovapilot.config.personality_weights import cruise_accel_limits
-from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, RAISE_AND_LOWER, RAISE_ONLY, RoadLimitSync
+from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON, RoadLimitSync
 from openpilot.kovapilot.navigation.navcamd import NavCamera, camera_message, navigation_message
 from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR
 from openpilot.kovapilot.tests.test_cap_over_set_speed import DELAY_S, KPH, RATIO, inputs, road_limit_runtime
 from openpilot.kovapilot.tests.test_free_road_raise import set_model
 from openpilot.kovapilot.tests.test_nav_speed_limit_group import can_event, hda_info
-from openpilot.kovapilot.tests.test_road_limit_sync import synced
+from openpilot.kovapilot.tests.test_road_limit_sync import MOVED, RAISE_ONLY, synced  # KOVA kova_limitlower_1208: the old 1 moved
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import A_SPEED_CAP_MIN, LongitudinalPlanner
 
@@ -50,15 +53,15 @@ def follows(drive) -> bool:
 
 @pytest.mark.parametrize("mode", [OFF, RAISE_ONLY])
 def test_off_and_raise_only_never_follow(monkeypatch, mode):
-  drive = synced(monkeypatch, 76.0, 50, mode=mode)
+  drive = synced(monkeypatch, 76.0, 50, mode=MOVED[mode])
   assert drive.set_kph == 76.0 and not follows(drive)
   drive.limit = 100
   drive.run(3.5, speed_kph=76.0)
-  assert drive.set_kph == (100.0 if mode == RAISE_ONLY else 76.0) and not follows(drive)
+  assert drive.set_kph == 76.0 and not follows(drive)  # KOVA kova_limitlower_1208: raise only moved to off, no raise (was 100)
 
 
 def test_raise_and_lower_follows_a_new_limit_at_once_and_the_driver_ends_it(monkeypatch):
-  drive = synced(monkeypatch, 76.0, 76, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 76, mode=ON)
   drive.limit = 50
   drive.run(0.3, speed_kph=76.0)
   assert drive.set_kph == 76.0 and follows(drive)  # before the number follows (3 s): the profile may start slowing
@@ -81,7 +84,7 @@ def test_raise_and_lower_follows_a_new_limit_at_once_and_the_driver_ends_it(monk
 
 
 def test_the_accelerator_sync_ends_it_too(monkeypatch):
-  drive = synced(monkeypatch, 76.0, 60, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 60, mode=ON)
   assert drive.set_kph == 60.0 and follows(drive)
   drive.car.cruise_sync_settings = (True, False, False)  # cruise accelerator sync on
   drive.run(0.5, speed_kph=60.0)  # a released pedal first arms it (cruise_accelerator_sync)
@@ -93,7 +96,7 @@ def test_the_accelerator_sync_ends_it_too(monkeypatch):
 
 
 def test_a_short_other_limit_back_to_the_changed_one_does_not_follow(monkeypatch):
-  drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 50, mode=ON)
   drive.press("accelCruise", speed_kph=50.0)
   drive.limit = 60  # under 3 s, then back to 50: card keeps the driver's number (test_road_limit_sync)
   drive.run(2.0, speed_kph=51.0)
@@ -104,7 +107,7 @@ def test_a_short_other_limit_back_to_the_changed_one_does_not_follow(monkeypatch
 
 
 def test_a_brake_resume_keeps_it_a_new_engagement_follows_again(monkeypatch):
-  drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 50, mode=ON)
   drive.press("accelCruise", speed_kph=50.0)
   assert not follows(drive)
   drive.run(1.0, speed_kph=45.0, enabled=False, brake=True)
@@ -114,7 +117,7 @@ def test_a_brake_resume_keeps_it_a_new_engagement_follows_again(monkeypatch):
   drive.run(1.0, speed_kph=45.0, enabled=False)  # CANCEL, then SET: a new engagement
   drive.press("decelCruise", speed_kph=45.0, enabled=False)
   drive.step(45.0)
-  assert follows(drive)
+  assert not follows(drive)  # KOVA kova_limitlower_1208: a new engagement keeps the driver's choice (was: follows again)
 
 
 def navigation(limit_kph, source):
@@ -123,7 +126,7 @@ def navigation(limit_kph, source):
 
 def test_the_same_limit_from_another_source_keeps_the_driver_number(monkeypatch):
   # a source change only (the app on or off, navcamd road_limit_choice) with the same 50 is no new limit (janpoo 12/04 09:04)
-  drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 50, mode=ON)
   drive.press("accelCruise", speed_kph=50.0)
   assert drive.set_kph == 51.0 and not follows(drive)
   drive.limit = None  # kovaNavigation is sent here
@@ -135,7 +138,7 @@ def test_the_same_limit_from_another_source_keeps_the_driver_number(monkeypatch)
 
 
 def test_card_sends_the_state_every_step(monkeypatch):
-  drive = synced(monkeypatch, 76.0, 50, mode=RAISE_AND_LOWER)
+  drive = synced(monkeypatch, 76.0, 50, mode=ON)
   sent = []
   drive.car.pm = SimpleNamespace(send=lambda service, msg: sent.append((service, msg)))
   drive.car.sm.frame = 1
@@ -145,7 +148,7 @@ def test_card_sends_the_state_every_step(monkeypatch):
   states = [messaging.log_from_bytes(msg.to_bytes()) for service, msg in sent if service == SYNC_STATE_SERVICE]
   assert len(states) == 1 and states[0].which() == SYNC_STATE_SERVICE
   state = states[0].kovaRoadLimitSync
-  assert (state.mode, state.limitNumber, state.follows) == (RAISE_AND_LOWER, 50, True)
+  assert (state.mode, state.limitNumber, state.follows) == (ON, 50, True)
   # a Car made without the sync (no road_limit_sync) sends nothing more than before
   sent.clear()
   drive.car.road_limit_sync = None
@@ -162,11 +165,11 @@ def state(mode, follows_limit):
 def test_plannerd_gives_the_cruise_speed_only_while_sync_2_follows():
   follow = RoadLimitFollow(subscribe=False)
   assert follow.cruise(20.0, SEC) is None  # nothing from card (no sync on this car, card not sending)
-  follow.receive(state(RAISE_AND_LOWER, True), SEC)
+  follow.receive(state(ON, True), SEC)
   assert follow.cruise(20.0, SEC) == 20.0 and follow.cruise(None, SEC) is None
   assert follow.cruise(20.0, SEC + SYNC_STATE_TIMEOUT_NS) == 20.0
   assert follow.cruise(20.0, SEC + SYNC_STATE_TIMEOUT_NS + 1) is None  # stale
-  for mode, follows_limit in ((OFF, True), (RAISE_ONLY, True), (RAISE_AND_LOWER, False)):
+  for mode, follows_limit in ((OFF, True), (2, True), (ON, False)):  # KOVA kova_limitlower_1208: an old 2 is no on
     follow.receive(state(mode, follows_limit), SEC)
     assert follow.cruise(20.0, SEC) is None, (mode, follows_limit)
 
@@ -220,7 +223,7 @@ def drive(*, mode, v0, number0, limit, seconds, gas=None, button=None, accel_syn
     if pressed is not None and accel_sync:
       number = max(number, float(round(v / KPH / RATIO)))
     target = policy.update(now_ns=now, mode=mode, limit_kph=limit(t), is_metric=True, engaged=True, driving=True,
-                           new_engagement=i == 0, buttons=False, set_kph=number)
+                           buttons=False, set_kph=number)  # KOVA kova_limitlower_1208: no new_engagement argument
     if target is not None:
       number = target
     follow.receive(state(mode, policy.follows(mode)), now)
@@ -286,9 +289,10 @@ def test_off_accelerator_over_the_limit_leaves_no_stuck_cap():
 
 
 def test_raise_only_raises_84_to_100_and_ignores_a_lower_limit():
-  rows = drive(mode=RAISE_ONLY, v0=84 * RATIO, number0=84, limit=lambda t: 100 if t >= 1.0 else None, seconds=30.0)
-  assert at(rows, 3.9).number == 84 and at(rows, 4.2).number == 100 and abs(at(rows, 29.0).v - 100 * RATIO) < 0.5
-  rows = drive(mode=RAISE_ONLY, v0=76 * RATIO, number0=76, limit=lambda t: 50 if t >= 1.0 else None, seconds=30.0)
+  # KOVA kova_limitlower_1208: raise only moved to off - no raise (was 100 at 4.2 s)
+  rows = drive(mode=MOVED[RAISE_ONLY], v0=84 * RATIO, number0=84, limit=lambda t: 100 if t >= 1.0 else None, seconds=30.0)
+  assert at(rows, 3.9).number == 84 and at(rows, 4.2).number == 84 and abs(at(rows, 29.0).v - 84 * RATIO) < 0.5
+  rows = drive(mode=MOVED[RAISE_ONLY], v0=76 * RATIO, number0=76, limit=lambda t: 50 if t >= 1.0 else None, seconds=30.0)
   assert all(r.number == 76 and not r.road for r in rows) and abs(at(rows, 29.0).v - 76 * RATIO) < 0.5
 
 
@@ -297,8 +301,8 @@ def lower_50(t):
 
 
 def test_raise_and_lower_without_the_driver_is_as_before_frame_by_frame():
-  rows = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0)
-  base = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, gate=False)
+  rows = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0)
+  base = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, gate=False)
   assert rows == base
   assert at(rows, 3.9).number == 76 and at(rows, 4.1).number == 50
   # the profile's deceleration as before (stock navigation road limit planned up to 1.2 m/s^2, kova_limitsync2_1203)
@@ -308,12 +312,12 @@ def test_raise_and_lower_without_the_driver_is_as_before_frame_by_frame():
 
 def test_raise_and_lower_with_the_profile_off_slows_at_the_cruise_as_before():
   # 도로 제한 감속 0: no road limit cap; the number goes to 50 3 s after the limit and the cruise (2칸) slows the car
-  rows = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0)
-  base = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0, gate=False)
+  rows = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0)
+  base = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0, profile=0, gate=False)
   assert rows == base
   assert not any(r.road or r.cap is not None for r in rows)
   assert at(rows, 3.9).number == 76 and at(rows, 4.1).number == 50
-  profile_2 = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0)
+  profile_2 = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=40.0)
   assert min(r.a for r in rows) >= CRUISE_DECEL_2 - 1e-6 and min(r.a for r in profile_2) <= -1.0
   assert abs(at(rows, 39.0).v - 50 * RATIO) < 0.6
 
@@ -323,8 +327,8 @@ def test_raise_and_lower_the_driver_back_to_76_keeps_it(how):
   # after the sync to 50: the accelerator (with the accelerator sync) or the buttons back to 76 -> 76 until a new limit
   gas = (lambda t: 1.0 if 30.0 <= t < 37.0 else None) if how == "accelerator" else None
   button = (lambda t: 76 if t >= 30.0 else None) if how == "buttons" else None
-  rows = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=80.0, gas=gas, button=button)
-  base = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=lower_50, seconds=80.0, gas=gas, button=button, gate=False)
+  rows = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=80.0, gas=gas, button=button)
+  base = drive(mode=ON, v0=76 * RATIO, number0=76, limit=lower_50, seconds=80.0, gas=gas, button=button, gate=False)
   assert at(rows, 29.0).number == 50 and abs(at(rows, 29.0).v - 50 * RATIO) < 0.6
   assert at(rows, 79.0).number >= 74
   assert not any(r.follows for r in after(rows, 38.0))
@@ -345,7 +349,7 @@ def test_raise_and_lower_after_the_driver_a_lost_same_limit_keeps_it_a_new_one_f
       return None  # lost, then the same 50
     return 40 if t >= 60.0 else 50
 
-  rows = drive(mode=RAISE_AND_LOWER, v0=76 * RATIO, number0=76, limit=limit, seconds=100.0,
+  rows = drive(mode=ON, v0=76 * RATIO, number0=76, limit=limit, seconds=100.0,
                button=lambda t: 76 if 30.0 <= t < 60.0 else None)
   assert not any(r.road for r in after(rows, 31.0) if r.t < 60.0)
   assert abs(at(rows, 59.0).v - 76 * RATIO) < 0.6
@@ -355,7 +359,7 @@ def test_raise_and_lower_after_the_driver_a_lost_same_limit_keeps_it_a_new_one_f
 
 
 def test_no_road_limit_is_as_before_frame_by_frame():
-  for mode in (OFF, RAISE_ONLY, RAISE_AND_LOWER):
+  for mode in (OFF, ON):  # KOVA kova_limitlower_1208: off / on
     rows = drive(mode=mode, v0=60.0, number0=76, limit=lambda t: None, seconds=20.0)
     base = drive(mode=mode, v0=60.0, number0=76, limit=lambda t: None, seconds=20.0, gate=False)
     assert rows == base, mode

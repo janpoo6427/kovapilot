@@ -24,7 +24,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_
 from openpilot.kovapilot.config import setting_conditions as sc
 from openpilot.kovapilot.config.cruise_sync_settings import read_cruise_sync_settings, read_labs_enabled
 from openpilot.kovapilot.config.kova_params import (CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, KOVA_PARAMS_KEY, LABS_ENABLED_KEY,
-                                                   RETIRED_KEYS, ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, KovaParamsStore,
+                                                   RETIRED_KEYS, ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY, KovaParamsStore,
                                                    load_bundled_catalog)
 from openpilot.kovapilot.config.personality_weights import ROAD_LIMIT_PROFILE, road_limit_profile
 from openpilot.kovapilot.gateway import runtime_states
@@ -57,7 +57,7 @@ TREE = {
                ("steering.stock_hands_off_clear", 140, None, None)],  # kova_paramstree2_1208: last (the tree 140)
   "cruise": [("cruise.accelerator_sync", 100, None, None),
              ("navigation.speed_camera_profile", 120, "navigation.speed_limits", None),
-             ("navigation.road_speed_limit_sync", 121, "navigation.speed_limits", None),
+             ("navigation.road_speed_limit_lower", 121, "navigation.speed_limits", None),  # KOVA kova_limitlower_1208: the new key
              ("navigation.speed_bump_profile", 122, "navigation.speed_limits", None),
              ("cruise.curve_slowdown", 150, "cruise.curve_slowdowns", None), ("cruise.nav_turn_slowdown", 152, "cruise.curve_slowdowns", None)],
   "display": [("display.onroad_screen_mode", 90, None, None), ("display.onroad_brightness_mode", 100, None, None),
@@ -128,6 +128,8 @@ def test_2_the_level_gives_the_road_limit_profile():
 
 
 # ---- ③ the sync 0 and 1: no road limit slowdown, 2: the level's profile ----------------------------------------------
+# KOVA kova_limitlower_1208 (janpoo 12/08 20:16 '2. A'): the tests below save the old key (0, 1, 2) as an old comma has it; the
+# store moves it (2 -> on, 1 and 0 -> off), so their expectations hold as they were. KOVA: 옛 키로 저장 — 옮겨져 결과 같음.
 def kova(values) -> dict:
   return {KOVA_PARAMS_KEY: {"schemaVersion": 1, "revision": 0, "values": dict(values)}}
 
@@ -135,11 +137,11 @@ def kova(values) -> dict:
 @pytest.mark.parametrize("sync", [0, 1, 2])
 def test_3_the_road_limit_kind_follows_the_sync_and_the_level(sync):
   for level in (None, *LEVELS):
-    profiles = read_profiles(kova({ROAD_LIMIT_SYNC_KEY: sync}), level)
+    profiles = read_profiles(kova({ROAD_LIMIT_SYNC_OLD_KEY: sync}), level)
     assert profiles == {CAMERA_KIND: 0, BUMP_KIND: 0, ROAD_LIMIT_KIND: road_limit_profile(level) if sync == 2 else 0}, level
   # a saved old profile is not read: the sync alone turns it on
   for old in (0, 1, 2, 3):
-    assert read_profiles(kova({ROAD_LIMIT_SYNC_KEY: sync, ROAD_LIMIT_PROFILE_KEY: old}), P.relaxed)[ROAD_LIMIT_KIND] == (1 if sync == 2 else 0)
+    assert read_profiles(kova({ROAD_LIMIT_SYNC_OLD_KEY: sync, ROAD_LIMIT_PROFILE_KEY: old}), P.relaxed)[ROAD_LIMIT_KIND] == (1 if sync == 2 else 0)
 
 
 # ---- the plannerd main loop (as test_navcamd_profile_off.run_plannerd, the real read_profiles on the saved values) ----------
@@ -232,7 +234,7 @@ def run_plannerd(monkeypatch, folder, *, values, levels, busy_until=0, frames=8)
 @pytest.mark.parametrize("sync", [0, 1, 2])
 @pytest.mark.parametrize("level", list(LEVELS))
 def test_3_plannerd_runs_the_road_limit_only_with_the_sync_2_at_the_level(monkeypatch, tmp_path, sync, level):
-  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_KEY: sync}, levels=[level])
+  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_OLD_KEY: sync}, levels=[level])
   if sync != 2:
     assert road == [0] * len(road) and made == []  # no road limit runtime: no road limit slowdown, as before
     return
@@ -245,7 +247,7 @@ def test_3_plannerd_runs_the_road_limit_only_with_the_sync_2_at_the_level(monkey
 # ---- ④ a level changed while driving waits for the road limit point slowing the car now --------------------------------
 def test_4_a_new_level_while_driving_after_the_point_slowing_the_car(monkeypatch, tmp_path):
   levels = [P.standard, P.standard, P.relaxed]  # 2칸, then 3칸 from frame 3
-  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_KEY: 2}, levels=levels, busy_until=6)
+  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_OLD_KEY: 2}, levels=levels, busy_until=6)
   # seen[i] is after frame i: the cap holds until frame 5, the switch is in frame 6 (profile_switches)
   assert road == [2, 2, 2, 2, 2, 2, 1, 1, 1]
   assert [(frame, profile) for frame, profile, _ in made] == [(0, 2), (6, 1)]
@@ -282,7 +284,7 @@ def _road_limit_drive(runtime: CameraRuntime) -> list[tuple]:
 @pytest.mark.parametrize("old,level", [(1, P.relaxed), (2, P.standard), (3, P.aggressive), (1, P.moreRelaxed)])
 def test_5_the_old_profile_and_the_matching_level_slow_the_same(monkeypatch, tmp_path, old, level):
   # saved as an old comma has it: the sync 2 and the old profile (retired, not read)
-  _, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_KEY: 2, ROAD_LIMIT_PROFILE_KEY: old}, levels=[level])
+  _, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_OLD_KEY: 2, ROAD_LIMIT_PROFILE_KEY: old}, levels=[level])
   frame, profile, kwargs = made[-1]
   assert profile == old
   # the runtime of before for the profile, with plannerd's arguments of before (speed_runtime did not change): the same caps
@@ -294,7 +296,7 @@ def test_5_the_old_profile_and_the_matching_level_slow_the_same(monkeypatch, tmp
 
 def test_5_the_old_raise_and_lower_without_a_profile_is_gone(monkeypatch, tmp_path):
   # 3-3 A: the sync 2 with the profile 0 (off: the cruise deceleration after 3 s) runs the level's profile now (4칸: early)
-  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_KEY: 2, ROAD_LIMIT_PROFILE_KEY: 0},
+  road, made = run_plannerd(monkeypatch, tmp_path / "run", values={ROAD_LIMIT_SYNC_OLD_KEY: 2, ROAD_LIMIT_PROFILE_KEY: 0},
                             levels=[P.moreRelaxed])
   assert road[-1] == 1 and made[-1][1] == 1
 
@@ -322,10 +324,10 @@ def test_6_the_retired_profile_key_is_not_read_dropped_and_skipped(tmp_path):
   assert ROAD_LIMIT_PROFILE_KEY not in backend.value["values"] and backend.value["values"][ROAD_LIMIT_SYNC_KEY] == 1
   # the settings import skips it as retired, the rest as before
   data = {"format": "kova-settings", "formatVersion": 1, "schemaVersion": 1,
-          "values": {ROAD_LIMIT_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_KEY: 2, LABS_ENABLED_KEY: 1}}
+          "values": {ROAD_LIMIT_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_OLD_KEY: 2, LABS_ENABLED_KEY: 1}}  # KOVA kova_limitlower_1208: the old key
   plan = imp.plan_import(KovaParamsStore(Backend({})), data)
   assert (ROAD_LIMIT_PROFILE_KEY, 2, "retired setting") in plan.skipped
-  assert plan.changes == {ROAD_LIMIT_SYNC_KEY: 2, LABS_ENABLED_KEY: 1}
+  assert plan.changes == {ROAD_LIMIT_SYNC_KEY: 1, LABS_ENABLED_KEY: 1}  # KOVA kova_limitlower_1208: the old 2 moves to on
 
 
 # ---- ⑦ labs off: the diagnostics hidden and off on the car (saved value kept); on: as before ------------------------------
@@ -365,7 +367,7 @@ def test_8_the_labs_row_is_off_at_its_off_value():
 @pytest.mark.parametrize("sync", [0, 1, 2])
 def test_9_navcamd_road_limit_events_only_with_the_sync_2(sync):
   assert ROAD_LIMIT_KEY == ROAD_LIMIT_SYNC_KEY
-  profiles = read_profiles(kova({ROAD_LIMIT_SYNC_KEY: sync}))
+  profiles = read_profiles(kova({ROAD_LIMIT_SYNC_OLD_KEY: sync}))
   nav = navcamd.NavCamera((1, HDA_INFO_4A3_ADDR), session="s1", road_limit=bool(profiles[ROAD_LIMIT_KIND]),
                           vehicle_cameras=bool(profiles[CAMERA_KIND] or profiles[ROAD_LIMIT_KIND]))
   assert (nav.road_limit is not None) == (sync == 2)
