@@ -20,6 +20,7 @@ from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
 from openpilot.kovapilot.longitudinal.launch_profile import MOVED_SPEED, LaunchProfile, LeadGoInputs, LeadGoState, lead_go_event
 from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 from openpilot.kovapilot.tests import test_lead_go_1207 as lg
+from openpilot.kovapilot.tests.test_creep_hold_1208 import creep_stops
 from openpilot.kovapilot.tests.test_launch_controlsd_cancel import runtime_inputs
 from openpilot.kovapilot.tests.test_launch_profile import LEVELS, P, planner_drive
 
@@ -89,7 +90,11 @@ def test_04_rolling_is_as_before(level):
   rng = random.Random(4 + int(level))
   frames = [{"target": rng.uniform(-2.0, 2.0), "stop": rng.random() < 0.3, "standing": False,
              "v": rng.choice((0.05, 0.2, 0.3, 1.0, 5.0))} for _ in range(2000)]
-  assert run(LAUNCH_PROFILE[level], frames) == run(zeroed(level), frames)
+  # KOVA kova_creephold_1208 (janpoo 12/08 20:46:21 A·21:26:51 A): rolling under 2 km/h after 2 km/h or more the stop that came in is
+  # held until off for 0.5 s (test_creep_hold_1208); the targets and every other stop as before. KOVA: 세우는 중 시속 2 밑만 서라 붙잡음.
+  outs, base = run(LAUNCH_PROFILE[level], frames), run(zeroed(level), frames)
+  assert [a for a, _ in outs] == [a for a, _ in base]
+  assert [s for _, s in outs] == creep_stops(frames, [s for _, s in base])
 
 
 @pytest.mark.parametrize("level", LEVELS)

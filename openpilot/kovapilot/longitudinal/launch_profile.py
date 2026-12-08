@@ -61,6 +61,20 @@ rises at it after a held stop (every way above, also the target at or under 0, f
 it reaches what it gives without it, as before from then on; a launch without a held frame (rolling) is as before. None: as before.
 KOVA: (12/08 12:43:25 1 A·2 C) 잡아 둔 동안 시속 1 km 넘게 움직여 놓아도 처음 꺼진 때 값에서 오름. 1칸은 잡아 둔 뒤 놓을 때
 2칸 빠르기(2.0 m/s³)로 계획기 목표를 따라잡고, 따라잡은 뒤로는 지금 그대로(잡아 둔 프레임이 없던 출발은 지금 그대로).
+
+Stopping creep hold (kova_creephold_1208, janpoo 2026-12-08 20:46:21 'A', 21:26:51 'A' = approved with decision 1 A): rolling
+under CREEP_HOLD_SPEED (2 km/h) after CREEP_HOLD_SPEED or more in an allowed frame (since the last standstill, a reset or a let
+go), the stop that comes in, once on, is held as at a standstill: it must stay off for the reaction's stand_release_confirm_ns
+before it goes off (until then the target as it comes in with the stop request, never 0; on again sooner: from the start). One
+clock with the standing release: standing in between goes on counting from where the stop first went off (no second wait) and
+lets go rising from there as the standing release does; the standstill flag flickering neither ends nor restarts it. It ends
+letting go after the confirm, at CREEP_HOLD_SPEED or more (as before) or with a reset (not allowed); the next one needs
+CREEP_HOLD_SPEED again. Rolling all the way, the frame that lets go is the one without the hold, only later (no rise limit, no
+catch-up). Launching (rolling after a standstill, CREEP_HOLD_SPEED not passed since) and a confirm of 0 are as before. The model's
+stop wavering at 1 km/h (log 000007f2 2026-12-08 20:15:29.6-30.8: on 0.44 s, off 0.15 s, on 0.59 s, then off) no longer drops
+the stop request while the car creeps on.
+KOVA: (kova_creephold_1208) 시속 2 넘게 달리다 세우는 중 시속 2 밑에서 '서라'가 한 번 켜지면 0.5초 넘게 이어서 꺼져야 놓음(그동안
+목표 그대로·서라 참), 서 있을 때 0.5초와 같은 시계(굴러가다 서도 처음 꺼진 때부터), 출발하는 중·시속 2 이상·출발 상태 꺼짐은 그대로.
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -81,6 +95,9 @@ GO_FORGET_NS = 500_000_000
 # The car has moved (the creep cap ends, the next standstill is a new launch) from this speed, the planner's stop speed:
 # the standstill flag flickers while the wheels start to turn, which must not start the hold again.
 MOVED_SPEED = 0.3  # m/s
+# KOVA kova_creephold_1208 (janpoo 12/08 20:46:21 A, 21:26:51 A): stopping from this speed or more, under it the stop that came in
+# once is held until it has stayed off for stand_release_confirm_ns (the module text). KOVA: 시속 2 밑 세우는 중 '서라' 붙잡기 문턱.
+CREEP_HOLD_SPEED = 2.0 / 3.6  # m/s
 # Turns (janpoo 2026-11-30 2A): acceleration and lateral acceleration together at most this (m/s^2).
 TURN_TOTAL_ACCEL = 2.0
 # A turn starts from this lateral acceleration (m/s^2) or this path curvature (1/m, a 50 m radius: slow intersection
@@ -201,6 +218,12 @@ class LaunchProfile:
     self.stand_released = False
     # KOVA kova_standrelease_1208 (12/08 12:43:25 정할 것 2 C): rising at stand_release_jerk after a held stop. KOVA: 따라잡는 중.
     self.stand_catch_up = False
+    # KOVA kova_creephold_1208 (janpoo 12/08 20:46:21 A·21:26:51 A): the creep hold from the start (armed: CREEP_HOLD_SPEED passed in an
+    # allowed frame since the last standstill, a reset or a let go; holding: the stop came in under it while stopping; stood: the car
+    # stood since the stop went off). KOVA: 세우는 중 붙잡기를 처음부터(시속 2 지남·붙잡는 중·꺼진 뒤 섰나).
+    self.creep_armed = False
+    self.creep_holding = False
+    self.creep_stood = False
 
   def _lead_go_end(self) -> None:
     """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
@@ -278,8 +301,15 @@ class LaunchProfile:
     after a held frame starts the catch-up of a reaction with stand_release_jerk, the stop on again ends it.
     KOVA: 서 있고 서라가 꺼진 지 칸의 시간이 안 됐으면 서라 참 그대로, 됐으면 그 프레임에 놓고 처음 꺼진 때 값에서 오름,
     놓은 뒤 바퀴가 구르며 정차 표시가 깜빡여도 다시 안 잡음(서라 다시 참·시속 1 km 넘게 움직임·reset 이면 처음부터).
-    (12:43:25) 잡아 둔 동안 시속 1 km 넘게 움직여 놓아도 처음 꺼진 때 값에서, 잡아 둔 뒤 놓으면 1칸 따라잡기 시작(서라 다시 참이면 끝)."""
+    (12:43:25) 잡아 둔 동안 시속 1 km 넘게 움직여 놓아도 처음 꺼진 때 값에서, 잡아 둔 뒤 놓으면 1칸 따라잡기 시작(서라 다시 참이면 끝).
+    kova_creephold_1208: stopping under CREEP_HOLD_SPEED the creep hold decides first (_creep_hold), else as above.
+    KOVA: (kova_creephold_1208) 세우는 중 시속 2 밑이면 붙잡기가 먼저 정하고, 아니면 위 그대로."""
     confirm = self.reaction.stand_release_confirm_ns
+    # KOVA kova_creephold_1208 (janpoo 12/08 20:46:21 A·21:26:51 A): the stop held while stopping under 2 km/h (also over MOVED_SPEED).
+    # KOVA: 세우는 중 시속 2 밑 '서라' 붙잡기(시속 1 km 넘어도) — 안 걸리면 아래 지금 그대로.
+    creep = self._creep_hold(standing, should_stop, v_ego, previous_accel, now_ns, confirm)
+    if creep is not None:
+      return creep
     if confirm <= 0 or should_stop or v_ego >= MOVED_SPEED:
       # KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 1 A): moving while held lets go from where the stop first went off.
       # KOVA: 잡아 둔 동안 시속 1 km 넘게 움직여 놓을 때도 처음 꺼진 때 값에서 오름(앞 프레임 목표가 아님).
@@ -309,6 +339,56 @@ class LaunchProfile:
     stand_release_jerk rises at it until it reaches what it gives without it. KOVA: 잡아 둔 뒤 놓으면 1칸은 2칸 빠르기로 따라잡기 시작."""
     if base is not None and self.reaction.stand_release_jerk is not None:
       self.stand_catch_up = True
+
+  def _creep_hold(self, standing: bool, should_stop: bool, v_ego: float, previous_accel: float, now_ns: int,
+                  confirm: int) -> tuple[bool, float | None] | None:
+    """KOVA kova_creephold_1208 (janpoo 12/08 20:46:21 A, 21:26:51 A; the module text): (the stop to go on with, the rise base of the
+    frame that lets go or None) while the creep hold decides this frame; None: not holding, the standing release as before.
+    Armed at CREEP_HOLD_SPEED (allowed frames only: a reset ends it all), disarmed by a standstill without a hold and by letting go.
+    Holding (it started rolling under CREEP_HOLD_SPEED with the stop on): the stop on keeps it on and starts the wait over, off it
+    waits `confirm` from where it first went off, standing or rolling (MOVED_SPEED does not end it), then lets go: rising from where
+    it went off when the car stood since (as the standing release, its catch-up too), else as the rolling frame without the hold.
+    At CREEP_HOLD_SPEED or more it ends as before. A confirm of 0: nothing (as before).
+    KOVA: 시속 2 이상을 지나면 준비, 서거나 놓으면 풀림. 준비된 채 시속 2 밑 굴러가며 '서라'가 켜지면 붙잡음 — 켜지면 처음부터,
+    꺼지면 처음 꺼진 때부터 0.5초(서 있든 굴러가든 한 시계) 뒤 놓음. 사이에 섰으면 서 있을 때처럼, 내내 굴렀으면 그 프레임 그대로 놓음."""
+    if confirm <= 0:
+      self.creep_armed = self.creep_holding = self.creep_stood = False
+      return None
+    if v_ego >= CREEP_HOLD_SPEED:
+      # 2 km/h or more: as before; a hold under way ends (rising from where the stop went off only if the car stood since, as the
+      # standing release when the car moves). KOVA: 시속 2 이상은 지금 그대로, 붙잡던 것은 끝.
+      self.creep_armed = True
+      if self.creep_holding:
+        self.creep_holding = False
+        if not self.creep_stood:
+          self.stand_release_from = None
+        self.creep_stood = False
+      return None
+    if not self.creep_holding:
+      if standing:
+        self.creep_armed = False  # a standstill: launching is as before, the next hold needs 2 km/h again. KOVA: 서면 풀림.
+        return None
+      if not (self.creep_armed and should_stop):
+        return None
+      self.creep_holding = True  # stopping under 2 km/h and the stop came in. KOVA: 세우는 중 시속 2 밑 서라 → 붙잡음.
+    if should_stop:
+      # on (again): the stop goes on and the wait starts over. KOVA: 서라 참이면 그대로 참, 기다림은 처음부터.
+      self.stand_release_since = self.stand_release_from = None
+      self.stand_released = self.stand_catch_up = self.creep_stood = False
+      return True, None
+    if self.stand_release_since is None:
+      self.stand_release_since, self.stand_release_from = now_ns, float(previous_accel)
+    self.creep_stood = self.creep_stood or standing
+    if now_ns - self.stand_release_since < confirm:
+      return True, None
+    # off for the confirm: let go; the next hold needs 2 km/h again. KOVA: 0.5초 채우면 놓음(다음 붙잡기는 시속 2 다시 지난 뒤).
+    self.creep_holding = self.creep_armed = False
+    self.stand_released = True
+    base = self.stand_release_from if self.creep_stood else None
+    self.stand_release_from = None
+    self.creep_stood = False
+    self._catch_up_from(base)
+    return False, base
 
   def _lead_go_inputs(self, lead: LeadObservation | None, inputs: LeadGoInputs, *, allowed: bool, standing: bool, v_ego: float,
                       should_stop: bool, target_accel: float, previous_accel: float, now_ns: int) -> tuple[float, bool]:
