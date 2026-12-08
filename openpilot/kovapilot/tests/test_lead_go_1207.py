@@ -172,7 +172,9 @@ def test_the_scene_follows_the_lead_off_when_confirmed(level):
   r = LAUNCH_PROFILE[level]
   frames_to_line = 0 if r.jerk is None else int(-(-(0.1 - 0.02) // (r.jerk * DT_MDL)))
   off = first(rows, lambda row: not row["stop"])
-  assert k <= off <= k + frames_to_line + 1
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (10 frames)
+  wait = r.stand_release_confirm_ns // DT_NS
+  assert k + wait <= off <= k + wait + frames_to_line + 1
   assert all(row["src"] != LongitudinalPlanSource.e2e for row in rows[k:])
   assert max(row["a"] for row in rows[k:]) <= r.accel_cap + 1e-6
   assert rows[-1]["a"] > 0.5 and not rows[-1]["stop"]

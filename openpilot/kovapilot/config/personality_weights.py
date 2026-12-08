@@ -58,6 +58,9 @@ TURN_PROFILE = {
 # after the stop that comes in has stayed off for 0.5 s (stand_release_confirm_ns): the model's wish to go wavering about the
 # 0.1 m/s^2 stop line (log 000007f0 2026-12-08 08:23:11 / 08:25:19, off 0.05-0.39 s) let them go and grip again; a launch now
 # starts 0.5 s later and rises as before. The start hold, the lead hold and the creep cap stay as they are.
+# Since janpoo 2026-12-08 12:43:25 ('1. A 2. C') level 1, which has no rise limit, after a held stop rises at level 2's pace
+# (stand_release_jerk 2.0 m/s^3) until it has caught the planner up, then follows it as before (no rise limit, the cap 2.0); levels
+# 2-4 keep their own rise (None). A launch without a held frame (rolling) is as before on every level.
 # KOVA: 출발 표(정차에서 떠날 때만) — 12/07 kova_relaunch_1207 부터 1~4칸 모두 기다림 없이 바로 출발(대기 0·앞차 떠남 기다림 없음·굴러가기 전
 # 문턱 없음, 멈춤 줄은 플래너 0.1 m/s²), 칸별 차이는 오름·상한만: 1칸 제한 없음·2.0, 2칸 저크 2.0·상한 2.0, 3칸 1.3·1.6, 4칸 0.8·1.3
 # (상한은 12/07 kova_accelup_1207 에서 1.8·1.4·1.1 → 2.0·1.6·1.3).
@@ -65,15 +68,18 @@ TURN_PROFILE = {
 # KOVA kova_standrelease_1208 (janpoo 12/08 10:43:14 정할 것 1 A, 11:17:09 승인): 1~4칸 모두(앞차 따라 출발도) 서 있을 때 '서라'가
 # 0.5초 넘게 이어서 꺼져야 브레이크를 놓음(stand_release_confirm_ns) — 오늘 08:23·08:25 처럼 모델 가속이 0.1 위아래를 오가
 # 서라가 0.05~0.39초 꺼질 때 풀렸다 잡히던 것(울컥)을 막고, 출발은 0.5초 늦게 같은 오름·상한으로.
+# KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 1 A·2 C): 1칸은 잡아 둔 뒤 놓을 때 2칸과 같은 빠르기(0.05초마다 0.1 m/s²)로
+# 계획기 목표를 따라잡고, 따라잡은 뒤로는 지금 그대로(오름 제한 없음·상한 2.0). 2~4칸은 칸별 오름 그대로(stand_release_jerk None).
 LAUNCH_PROFILE = {
+  # KOVA kova_standrelease_1208 (12:43:25 2 C): stand_release_jerk 2.0 = level 2's rise. KOVA: 2칸과 같은 빠르기.
   P.aggressive: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=None, accel_cap=2.0,
-                               turn=TURN_PROFILE[P.aggressive], stand_release_confirm_ns=500_000_000),
+                               turn=TURN_PROFILE[P.aggressive], stand_release_confirm_ns=500_000_000, stand_release_jerk=2.0),
   P.standard: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=2.0, accel_cap=2.0,
-                             turn=TURN_PROFILE[P.standard], stand_release_confirm_ns=500_000_000),
+                             turn=TURN_PROFILE[P.standard], stand_release_confirm_ns=500_000_000, stand_release_jerk=None),
   P.relaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=1.3, accel_cap=1.6,
-                            turn=TURN_PROFILE[P.relaxed], stand_release_confirm_ns=500_000_000),
+                            turn=TURN_PROFILE[P.relaxed], stand_release_confirm_ns=500_000_000, stand_release_jerk=None),
   P.moreRelaxed: LaunchReaction(start_hold_ns=0, lead_hold_ns=None, creep_accel=None, jerk=0.8, accel_cap=1.3,
-                                turn=TURN_PROFILE[P.moreRelaxed], stand_release_confirm_ns=500_000_000),
+                                turn=TURN_PROFILE[P.moreRelaxed], stand_release_confirm_ns=500_000_000, stand_release_jerk=None),
 }
 
 

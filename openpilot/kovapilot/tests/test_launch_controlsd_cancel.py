@@ -11,7 +11,8 @@ import pytest
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE
-from openpilot.kovapilot.tests.test_launch_profile import DT_NS, LEVELS, P, planner_drive
+from openpilot.kovapilot.tests.test_launch_profile import (DT_NS, LEVELS, P, assert_level_1_as_before_apart_from_the_confirm, level_1_drive,
+                                                         planner_drive)
 from openpilot.kovapilot.tests.test_personality_cruise_accel import as_before
 from openpilot.kovapilot.tests.test_turn_accel_planner import STRAIGHT_S, corner_drive, kph, level_cap, make_inputs
 
@@ -47,7 +48,9 @@ def test_level_4_launch_is_slower_than_before_and_level_1_is_as_before(monkeypat
     base = planner_drive(P.moreRelaxed, launch=False)
   assert max(a for t, v, a, *_ in new if v < kph(20)) <= 1.3 + 1e-6
   assert max(a for t, v, a, *_ in base if v < kph(20)) > 1.5
-  assert planner_drive(P.aggressive) == planner_drive(P.aggressive, launch=False)
+  # level 1 (kova_standrelease_1208, janpoo 2026-12-08 12:43:25 '2. C'): as before apart from the 0.5 s standing confirm and the catch-up
+  rows, calls = level_1_drive(monkeypatch)
+  assert_level_1_as_before_apart_from_the_confirm(rows, calls, planner_drive(P.aggressive, launch=False))
 
 
 @pytest.mark.parametrize("level", (P.standard, P.relaxed, P.moreRelaxed))
@@ -79,6 +82,10 @@ def test_off_and_driver_inputs_still_end_it_at_once(change):
   runtime.select(P.moreRelaxed)
   sm = runtime_inputs()
   now = 1_000_000_000
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (the target as it comes in, the stop)
+  for _ in range(LAUNCH_PROFILE[P.moreRelaxed].stand_release_confirm_ns // DT_NS):
+    assert constrain(runtime, sm, now) == (1.0, True)
+    now += DT_NS
   # the launch runs with the cancel flag on: rises at once (no start hold since kova_relaunch_1207), stop request under 0.1 m/s^2
   assert constrain(runtime, sm, now) == (LAUNCH_PROFILE[P.moreRelaxed].jerk * DT_MDL, True)
   if change == "disengaged":

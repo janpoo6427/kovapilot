@@ -55,6 +55,12 @@ line (log 000007f0 2026-12-08 08:23:11 / 08:25:19: off for 0.05-0.39 s) no longe
 default): as before. Rolling (not standing) and not allowed are as before.
 KOVA: 서 있을 때 들어오는 '서라'가 이어서 칸의 시간(1~4칸 0.5초) 넘게 꺼져야 브레이크를 놓음(그동안 목표는 그대로·서라 참),
 놓는 프레임은 처음 꺼진 때 값에서 칸별 오름 — 0.5초 늦게 같은 출발, 굴러가는 중·출발 상태 꺼짐은 그대로.
+Since janpoo 2026-12-08 12:43:25 ('1. A 2. C'): the car moving at MOVED_SPEED while the stop is held lets go rising from where the
+stop first went off as well (not from the held frame's target). A reaction with stand_release_jerk (level 1, without a rise limit)
+rises at it after a held stop (every way above, also the target at or under 0, following the lead off and moving while held) until
+it reaches what it gives without it, as before from then on; a launch without a held frame (rolling) is as before. None: as before.
+KOVA: (12/08 12:43:25 1 A·2 C) 잡아 둔 동안 시속 1 km 넘게 움직여 놓아도 처음 꺼진 때 값에서 오름. 1칸은 잡아 둔 뒤 놓을 때
+2칸 빠르기(2.0 m/s³)로 계획기 목표를 따라잡고, 따라잡은 뒤로는 지금 그대로(잡아 둔 프레임이 없던 출발은 지금 그대로).
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -110,6 +116,9 @@ class LaunchReaction:
   # KOVA kova_standrelease_1208 (janpoo 12/08 10:43:14 정할 것 1 A, 11:17:09 승인): standing, the stop that comes in must stay
   # off this long (ns) before the brakes go; 0: at once, as before. KOVA: 서 있을 때 서라가 이만큼 이어서 꺼져야 놓음(0 = 바로).
   stand_release_confirm_ns: int = 0
+  # KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 2 C): m/s^3 at most after a held stop until the rise reaches what it
+  # gives without it (level 1, no `jerk`); None: as before. KOVA: 잡아 둔 뒤 놓을 때 이 빠르기로 따라잡음(None = 지금 그대로).
+  stand_release_jerk: float | None = None
 
 
 class LaunchPhase(IntEnum):
@@ -190,6 +199,8 @@ class LaunchProfile:
     self.stand_release_since: int | None = None
     self.stand_release_from: float | None = None
     self.stand_released = False
+    # KOVA kova_standrelease_1208 (12/08 12:43:25 정할 것 2 C): rising at stand_release_jerk after a held stop. KOVA: 따라잡는 중.
+    self.stand_catch_up = False
 
   def _lead_go_end(self) -> None:
     """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
@@ -215,6 +226,7 @@ class LaunchProfile:
     self.after_turn = False
     self.straight_since = None
     self.departure.reset()
+    self.stand_catch_up = False  # KOVA kova_standrelease_1208 (2 C): a new stop. KOVA: 새 정차면 따라잡기 끝.
 
   def _update_turn(self, lat_accel: float, curvature: float, now_ns: int) -> bool:
     lat = abs(lat_accel) if isfinite(lat_accel) else 0.0
@@ -262,13 +274,22 @@ class LaunchProfile:
     Standing with the stop off for less than stand_release_confirm_ns: the stop stays on. On again sooner, the car moving
     (MOVED_SPEED, as a new launch) or a reset (not allowed, before this): from the start. Once let go it stays so while the
     standstill flag flickers as the wheels start to turn (rolling under MOVED_SPEED is no new stop). A confirm of 0 changes nothing.
+    Since 12/08 12:43:25 (1 A) moving at MOVED_SPEED while held lets go from where the stop first went off too; (2 C) letting go
+    after a held frame starts the catch-up of a reaction with stand_release_jerk, the stop on again ends it.
     KOVA: 서 있고 서라가 꺼진 지 칸의 시간이 안 됐으면 서라 참 그대로, 됐으면 그 프레임에 놓고 처음 꺼진 때 값에서 오름,
-    놓은 뒤 바퀴가 구르며 정차 표시가 깜빡여도 다시 안 잡음(서라 다시 참·시속 1 km 넘게 움직임·reset 이면 처음부터)."""
+    놓은 뒤 바퀴가 구르며 정차 표시가 깜빡여도 다시 안 잡음(서라 다시 참·시속 1 km 넘게 움직임·reset 이면 처음부터).
+    (12:43:25) 잡아 둔 동안 시속 1 km 넘게 움직여 놓아도 처음 꺼진 때 값에서, 잡아 둔 뒤 놓으면 1칸 따라잡기 시작(서라 다시 참이면 끝)."""
     confirm = self.reaction.stand_release_confirm_ns
     if confirm <= 0 or should_stop or v_ego >= MOVED_SPEED:
+      # KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 1 A): moving while held lets go from where the stop first went off.
+      # KOVA: 잡아 둔 동안 시속 1 km 넘게 움직여 놓을 때도 처음 꺼진 때 값에서 오름(앞 프레임 목표가 아님).
+      base = None if should_stop else self.stand_release_from
       self.stand_release_since = self.stand_release_from = None
       self.stand_released = False
-      return should_stop, None
+      if should_stop:
+        self.stand_catch_up = False  # (2 C) the stop on again: the planner as it is. KOVA: 서라 다시 참이면 따라잡기 끝.
+      self._catch_up_from(base)
+      return should_stop, base
     if self.stand_released:
       return False, None
     if standing:
@@ -280,7 +301,14 @@ class LaunchProfile:
     # confirmed standing, or rolling (no confirm while not standing): let go, this frame rising from where the stop went off
     self.stand_released = True
     base, self.stand_release_from = self.stand_release_from, None
+    self._catch_up_from(base)
     return False, base
+
+  def _catch_up_from(self, base: float | None) -> None:
+    """KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 2 C): letting go after a held frame (base not None), a reaction with
+    stand_release_jerk rises at it until it reaches what it gives without it. KOVA: 잡아 둔 뒤 놓으면 1칸은 2칸 빠르기로 따라잡기 시작."""
+    if base is not None and self.reaction.stand_release_jerk is not None:
+      self.stand_catch_up = True
 
   def _lead_go_inputs(self, lead: LeadObservation | None, inputs: LeadGoInputs, *, allowed: bool, standing: bool, v_ego: float,
                       should_stop: bool, target_accel: float, previous_accel: float, now_ns: int) -> tuple[float, bool]:
@@ -420,6 +448,14 @@ class LaunchProfile:
     # KOVA: 0.5초 채워 놓는 프레임은 서라가 처음 꺼진 때 값에서 칸별 오름(확인 없을 때와 같은 출발).
     rise_from = previous_accel if release_from is None else release_from
     out = min(target_accel, self.accel_limit(v_ego, rise_from, dt, turn_lat))
+    # KOVA kova_standrelease_1208 (janpoo 12/08 12:43:25 정할 것 2 C): after a held stop at most stand_release_jerk (level 1: level 2's
+    # pace) until the rise reaches what it gives without it, then as before. KOVA: 1칸도 2칸 빠르기로 따라잡고 따라잡은 뒤로는 그대로.
+    if self.stand_catch_up:
+      caught = max(rise_from, 0.0) + self.reaction.stand_release_jerk * dt
+      if caught >= out:
+        self.stand_catch_up = False
+      else:
+        out = caught
     # lowered under the stop line: keep the stop request like the planner does for its own candidates (0.1 m/s^2 below
     # 0.3 m/s); before the car moves the line is the creep cap, so the brakes go only with the full creep acceleration
     # and a slow rise never stands on the slope with almost no acceleration (no roll back)

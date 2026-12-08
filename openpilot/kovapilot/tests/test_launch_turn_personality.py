@@ -153,9 +153,13 @@ def test_a_turn_uses_the_turn_part_and_a_launch_the_launch_part(level):
     i += 1
   prev, launch = 0.0, []
   for k in range(100):
-    prev, _ = drive(profile, i + 1 + k, v=0.0 if k == 0 else 0.5, standing=k == 0, prev=prev)
-    launch.append(prev)
+    prev, stop = drive(profile, i + 1 + k, v=0.0 if k == 0 else 0.5, standing=k == 0, prev=prev)
+    launch.append((prev, stop))
   assert not profile.after_turn
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): the standing frame waits (the target as it comes in, the stop request);
+  # moving on at 0.5 m/s lets go, rising from where the stop first went off (0)
+  assert launch[0] == (2.0, True)
+  launch = [a for a, _ in launch[1:]]
   assert np.diff([0.0] + launch).max() == pytest.approx(r.jerk * DT_MDL)
   assert max(launch) == pytest.approx(r.accel_cap)
 

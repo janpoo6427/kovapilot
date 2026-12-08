@@ -212,8 +212,10 @@ def test_replay_personality_sets_lead_restart_reaction(monkeypatch):
   launches = {p: launch(trace) for p, (trace, _) in runs.items()}
   # kova_relaunch_1207: no level waits on the lead any more, so every level departs with the lead (frame 24); the levels
   # differ only in the rise, a slower one crossing the 0.1 m/s^2 stop line a frame or two later (before: relaxed and
-  # moreRelaxed strictly later, their lead holds)
-  assert launches[P.aggressive] <= launches[P.standard] <= launches[P.relaxed] <= launches[P.moreRelaxed] <= 24 + 2
+  # moreRelaxed strictly later, their lead holds). kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, every level
+  # first confirms the stop off for 0.5 s (10 frames)
+  wait = LAUNCH_PROFILE[P.standard].stand_release_confirm_ns // int(DT_MDL * 1e9)
+  assert launches[P.aggressive] <= launches[P.standard] <= launches[P.relaxed] <= launches[P.moreRelaxed] <= 24 + 2 + wait
 
 
 def test_old_saved_setting_is_ignored(monkeypatch):
@@ -233,9 +235,10 @@ def test_personality_change_while_stopped_follows_new_level(monkeypatch):
   assert restarts[-1] == LAUNCH_PROFILE[P.moreRelaxed]
   assert abs(launch(trace) - launch(run_replay(monkeypatch, P.moreRelaxed)[0])) <= 1
   # kova_relaunch_1207: moreRelaxed no longer holds after the lead left (before: still held at frame 30, then standard went
-  # at once), it has departed before the change to standard at frame 30, as without the change
-  trace, _ = run_replay(monkeypatch, P.moreRelaxed, change_to=P.standard, change_at=30)
-  assert launch(trace) == launch(run_replay(monkeypatch, P.moreRelaxed)[0]) < 30
+  # at once), it has departed before the change to standard at frame 30, as without the change. kova_standrelease_1208 (janpoo
+  # 2026-12-08 12:43:25 '1. A'): it departs 0.5 s (10 frames) later after the standing confirm, so the change comes at frame 40
+  trace, _ = run_replay(monkeypatch, P.moreRelaxed, change_to=P.standard, change_at=40)
+  assert launch(trace) == launch(run_replay(monkeypatch, P.moreRelaxed)[0]) < 40
 
 
 def test_stock_longitudinal_ignores_personality_weight(monkeypatch):

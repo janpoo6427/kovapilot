@@ -9,7 +9,7 @@ import pytest
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, TURN_PROFILE
 from openpilot.kovapilot.longitudinal.launch_profile import LaunchPhase, LaunchProfile, TurnReaction
-from openpilot.kovapilot.tests.test_launch_profile import LEVELS, P, lead_at, planner_drive, step
+from openpilot.kovapilot.tests.test_launch_profile import DT_NS, LEVELS, P, lead_at, planner_drive, step
 
 # kova_launchaccel_1205 rises; caps since kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A; before 2.0 / 1.8 / 1.4 / 1.1)
 RISE_AND_CAP = {P.aggressive: (None, 2.0), P.standard: (2.0, 2.0), P.relaxed: (1.3, 1.6), P.moreRelaxed: (0.8, 1.3)}
@@ -48,10 +48,15 @@ def test_planner_wants_to_move_the_launch_rises_in_that_frame(level):
   for i in range(30):
     assert step(profile, i, target=-0.2, should_stop=True, lead=lead_at(i * DT_MDL, 6.0, 0.0)) == (-0.2, True)
   prev, outs = 0.0, []
-  for k in range(10):
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (the target as it comes in, the stop
+  # request), then the launch rises as before
+  wait = r.stand_release_confirm_ns // DT_NS
+  for k in range(wait + 10):
     i = 30 + k
     prev, stop = step(profile, i, target=0.8, prev=prev, lead=lead_at(i * DT_MDL, 6.0 + 0.2 * k, 2.0))
     outs.append((prev, stop))
+  assert all(o == (0.8, True) for o in outs[:wait])
+  outs = outs[wait:]
   assert outs[0][0] > 0.0
   assert all(stop == (a < 0.1) for a, stop in outs)
   assert next(k for k, (_, stop) in enumerate(outs) if not stop) == rise_frames(level)
@@ -66,7 +71,9 @@ def test_a_lost_or_replaced_leaving_lead_does_not_hold(level, lost):
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   for i in range(12):
     step(profile, i, target=-0.2, should_stop=True, lead=lead_at(i * DT_MDL, 6.0, 0.0))
-  leads = [None] * 20 if lost == "gone" else [lead_at((12 + k) * DT_MDL, 9.0 + k * 0.1, 2.0, track=4) for k in range(20)]
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first, so 0.5 s more of it
+  n = 20 + LAUNCH_PROFILE[level].stand_release_confirm_ns // DT_NS
+  leads = [None] * n if lost == "gone" else [lead_at((12 + k) * DT_MDL, 9.0 + k * 0.1, 2.0, track=4) for k in range(n)]
   prev = 0.0
   for k, lead in enumerate(leads):
     prev, stop = step(profile, 12 + k, target=0.8, prev=prev, lead=lead)
@@ -82,6 +89,8 @@ def test_planner_stop_request_ends_with_the_planner_behind_a_leaving_lead(level)
   new, base = planner_drive(level, lead=lead), planner_drive(level, launch=False, lead=lead)
   off_new = next(t for t, v, a, stop, d in new if t >= 2.0 and not stop)
   off_base = next(t for t, v, a, stop, d in base if t >= 2.0 and not stop)
-  assert off_base <= off_new <= off_base + rise_frames(level) * DT_MDL + 1e-9
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first
+  wait = LAUNCH_PROFILE[level].stand_release_confirm_ns / 1e9
+  assert off_base + wait - 1e-9 <= off_new <= off_base + wait + rise_frames(level) * DT_MDL + 1e-9
   # and the car never gets closer to the lead than without the launch state
   assert min(d for *_, d in new) >= min(d for *_, d in base) - 1e-6

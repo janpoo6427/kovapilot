@@ -41,11 +41,13 @@ def test_table_is_the_approved_one():
   # launch faster; leaving a turn keeps the values of before (the `turn` part). kova_relaunch_1207 (janpoo 2026-12-07 11:16:10
   # '1. A 2. A'): no level waits any more (levels 3 and 4 had 0.2 s / 0.2 s / 0.5 and 0.45 s / 0.5 s / 0.4), rise and cap stay.
   # kova_accelup_1207 (janpoo 2026-12-07 11:58:11, 1. A): the caps of levels 2-4 2.0 / 1.6 / 1.3 (before 1.8 / 1.4 / 1.1)
+  # kova_standrelease_1208 (janpoo 2026-12-08 10:43:14 1 A, 11:17:09 approved; 12:43:25 '1. A 2. C'): standing, every level lets the brakes
+  # go once the stop has been off for 0.5 s; level 1 then rises at level 2's pace (2.0 m/s^3) until it has caught the planner up
   assert LAUNCH_PROFILE == {
-    P.aggressive: LaunchReaction(0, None, None, None, 2.0, TurnReaction(None, 2.0)),
-    P.standard: LaunchReaction(0, None, None, 2.0, 2.0, TurnReaction(1.6, 1.6)),
-    P.relaxed: LaunchReaction(0, None, None, 1.3, 1.6, TurnReaction(1.0, 1.2)),
-    P.moreRelaxed: LaunchReaction(0, None, None, 0.8, 1.3, TurnReaction(0.6, 0.9)),
+    P.aggressive: LaunchReaction(0, None, None, None, 2.0, TurnReaction(None, 2.0), 500_000_000, 2.0),
+    P.standard: LaunchReaction(0, None, None, 2.0, 2.0, TurnReaction(1.6, 1.6), 500_000_000, None),
+    P.relaxed: LaunchReaction(0, None, None, 1.3, 1.6, TurnReaction(1.0, 1.2), 500_000_000, None),
+    P.moreRelaxed: LaunchReaction(0, None, None, 0.8, 1.3, TurnReaction(0.6, 0.9), 500_000_000, None),
   }
   assert LAUNCH_PROFILE[P.aggressive].accel_cap == ACCEL_MAX
   assert RELEASE_SPEED_BP == pytest.approx((20 / 3.6, 40 / 3.6))
@@ -71,6 +73,12 @@ def test_creep_cap_until_the_car_moves(level):
   # kova_relaunch_1207: no creep cap any more (levels 3 and 4 had 0.5 and 0.4 m/s^2): standing, the rise goes on at the jerk
   # limit to the level cap and the stop request ends at the planner's own 0.1 m/s^2 stop line, as on levels 1 and 2
   assert r.creep_accel is None
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (held_frames took its first frame):
+  # the target as it comes in with the stop request, then the launch as before
+  for _ in range(r.stand_release_confirm_ns // DT_NS - 1):
+    prev, stop = step(profile, i, target=2.0, prev=prev)
+    assert (prev, stop) == (2.0, True)
+    i += 1
   # kova_accelup_1207: the target over every launch cap (level 3 has 1.6 now; 1.5 was over 1.4 and 1.1 before)
   for _ in range(40):  # still standing: rises at the jerk limit (no creep cap)
     prev, stop = step(profile, i, target=2.0, prev=prev)
@@ -90,6 +98,11 @@ def test_standstill_flicker_while_starting_is_not_a_new_launch(level):
   r = LAUNCH_PROFILE[level]
   profile = LaunchProfile(r)
   i, prev = held_frames(profile) + 1, 0.0
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (the target as it comes in, the stop)
+  for _ in range(r.stand_release_confirm_ns // DT_NS - 1):
+    prev, stop = step(profile, i, target=1.5, prev=prev)
+    assert (prev, stop) == (1.5, True)
+    i += 1
   for k in range(30):  # the wheels start to turn: standstill flickers below MOVED_SPEED
     flick = k % 3 == 1
     prev, stop = step(profile, i + k, target=1.5, standing=not flick, v=0.05 if flick else 0.0, prev=prev)
@@ -104,11 +117,17 @@ def test_jerk_and_cap_by_level(level):
   i = held_frames(profile)
   prev, outs, v = 0.0, [], 0.0
   for _ in range(100):
-    prev, _ = step(profile, i, target=2.0, standing=v == 0.0, v=v, prev=prev)
-    outs.append(prev)
+    prev, stop = step(profile, i, target=2.0, standing=v == 0.0, v=v, prev=prev)
+    outs.append((prev, stop))
     v, i = 0.5, i + 1  # moving below 20 km/h
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): the standing frame waits (the target as it comes in, the stop request);
+  # moving on at 0.5 m/s lets go, rising from where the stop first went off (0)
+  assert outs[0] == (2.0, True)
+  outs = [a for a, _ in outs[1:]]
   if r.jerk is None:
-    assert outs[0] == 2.0
+    # level 1 (12:43:25 '2. C'): after the held stop it catches the target up at level 2's pace (stand_release_jerk), then no limit
+    up = outs.index(2.0)
+    assert np.diff([0.0] + outs[:up + 1]).max() <= r.stand_release_jerk * DT_MDL + 1e-9 and set(outs[up:]) == {2.0}
   else:
     assert np.diff([0.0] + outs).max() <= r.jerk * DT_MDL + 1e-9
   assert max(outs) == pytest.approx(r.accel_cap)
@@ -161,10 +180,13 @@ def test_short_dip_does_not_restart_the_hold(level):
   frames = LAUNCH_PROFILE[level].start_hold_ns // DT_NS
   assert frames == 0  # kova_relaunch_1207: no start hold on any level
   profile = LaunchProfile(LAUNCH_PROFILE[level])
-  assert step(profile, 0)[0] > 0.0  # wants to move: rises at once (no hold since kova_relaunch_1207)
-  for i in range(1, 4):  # radar noise: the target dips under 0 for 0.15 s
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (the target as it comes in, the stop)
+  wait = LAUNCH_PROFILE[level].stand_release_confirm_ns // DT_NS
+  assert all(step(profile, i) == (1.0, True) for i in range(wait))
+  assert step(profile, wait)[0] > 0.0  # wants to move: rises at once (no hold since kova_relaunch_1207)
+  for i in range(wait + 1, wait + 4):  # radar noise: the target dips under 0 for 0.15 s
     assert step(profile, i, target=-0.05) == (-0.05, False)  # the planner's own decision passes
-  assert held_frames(profile, 4) == max(0, frames - 4)  # never held (a hold would still end on time)
+  assert held_frames(profile, wait + 4) == max(0, frames - 4)  # never held (a hold would still end on time)
   # a dip of GO_FORGET_NS starts it over
   profile = LaunchProfile(LAUNCH_PROFILE[level])
   step(profile, 0)
@@ -214,9 +236,10 @@ def test_stopped_lead_departure_then_lead_hold(level):
   # any more (levels 3 and 4 waited until the departure was confirmed, 0.8 m at 0.35 m/s for 0.25 s, and 0.2 / 0.5 s more):
   # the launch rises in the frame the planner first wants to move (1 s), the planner's own stop decision before it
   assert r.lead_hold_ns is None
-  release = 20
-  assert all(stop and accel <= 0.0 for accel, stop in out[:release])  # stop request kept: no roll back
-  assert all(o == (0.0, True) for o in out[20:release])
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (the target as it comes in, the stop)
+  go, release = 20, 20 + r.stand_release_confirm_ns // DT_NS
+  assert all(stop and accel <= 0.0 for accel, stop in out[:go])  # stop request kept: no roll back
+  assert all(o == (0.8, True) for o in out[go:release])
   assert out[release][0] == pytest.approx(r.jerk * DT_MDL) and out[release][1]  # rising, stop kept under 0.1 m/s^2
 
 
@@ -293,9 +316,42 @@ def first_time(rows, speed):
   return next(t for t, v, *_ in rows if v >= speed)
 
 
-def test_planner_level_1_launches_exactly_as_before():
+def level_1_drive(monkeypatch, **kwargs):
+  """kova_standrelease_1208: planner_drive on level 1 with what the launch state took (target, stop, previous) and gave, per frame."""
+  calls = []
+  real = LaunchRuntime.constrain
+
+  def spy(self, sm, **kw):
+    out = real(self, sm, **kw)
+    calls.append((kw["target_accel"], kw["should_stop"], kw["previous_accel"], *out))
+    return out
+
+  with monkeypatch.context() as m:
+    m.setattr(LaunchRuntime, "constrain", spy)
+    rows = planner_drive(P.aggressive, **kwargs)
+  return rows, calls
+
+
+def assert_level_1_as_before_apart_from_the_confirm(rows, calls, base):
+  """kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '2. C'): level 1 is the planner as it is (as without the launch state) apart
+  from the standing confirm (the stop off for 0.5 s: the target as it comes in with the stop request) and the rise after it at level 2's
+  pace (stand_release_jerk) until it has caught the planner up. KOVA: 1칸은 0.5초 기다림·따라잡기 말고는 계획기 그대로."""
+  r = LAUNCH_PROFILE[P.aggressive]
+  wait = r.stand_release_confirm_ns // DT_NS
+  off = next(k for k, c in enumerate(calls) if not c[1])  # standing, the stop first goes off
+  assert rows[:off] == base[:off] and all(c[3:] == c[:2] for c in calls[:off])  # until then exactly as before
+  assert all(c[3:] == (c[0], True) for c in calls[off:off + wait])  # the confirm
+  up = next(k for k in range(off + wait, len(calls)) if calls[k][3:] == calls[k][:2])  # caught up
+  rise = [max(calls[off][2], 0.0)] + [c[3] for c in calls[off + wait:up + 1]]
+  assert np.diff(rise).max() <= r.stand_release_jerk * DT_MDL + 1e-9 and all(c[3] < c[0] for c in calls[off + wait:up])
+  assert all(c[3:] == c[:2] for c in calls[up:])  # then the planner as it is, as before
+
+
+def test_planner_level_1_launches_exactly_as_before(monkeypatch):
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '2. C'): as before apart from the 0.5 s standing confirm and the catch-up after it
   for lead in (None, lambda t: (6.0 + max(0.0, t - 2.0) ** 2 * 0.75, max(0.0, t - 2.0) * 1.5)):
-    assert planner_drive(P.aggressive, lead=lead) == planner_drive(P.aggressive, launch=False, lead=lead)
+    rows, calls = level_1_drive(monkeypatch, lead=lead)
+    assert_level_1_as_before_apart_from_the_confirm(rows, calls, planner_drive(P.aggressive, launch=False, lead=lead))
 
 
 def test_planner_no_lead_launch_by_level(monkeypatch):
@@ -309,7 +365,9 @@ def test_planner_no_lead_launch_by_level(monkeypatch):
     assert peak <= LAUNCH_PROFILE[level].accel_cap + 1e-6
   times = [first_time(runs[level], 10 / 3.6) for level in LEVELS]
   assert times == sorted(times) and times[0] < times[-1]
-  assert first_time(old, 10 / 3.6) == times[0]  # before: every level departed like level 1
+  # before: every level departed like level 1 (kova_standrelease_1208, janpoo 2026-12-08 12:43:25 '2. C': level 1 apart from its standing
+  # confirm and catch-up, test_planner_level_1_launches_exactly_as_before, is the planner without the launch state)
+  assert first_time(old, 10 / 3.6) == first_time(planner_drive(P.aggressive, launch=False), 10 / 3.6)
 
 
 def test_planner_lead_mpc_still_wins():
@@ -332,7 +390,8 @@ def test_planner_creeping_lead_does_not_stall_the_hold(level):
   new, base = planner_drive(level, lead=creep), planner_drive(level, launch=False, lead=creep)
   r = LAUNCH_PROFILE[level]
   rise = (r.creep_accel / r.jerk) if r.creep_accel is not None else 0.0
-  assert first_time(new, 0.05) <= first_time(base, 0.05) + r.start_hold_ns / 1e9 + rise + 0.5
+  # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, also the 0.5 s confirm before the brakes go
+  assert first_time(new, 0.05) <= first_time(base, 0.05) + r.start_hold_ns / 1e9 + r.stand_release_confirm_ns / 1e9 + rise + 0.5
 
 
 def test_planner_stock_longitudinal_is_untouched():
