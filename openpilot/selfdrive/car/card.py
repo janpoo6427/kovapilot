@@ -19,11 +19,13 @@ from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaPa
 from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
-from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync, read_stock_hda_sync
-from openpilot.kovapilot.vehicle.stock_hda_road import (apply_stock_hands_off_clear, apply_stock_hda_road, keep_camera_hda_road,
-                                                        read_stock_hands_off_clear, read_stock_hda_road)
-# KOVA kova_lfagreen3_1208: stock LFA green flag (steering.stock_lfa_green). KOVA kova_lfagreen3_1208: 순정 LFA 켜기 비트.
-from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green, read_stock_lfa_green
+# KOVA kova_paramstree2_1208: no stock MAIN/LFA sync or HDA road class setting to read (always on).
+# KOVA kova_paramstree2_1208: 맞추기·일반도로 HDA 설정 읽기 없음(늘 켬).
+from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
+from openpilot.kovapilot.vehicle.stock_hda_road import apply_stock_hands_off_clear, apply_stock_hda_road, read_stock_hands_off_clear
+# KOVA kova_lfagreen3_1208: stock LFA green flag; kova_paramstree2_1208 (B): always on, no setting to read.
+# KOVA kova_paramstree2_1208: 순정 LFA 켜기 비트 — 설정 없이 늘 켬.
+from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green
 from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise
 from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
@@ -176,16 +178,17 @@ class Car:
     auto_cruise = read_auto_cruise(self.params)
     apply_pedal_resume(self.CP, auto_cruise)
     apply_stock_auto_cruise(self.CP, auto_cruise)
-    # stock camera MAIN/LFA sync (steering.stock_hda_sync) panda flag, also chosen once per session
-    apply_stock_hda_sync(self.CP, read_stock_hda_sync(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
-    # stock HDA road class (steering.stock_hda_road_override, also on with the kept camera of the stock HDA sync above) and stock
-    # hands-off warning (steering.stock_hands_off_clear)
-    apply_stock_hda_road(self.CP, read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or
-                         keep_camera_hda_road(self.CP))
+    # KOVA kova_paramstree2_1208 (janpoo 12/08 13:33·15:46): the stock camera MAIN/LFA sync and the stock HDA road class panda
+    # flags are always on, no setting - the car and start decide as with both saved on before (supported car, openpilot longitudinal).
+    # KOVA kova_paramstree2_1208: 순정 MAIN·LFA 맞추기·일반도로 HDA 늘 켬(설정 없음, 지원 차·종방향 판단은 그대로).
+    apply_stock_hda_sync(self.CP, True)
+    apply_stock_hda_road(self.CP, True)
+    # stock hands-off warning (steering.stock_hands_off_clear), also chosen once per session
     apply_stock_hands_off_clear(self.CP, read_stock_hands_off_clear(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
-    # KOVA kova_lfagreen3_1208 (janpoo 12/08 13:21·13:33·13:37·14:27): stock LFA green while openpilot steers
-    # (steering.stock_lfa_green, default off), also chosen once per session. KOVA kova_lfagreen3_1208: 순정 LFA 켜기(다음 시동부터).
-    apply_stock_lfa_green(self.CP, read_stock_lfa_green(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # KOVA kova_lfagreen3_1208 (janpoo 12/08 13:21·13:33·13:37·14:27): stock LFA green while openpilot steers, also chosen once
+    # per session. KOVA kova_paramstree2_1208 (janpoo 12/08 15:54·16:18 B): always on, no setting - the car decides as with it saved
+    # on before (CAN FD angle steering). KOVA kova_paramstree2_1208: 순정 LFA 켜기 설정 없이 늘 켬(지원 차 판단은 그대로).
+    apply_stock_lfa_green(self.CP, True)
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
     # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)

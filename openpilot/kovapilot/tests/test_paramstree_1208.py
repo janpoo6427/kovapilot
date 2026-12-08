@@ -2,8 +2,9 @@
 answer A, 13:43:51 'the LFA work first, no conflict'): the settings tree (driving assistance, steering, cruise, display, power,
 software, labs; no navigation group), the road speed limit sync 2 following the driving personality (the road speed limit
 profile retired) and the labs switch over the stock ACC sync diagnostics.
-The stock MAIN/LFA sync, the stock HDA on all roads, the hands-off warning removal and their two car conditions are byte for
-byte the definition of f562984aa (canonical JSON below): the LFA work of the dashboard thread goes on there.
+The stock MAIN/LFA sync, the stock HDA on all roads, the hands-off warning removal and their two car conditions were byte for
+byte the definition of f562984aa (canonical JSON below) while the LFA work went on; kova_paramstree2_1208 (janpoo 12/08 13:33:17,
+15:46:24) retired the first two and their condition (always on) and put the hands-off warning removal last (140), otherwise the same.
 KOVA: 설정 나무·도로 제한 '올리고 내리기' = 주행 성향 칸(1칸 근접·2칸 균형·3·4칸 여유)·실험실 스위치. LFA 세 설정·차 조건 둘은 바탕과 같음.
 """
 from copy import deepcopy
@@ -49,13 +50,11 @@ TREE = {
   "engagement": [("cruise.openpilot_longitudinal", 100, None, None), ("steering.always_on", 110, None, None),
                  ("engagement.auto_cruise", 120, None, None)],
   "steering": [("steering.lane_centering", 100, None, None), ("steering.lane_centering_low", 101, None, None),
-               ("steering.stock_hda_sync", 105, None, None), ("steering.stock_hda_road_override", 106, None, "steering.stock_hda_sync"),
-               ("steering.stock_hands_off_clear", 107, None, None),
-               ("steering.stock_lfa_green", 108, None, None),  # kova_lfagreen3_1208 (kova_paramstree2_1208: rebase onto dc467b891)
                ("steering.lane_change_mode", 110, None, None),
                ("steering.lane_camera_nav_edge", 111, None, "steering.lane_change_mode"),
                ("cruise.lane_change_speed", 112, None, "steering.lane_change_mode"), ("steering.auto_blinker", 120, None, None),
-               ("steering.lane_change_one_touch_hold", 121, None, "steering.auto_blinker")],
+               ("steering.lane_change_one_touch_hold", 121, None, "steering.auto_blinker"),
+               ("steering.stock_hands_off_clear", 140, None, None)],  # kova_paramstree2_1208: last (the tree 140)
   "cruise": [("cruise.accelerator_sync", 100, None, None),
              ("navigation.speed_camera_profile", 120, "navigation.speed_limits", None),
              ("navigation.road_speed_limit_sync", 121, "navigation.speed_limits", None),
@@ -89,8 +88,9 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   for group, rows in TREE.items():
     got = sorted((s for s in CATALOG["settings"] if s["groupId"] == group), key=lambda s: s["order"])
     assert [(s["key"], s["order"], s.get("bundleId"), sc.parent_of(s)) for s in got] == rows, group
-  # kova_paramstree2_1208: 27 with the LFA work (dc467b891 + steering.stock_lfa_green). KOVA: LFA 일 새 설정 하나 더해 27.
-  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 27
+  # kova_paramstree2_1208: 27 with the LFA work (dc467b891 + steering.stock_lfa_green), 24 without the stock MAIN/LFA sync, HDA
+  # road class and LFA green (retired, B). KOVA: LFA 일 새 설정 하나 더해 27, 맞추기·일반도로·LFA 켜기 은퇴로 24.
+  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 24
   # the new parents: the lane change speed under the lane change 1 or 2 (its conditions as before), the one-touch hold under the
   # automatic turn signal 2 (no value condition any more), the diagnostics under the labs switch (then its two conditions)
   speed = BY_KEY["cruise.lane_change_speed"]["dependencies"]
@@ -106,10 +106,15 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   labs = BY_KEY[LABS_ENABLED_KEY]
   assert (labs["control"], labs["options"], labs["defaultValue"], labs["offValue"], labs["statusTitle"]["ko"]) == ("switch", [0, 1], 0, 0, "실험실")
   assert ROAD_LIMIT_PROFILE_KEY not in BY_KEY and ROAD_LIMIT_PROFILE_KEY in RETIRED_KEYS
-  # the stock MAIN/LFA sync, the stock HDA on all roads, the hands-off warning removal and their car conditions: as f562984aa
+  # kova_paramstree2_1208: the stock MAIN/LFA sync, the stock HDA on all roads and stockHdaSyncCapable are retired (always on);
+  # the hands-off warning removal and handsOffClearCapable are as f562984aa but for the place (107 -> 140)
   conditions = {condition["id"]: condition for condition in CATALOG["conditions"]}
-  for key, digest in LFA_SHA256.items():
-    assert _sha(BY_KEY[key] if key in BY_KEY else conditions[key]) == digest, key
+  for key in ("steering.stock_hda_sync", "steering.stock_hda_road_override", "steering.stock_lfa_green"):  # B: LFA green too
+    assert key not in BY_KEY and key in RETIRED_KEYS, key
+  assert not {"stockHdaSyncCapable", "stockLfaGreenCapable"} & set(conditions)
+  assert BY_KEY["steering.stock_hands_off_clear"]["order"] == 140
+  assert _sha({**BY_KEY["steering.stock_hands_off_clear"], "order": 107}) == LFA_SHA256["steering.stock_hands_off_clear"]
+  assert _sha(conditions["handsOffClearCapable"]) == LFA_SHA256["handsOffClearCapable"]
 
 
 # ---- ② the level -> the road limit profile -----------------------------------------------------------------------

@@ -11,35 +11,8 @@
       "guide": null
     },
     {
-      "id": "steering.stock_hda_sync",
-      "name": "순정 MAIN·LFA 맞추기",
-      "state": "supported",
-      "reason": null,
-      "guide": {
-        "ko": "'순정 MAIN·LFA 맞추기' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기",
-        "en": "To show 'Stock MAIN and LFA sync': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"
-      }
-    },
-    {
-      "id": "steering.stock_hda_road_override",
-      "name": "일반도로에서도 순정 HDA",
-      "state": "supported",
-      "reason": null,
-      "guide": {
-        "ko": "'일반도로에서도 순정 HDA' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '순정 MAIN·LFA 맞추기' 설정을 '끔' 값으로 하기",
-        "en": "To show 'Stock HDA on all roads': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again 2. set 'Stock MAIN and LFA sync' to 'Off'"
-      }
-    },
-    {
       "id": "steering.stock_hands_off_clear",
       "name": "조향 중 순정 손 놓음 경고 끄기",
-      "state": "supported",
-      "reason": null,
-      "guide": null
-    },
-    {
-      "id": "steering.stock_lfa_green",
-      "name": "콤마 조향 중 순정 LFA 켜기",
       "state": "supported",
       "reason": null,
       "guide": null

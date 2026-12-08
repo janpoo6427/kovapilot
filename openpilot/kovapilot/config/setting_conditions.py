@@ -46,21 +46,12 @@ class CarFacts:
   blind_spot: bool | None
   blinker: bool | None
   radar: bool | None = None
-  stock_hda_sync: bool | None = None
+  # KOVA kova_paramstree2_1208 (janpoo 12/08 13:33·15:46): stock_hda_sync went with the condition stockHdaSyncCapable (no setting).
+  # KOVA kova_paramstree2_1208: 순정 MAIN·LFA 맞추기 차 조건 은퇴(설정 없이 늘 켬).
   hands_off_clear: bool | None = None
   auto_cruise: bool | None = None
-  stock_lfa_green: bool | None = None  # kova_lfagreen3_1208
-
-
-class _WithOpenpilotLongitudinal:
-  """A CarParams as this car starts with openpilot longitudinal: the stock HDA sync needs it, and the condition
-  openpilotLongitudinalApplied is its own dependency (a car that takes the flag only with it is capable and waits)."""
-
-  def __init__(self, cp):
-    self._cp = cp
-
-  def __getattr__(self, name):
-    return True if name == "openpilotLongitudinalControl" else getattr(self._cp, name)
+  # KOVA kova_paramstree2_1208 (janpoo 12/08 15:54·16:18 B): stock_lfa_green (kova_lfagreen3_1208) went with stockLfaGreenCapable.
+  # KOVA kova_paramstree2_1208: 순정 LFA 켜기 차 조건 은퇴(설정 없이 늘 켬).
 
 
 def _guarded(predicate, cp) -> bool | None:
@@ -86,9 +77,9 @@ def radar_tracks(cp) -> bool:
   return not cp.radarUnavailable  # plannerd: LaneChangeSpeed only with radar tracks
 
 
-def stock_hda_sync_capable(cp) -> bool:
-  from openpilot.kovapilot.vehicle.stock_hda_sync import stock_hda_sync_supported
-  return stock_hda_sync_supported(_WithOpenpilotLongitudinal(cp))  # card apply_stock_hda_sync / apply_stock_hda_road
+# KOVA kova_paramstree2_1208 (janpoo 12/08 13:33·15:46): stock_hda_sync_capable and its openpilot longitudinal view of a CarParams
+# went with the condition stockHdaSyncCapable - card turns the sync on wherever the car takes it (vehicle/stock_hda_sync.py).
+# KOVA kova_paramstree2_1208: 순정 MAIN·LFA 맞추기 조건 판단 은퇴(card 가 지원 차에서 늘 켬).
 
 
 def hands_off_clear_capable(cp) -> bool:
@@ -96,11 +87,9 @@ def hands_off_clear_capable(cp) -> bool:
   return stock_hands_off_clear_available(cp)  # card apply_stock_hands_off_clear
 
 
-def stock_lfa_green_capable(cp) -> bool:
-  """KOVA kova_lfagreen3_1208: the stock LFA green flag (Hyundai/Kia CAN FD angle steering, the camera MDPS mirror).
-  KOVA kova_lfagreen3_1208: 순정 LFA 켜기 비트를 받는 차(card apply_stock_lfa_green 과 같은 판단)."""
-  from openpilot.kovapilot.vehicle.stock_lfa_green import stock_lfa_green_available
-  return stock_lfa_green_available(cp)  # card apply_stock_lfa_green
+# KOVA kova_paramstree2_1208 (janpoo 12/08 15:54·16:18 B): stock_lfa_green_capable (kova_lfagreen3_1208) went with the condition
+# stockLfaGreenCapable - card turns the stock LFA green on wherever the car takes it (vehicle/stock_lfa_green.py).
+# KOVA kova_paramstree2_1208: 순정 LFA 켜기 조건 판단 은퇴(card 가 지원 차에서 늘 켬).
 
 
 def openpilot_auto_engage_capable(cp) -> bool:
@@ -131,9 +120,8 @@ def car_facts(cp) -> CarFacts:
     longitudinal = None
   return CarFacts(longitudinal=longitudinal, independent_lateral=_guarded(always_on_lateral_supported, cp),
                   blind_spot=_guarded(blind_spot_monitor, cp), blinker=_guarded(blinker_output, cp),
-                  radar=_guarded(radar_tracks, cp), stock_hda_sync=_guarded(stock_hda_sync_capable, cp),
-                  hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
-                  stock_lfa_green=_guarded(stock_lfa_green_capable, cp))
+                  radar=_guarded(radar_tracks, cp),
+                  hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp))
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -183,10 +171,10 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     "blindSpotMonitor": fact("blind_spot"),
     "blinkerOutput": fact("blinker"),
     "radarTracks": fact("radar"),
-    "stockHdaSyncCapable": fact("stock_hda_sync"),
+    # KOVA kova_paramstree2_1208: stockHdaSyncCapable retired with its two settings. KOVA: 맞추기 차 조건 은퇴.
     "handsOffClearCapable": fact("hands_off_clear"),
     "autoCruiseCapable": fact("auto_cruise"),
-    "stockLfaGreenCapable": fact("stock_lfa_green"),  # kova_lfagreen3_1208
+    # KOVA kova_paramstree2_1208: stockLfaGreenCapable (kova_lfagreen3_1208) retired with its setting. KOVA: LFA 켜기 차 조건 은퇴.
   }
 
 

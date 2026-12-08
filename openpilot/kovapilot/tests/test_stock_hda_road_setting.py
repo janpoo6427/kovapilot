@@ -9,9 +9,10 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
-from openpilot.kovapilot.vehicle.stock_hda_road import (STOCK_HANDS_OFF_CLEAR_KEY, STOCK_HDA_ROAD_KEY, apply_stock_hands_off_clear,
-                                                        apply_stock_hda_road, keep_camera_hda_road, read_stock_hands_off_clear,
-                                                        read_stock_hda_road)
+# kova_paramstree2_1208 (janpoo 12/08 13:33:17): the stock HDA road class setting is retired (always on with the sync, no saved
+# value). KOVA kova_paramstree2_1208: 일반도로 HDA 설정 은퇴 — 정의·읽기 줄만 빠짐, 비트 시험 그대로.
+from openpilot.kovapilot.vehicle.stock_hda_road import (STOCK_HANDS_OFF_CLEAR_KEY, apply_stock_hands_off_clear, apply_stock_hda_road,
+                                                        keep_camera_hda_road, read_stock_hands_off_clear)
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
 
 ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
@@ -33,17 +34,14 @@ def _setting(key):
 
 
 def test_settings_defaults_and_restart_applied():
-  road, hands = _setting(STOCK_HDA_ROAD_KEY), _setting(STOCK_HANDS_OFF_CLEAR_KEY)
-  assert (road["defaultValue"], hands["defaultValue"]) == (0, 1)
-  for setting in (road, hands):
+  hands = _setting(STOCK_HANDS_OFF_CLEAR_KEY)
+  assert hands["defaultValue"] == 1
+  for setting in (hands,):
     assert setting["options"] == [0, 1]
     assert setting["applyPolicy"] == "restart"
     assert setting["groupId"] == "steering"
-  assert road["dependencies"][0]["setting"] == "cruise.openpilot_longitudinal"
   # kova_settingsfix_1204: the car condition the gateway judged apart before (card's stock_hands_off_clear_available)
   assert [d["condition"] for d in hands["dependencies"]] == ["handsOffClearCapable"]
-  assert [d.get("condition") or (d["setting"], d["equals"]) for d in road["dependencies"]] == [
-    "openpilotLongitudinalApplied", "stockHdaSyncCapable", ("steering.stock_hda_sync", 0)]  # decision 5 A
 
 
 def test_kept_camera_turns_road_class_on():
@@ -66,8 +64,9 @@ def test_kept_camera_turns_road_class_on():
 
 def test_card_wires_the_kept_camera_road_class():
   src = (Path(__file__).parents[2] / "selfdrive" / "car" / "card.py").read_text()
-  assert "read_stock_hda_road(KovaParamsStore(ParamsKovaParamsBackend(self.params))) or\n" in src
-  assert src.index("apply_stock_hda_sync(self.CP") < src.index("keep_camera_hda_road(self.CP)")
+  # kova_paramstree2_1208: no setting - the road class is on with the sync at every start, after it (the on path as before)
+  assert "apply_stock_hda_road(self.CP, True)" in src and "read_stock_hda_road" not in src
+  assert src.index("apply_stock_hda_sync(self.CP, True)") < src.index("apply_stock_hda_road(self.CP, True)")
 
 
 def test_road_flag_only_with_openpilot_longitudinal():
@@ -113,7 +112,8 @@ def test_settings_leave_other_flags():
 
 
 def test_read_settings():
-  for key, read in ((STOCK_HDA_ROAD_KEY, read_stock_hda_road), (STOCK_HANDS_OFF_CLEAR_KEY, read_stock_hands_off_clear)):
+  # kova_paramstree2_1208: the road class has no reader any more (always on, test_card_wires_the_kept_camera_road_class)
+  for key, read in ((STOCK_HANDS_OFF_CLEAR_KEY, read_stock_hands_off_clear),):
     assert read(SimpleNamespace(values=lambda key=key: {key: 1}))
     assert not read(SimpleNamespace(values=lambda key=key: {key: 0}))
     assert not read(SimpleNamespace(values=dict))

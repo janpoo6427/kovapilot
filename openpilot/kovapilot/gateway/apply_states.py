@@ -28,15 +28,15 @@ from functools import lru_cache
 from typing import Any
 
 ALWAYS_ON_KEY = "steering.always_on"
-STOCK_HDA_SYNC_KEY = "steering.stock_hda_sync"
-STOCK_HDA_ROAD_KEY = "steering.stock_hda_road_override"
+# KOVA kova_paramstree2_1208 (janpoo 12/08 13:33·15:46): the stock MAIN/LFA sync and the stock HDA road class have no setting
+# (always on where the car takes them, card.py). KOVA kova_paramstree2_1208: 맞추기·일반도로 HDA 설정 은퇴 — 세션 키에서 뺌.
 STOCK_HANDS_OFF_CLEAR_KEY = "steering.stock_hands_off_clear"
-STOCK_LFA_GREEN_KEY = "steering.stock_lfa_green"  # kova_lfagreen3_1208
+# KOVA kova_paramstree2_1208 (janpoo 12/08 15:54·16:18 B): the stock LFA green (kova_lfagreen3_1208) has no setting either.
+# KOVA kova_paramstree2_1208: 순정 LFA 켜기 설정 은퇴 — 세션 키에서 뺌.
 AUTO_BLINKER_KEY = "steering.auto_blinker"
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
 # the settings card applies through CarParams flags once per session (card.py, before pandad sets the panda safety)
-SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HDA_SYNC_KEY, STOCK_HDA_ROAD_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY,
-                STOCK_LFA_GREEN_KEY)
+SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY)
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,6 @@ class SessionFlags:
   """What card chose for this vehicle session, from its CarParams."""
   takes: dict[str, bool]  # setting key -> this car and start take the flag (card's apply_* would set it)
   flag: dict[str, bool]  # setting key -> the flag is set in this session's CarParams
-  keep_camera_hda_road: bool  # the road class flag is also on for the kept camera (vehicle/stock_hda_road.py)
   auto_cruise_possible: bool  # selfdrived engages it: openpilot longitudinal, or the stock automatic cruise
   auto_cruise_takes: bool  # its panda flag is possible: pedal resume (openpilot longitudinal) or stock automatic cruise
   auto_cruise_flag: bool
@@ -56,34 +55,26 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.auto_blinker import FLAG as BLINKER_FLAG, session_supported as blinker_session_supported
   from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_supported
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
-  from openpilot.kovapilot.vehicle.stock_hda_road import keep_camera_hda_road, stock_hands_off_clear_available, stock_hda_road_available
-  from openpilot.kovapilot.vehicle.stock_hda_sync import stock_hda_sync_supported
-  from openpilot.kovapilot.vehicle.stock_lfa_green import stock_lfa_green_available
+  from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
 
   experience = int(cp.alternativeExperience)
   configs = list(cp.safetyConfigs)
   blinker = bool(configs) and str(configs[-1].safetyModel) == "hyundaiCanfd" and bool(configs[-1].safetyParam & BLINKER_FLAG)
   takes = {
     ALWAYS_ON_KEY: always_on_lateral_supported(cp),
-    STOCK_HDA_SYNC_KEY: stock_hda_sync_supported(cp),
-    STOCK_HDA_ROAD_KEY: stock_hda_road_available(cp),
     STOCK_HANDS_OFF_CLEAR_KEY: stock_hands_off_clear_available(cp),
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
-    STOCK_LFA_GREEN_KEY: stock_lfa_green_available(cp),
   }
   flag = {
     ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL),
-    STOCK_HDA_SYNC_KEY: bool(experience & AE.STOCK_HDA_SYNC),
-    STOCK_HDA_ROAD_KEY: bool(experience & AE.STOCK_HDA_ROAD),
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
-    STOCK_LFA_GREEN_KEY: bool(experience & AE.STOCK_LFA_GREEN),
   }
   # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
   # function as the condition autoCruiseCapable, config/setting_conditions.py)
   from openpilot.kovapilot.config.setting_conditions import auto_cruise_capable
   stock = stock_auto_cruise_available(cp)
-  return SessionFlags(takes=takes, flag=flag, keep_camera_hda_road=keep_camera_hda_road(cp),
+  return SessionFlags(takes=takes, flag=flag,
                       auto_cruise_possible=auto_cruise_capable(cp),
                       auto_cruise_takes=pedal_resume_supported(cp) or stock,
                       auto_cruise_flag=bool(experience & (AE.PEDAL_RESUME | AE.STOCK_AUTO_CRUISE)))
@@ -173,9 +164,6 @@ def session_applied_value(key: str, value: Any, session: SessionFlags) -> Any:
   if key == AUTO_BLINKER_KEY:
     # the panda flag makes the session light turn signals; 0, 1 and 2 then change at once (nav_blinker reads every second)
     return value if flag else 0
-  if key == STOCK_HDA_ROAD_KEY and session.keep_camera_hda_road:
-    # on for the kept camera whatever the setting: this session does not tell the setting apart, the next one the same
-    return value
   return int(flag)
 
 
@@ -196,7 +184,7 @@ def apply_session_setting(setting: dict[str, Any], session: SessionFlags | None,
     return
   if visibility is not None:
     # kova_settingsfix_1204: the one judgement (config/setting_conditions.py) says whether this car can take it; its
-    # conditions are the functions card's apply_* use (always-on steering, stock MAIN/LFA sync, hands-off clear, turn signal)
+    # conditions are the functions card's apply_* use (always-on steering, hands-off clear, turn signal)
     if visibility == "unsupported":
       setting["applyStatus"] = "unsupported"  # KovaLink '미지원'
       return

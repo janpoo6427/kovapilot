@@ -31,10 +31,9 @@ DASHCAM_FACTS = {
   "blindSpotMonitor": "unsupported",
   "blinkerOutput": "unsupported",
   "radarTracks": "unsupported",
-  "stockHdaSyncCapable": "unsupported",
   "handsOffClearCapable": "unsupported",
   "autoCruiseCapable": "unsupported",
-  "stockLfaGreenCapable": "unsupported",  # kova_lfagreen3_1208
+  # kova_paramstree2_1208: stockHdaSyncCapable and stockLfaGreenCapable (kova_lfagreen3_1208) retired
 }
 
 

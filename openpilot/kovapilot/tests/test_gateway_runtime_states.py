@@ -103,9 +103,7 @@ def test_unsupported_on_this_car():
   items = document(raw=car_params(spas=False, long=True), values={BLINKER: 2, "cruise.accelerator_sync_stock_shadow": 1})
   assert link_activity(items[BLINKER]) == "미지원"
   assert link_activity(items["cruise.accelerator_sync_stock_shadow"]) == "미지원"
-  # a session flag this car cannot take (the test car has no stock MAIN/LFA sync): unsupported, not '작동 중'
-  assert items["steering.stock_hda_sync"]["applyStatus"] == "unsupported"
-  assert link_activity(items["steering.stock_hda_sync"]) == "미지원"
+  # kova_paramstree2_1208: the stock MAIN/LFA sync of this check has no setting any more (retired, always on)
 
 
 def test_offroad_is_waiting_for_the_start():

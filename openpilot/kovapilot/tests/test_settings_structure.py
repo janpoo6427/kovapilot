@@ -26,10 +26,9 @@ SETTING_TEXT = re.compile(r"""["'](steering|engagement|navigation|display|cruise
 # new place fails - take the constant of an existing module instead
 KEY_TEXT = {
   "steering.always_on": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/always_lateral.py"},
-  "steering.stock_hda_sync": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_sync.py"},
-  "steering.stock_hda_road_override": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_road.py"},
+  # kova_paramstree2_1208: steering.stock_hda_sync and steering.stock_hda_road_override retired (always on, no setting)
   "steering.stock_hands_off_clear": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_hda_road.py"},
-  "steering.stock_lfa_green": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/stock_lfa_green.py"},  # kova_lfagreen3_1208
+  # kova_paramstree2_1208 (B): steering.stock_lfa_green (kova_lfagreen3_1208) retired too (always on, no setting)
   "steering.lane_centering": {"openpilot/kovapilot/lateral/lane_centering.py"},
   "steering.lane_centering_low": {"openpilot/kovapilot/lateral/lane_centering.py"},
   "steering.lane_change_mode": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/navigation_status.py",
@@ -94,7 +93,8 @@ class FakeParams(Backend):
 
 # ---- T1 one key once ---------------------------------------------------------------------------------------------
 def test_t1_keys_are_unique_and_written_only_where_they_were():
-  assert len(KEYS) == len(set(KEYS)) == 27  # kova_lfagreen3_1208: + steering.stock_lfa_green
+  # kova_lfagreen3_1208: + steering.stock_lfa_green; kova_paramstree2_1208: - the stock MAIN/LFA sync, HDA road class and LFA green
+  assert len(KEYS) == len(set(KEYS)) == 24
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -144,9 +144,7 @@ def _readers():
   from openpilot.kovapilot.longitudinal.lane_change_speed import read_lane_change_speed
   from openpilot.kovapilot.navigation.nav_blinker import read_auto_blinker
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_steering
-  from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear, read_stock_hda_road
-  from openpilot.kovapilot.vehicle.stock_lfa_green import read_stock_lfa_green  # kova_lfagreen3_1208
-  from openpilot.kovapilot.vehicle.stock_hda_sync import read_stock_hda_sync
+  from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.vision.lane_camera import read_lane_camera_mode
 
   def store(params):
@@ -168,10 +166,7 @@ def _readers():
 
   return {
     "steering.always_on": stored(read_always_on_steering),
-    "steering.stock_hda_sync": stored(read_stock_hda_sync),
-    "steering.stock_hda_road_override": stored(read_stock_hda_road),
     "steering.stock_hands_off_clear": stored(read_stock_hands_off_clear),
-    "steering.stock_lfa_green": stored(read_stock_lfa_green),  # kova_lfagreen3_1208
     "steering.lane_centering": read_lane_centering,
     "steering.lane_centering_low": read_lane_centering_low,
     "steering.lane_change_mode": read_lane_change_mode,
@@ -280,7 +275,8 @@ def _all_met():
 
 
 def test_t6_hidden_exactly_when_a_condition_does_not_hold():
-  values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_sync": 2, "steering.stock_hda_sync": 0,
+  # kova_paramstree2_1208: the stock MAIN/LFA sync value (it showed the stock HDA on all roads) is retired with both
+  values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_sync": 2,
                                                               "steering.lane_change_mode": 2,
                                                               # kova_paramstree_1208: the parent of the one-touch hold, the labs switch
                                                               "steering.auto_blinker": 2, "labs.enabled": 1}
@@ -313,7 +309,8 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
   # the longitudinal switch lists what it brings (decision 1 A: they stay in their own place)
   longitudinal = shown["cruise.openpilot_longitudinal"]
   brings = [s["key"] for s in SETTINGS if any(d.get("condition") == sc.LONGITUDINAL for d in s.get("dependencies", ()))]
-  assert longitudinal["dependents"] == brings and len(brings) == 9  # kova_paramstree_1208: the road speed limit profile retired
+  # kova_paramstree_1208: the road speed limit profile retired; kova_paramstree2_1208: the stock MAIN/LFA sync and HDA road class
+  assert longitudinal["dependents"] == brings and len(brings) == 7
   assert all(shown[key]["parent"] is None for key in brings if not any("condition" not in d for d in BY_KEY[key]["dependencies"]))
 
 

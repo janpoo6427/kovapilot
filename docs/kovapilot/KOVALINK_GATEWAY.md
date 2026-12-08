@@ -146,14 +146,14 @@ shows the same) and adds, for every setting:
 | `dependents` | keys of the settings that need this one; the `cruise.openpilot_longitudinal` switch lists what it brings |
 
 and the document carries the definition's `conditions` table. Example
-(openpilot longitudinal off, road speed limit sync off):
+(openpilot longitudinal off, lane change off; kova_paramstree2_1208 — the former example, the road speed limit profile, is retired):
 
 ```json
-{"key": "navigation.road_speed_limit_profile", "value": 2, "visibility": "conditionHidden",
+{"key": "cruise.lane_change_speed", "value": 1, "visibility": "conditionHidden",
  "hiddenBy": [{"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "state": "unmet", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}},
-              {"setting": "navigation.road_speed_limit_sync", "equals": 2, "state": "unmet", "title": {"ko": "도로 제한 속도 동기화 '올리고 내리기'", "en": "Road speed limit sync 'Raise and lower'"}}],
- "guide": {"ko": "'도로 제한속도 프로필' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '도로 제한 속도 동기화' 설정을 '올리고 내리기' 값으로 하기", "en": "..."},
- "parent": "navigation.road_speed_limit_sync", "hiddenOptions": [], "dependents": []}
+              {"setting": "steering.lane_change_mode", "in": [1, 2], "state": "unmet", "title": {"ko": "차선 변경 '조향 개입 시'·'자동'", "en": "Lane change 'On steering input' or 'Automatic'"}}],
+ "guide": {"ko": "'차선 변경 속도 맞추기' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기 ② '차선 변경' 설정을 '조향 개입 시'·'자동' 값 중 하나로 하기", "en": "..."},
+ "parent": "steering.lane_change_mode", "hiddenOptions": [], "dependents": []}
 ```
 
 `GET /v1/vehicle-info` `supportedFeatures[]` keeps `id`, `name`, `state` and

@@ -27,6 +27,16 @@ CAMERA_PROFILE_KEY = "navigation.speed_camera_profile"
 # the driving personality (personality_weights.ROAD_LIMIT_PROFILE); the key stays for RETIRED_KEYS (a saved value is not read).
 # KOVA: 은퇴 — 동기화 2 의 도로 제한 감속은 주행 성향 칸을 따름. 저장값은 안 읽고 다음 쓰기에서 지움.
 ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
+# KOVA kova_paramstree2_1208 (janpoo 12/08 13:33:17 'the stock MAIN/LFA sync out of the user settings, always on in the code',
+# 15:46:24): retired - card turns the stock camera MAIN/LFA sync and the stock HDA road class on at every start where the car
+# takes them (card.py); a saved value is not read and is dropped at the next write, the settings import skips it.
+# KOVA kova_paramstree2_1208: 은퇴 — 순정 MAIN·LFA 맞추기·일반도로 HDA 는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
+STOCK_HDA_SYNC_RETIRED_KEY = "steering.stock_hda_sync"
+STOCK_HDA_ROAD_RETIRED_KEY = "steering.stock_hda_road_override"
+# KOVA kova_paramstree2_1208 (janpoo 12/08 15:54, 16:18:29 'B'): retired - card turns the stock LFA green on at every start where
+# the car takes it (CAN FD angle steering), as with it saved on; a saved value is not read and is dropped at the next write.
+# KOVA kova_paramstree2_1208: 은퇴 — 콤마 조향 중 순정 LFA 켜기는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
+STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
 # kova_limitsync_1203 (janpoo 12/03 20:18): raise a lower cruise set speed to the road speed limit (card)
 ROAD_LIMIT_SYNC_KEY = "navigation.road_speed_limit_sync"
 SPEED_BUMP_PROFILE_KEY = "navigation.speed_bump_profile"
@@ -57,6 +67,7 @@ RENAMED_KEYS = {
 # limit slowdown of the sync 2 follows the driving personality too, nothing carried over (janpoo 12/08 13:01:07).
 # KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
+                          STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
                           *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting
