@@ -37,8 +37,12 @@ AUTO_BLINKER_KEY = "steering.auto_blinker"
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
 # KOVA kova_ldwvib_1209 (janpoo 12/09 08:08): the lane departure haptic flag, chosen once per session (card). KOVA: 차선 이탈 진동
 LANE_DEPARTURE_HAPTIC_KEY = "engagement.lane_departure_haptic"
+# KOVA kova_labinfo_1209 (janpoo 12/09 09:17·10:05): the keep stock camera info flag, chosen once per session (card).
+# KOVA kova_labinfo_1209: 조향 중 순정 정보 늘 켬(실험실) — 다음 시동부터.
+STEER_STOCK_INFO_KEY = "labs.steer_stock_info"
 # the settings card applies through CarParams flags once per session (card.py, before pandad sets the panda safety)
-SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY, LANE_DEPARTURE_HAPTIC_KEY)
+SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY, LANE_DEPARTURE_HAPTIC_KEY,
+                STEER_STOCK_INFO_KEY)  # KOVA kova_labinfo_1209
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,7 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
   from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
   from openpilot.kovapilot.lateral.lane_departure_haptic import lane_departure_haptic_available  # KOVA kova_ldwvib_1209
+  from openpilot.kovapilot.vehicle.steer_stock_info import steer_stock_info_available  # KOVA kova_labinfo_1209
 
   experience = int(cp.alternativeExperience)
   configs = list(cp.safetyConfigs)
@@ -68,6 +73,7 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HANDS_OFF_CLEAR_KEY: stock_hands_off_clear_available(cp),
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
     LANE_DEPARTURE_HAPTIC_KEY: lane_departure_haptic_available(cp),  # KOVA kova_ldwvib_1209
+    STEER_STOCK_INFO_KEY: steer_stock_info_available(cp),  # KOVA kova_labinfo_1209
   }
   flag = {
     # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): the LFA-only car has the flag with the setting off (the LFA button), the
@@ -76,6 +82,7 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
     LANE_DEPARTURE_HAPTIC_KEY: bool(experience & AE.LANE_DEPARTURE_HAPTIC),  # KOVA kova_ldwvib_1209
+    STEER_STOCK_INFO_KEY: bool(experience & AE.STEER_STOCK_INFO),  # KOVA kova_labinfo_1209
   }
   # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
   # function as the condition autoCruiseCapable, config/setting_conditions.py)

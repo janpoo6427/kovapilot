@@ -55,6 +55,8 @@ class CarFacts:
   # KOVA kova_ldwvib_1209 (janpoo 12/09 07:29·08:08 '1. A 2. 30 3. A'): laneDepartureHaptic (engagement.lane_departure_haptic).
   # KOVA kova_ldwvib_1209: 차선 이탈 진동 차 조건.
   lane_departure_haptic: bool | None = None
+  # KOVA kova_labinfo_1209 (janpoo 12/09 09:17·10:05): steerStockInfo (labs.steer_stock_info). KOVA: 조향 중 순정 정보 늘 켬 차 조건.
+  steer_stock_info: bool | None = None
 
 
 def _guarded(predicate, cp) -> bool | None:
@@ -103,6 +105,14 @@ def lane_departure_haptic_capable(cp) -> bool:
   return lane_departure_haptic_available(cp)  # card apply_lane_departure_haptic
 
 
+# KOVA kova_labinfo_1209 (janpoo 12/09 09:17·10:05 '실험실 기능으로 별도의 브랜치'): the car takes the keep stock camera info flag
+# (panda forwards the car 0x4B9 to the camera, our 0x4B9 wake up and 0x4A3 copy: Hyundai/Kia CAN FD angle steering with openpilot
+# longitudinal, card apply_steer_stock_info). KOVA kova_labinfo_1209: 조향 중 순정 정보 늘 켬 지원 차 — 판단은 이 한 곳.
+def steer_stock_info_capable(cp) -> bool:
+  from openpilot.kovapilot.vehicle.steer_stock_info import steer_stock_info_available
+  return steer_stock_info_available(cp)  # card apply_steer_stock_info
+
+
 def openpilot_auto_engage_capable(cp) -> bool:
   """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
   kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
@@ -133,7 +143,8 @@ def car_facts(cp) -> CarFacts:
                   blind_spot=_guarded(blind_spot_monitor, cp), blinker=_guarded(blinker_output, cp),
                   radar=_guarded(radar_tracks, cp),
                   hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
-                  lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp))  # KOVA kova_ldwvib_1209
+                  lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp),  # KOVA kova_ldwvib_1209
+                  steer_stock_info=_guarded(steer_stock_info_capable, cp))  # KOVA kova_labinfo_1209
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -187,6 +198,7 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     "handsOffClearCapable": fact("hands_off_clear"),
     "autoCruiseCapable": fact("auto_cruise"),
     "laneDepartureHaptic": fact("lane_departure_haptic"),  # KOVA kova_ldwvib_1209. KOVA: 차선 이탈 진동 지원 차
+    "steerStockInfo": fact("steer_stock_info"),  # KOVA kova_labinfo_1209. KOVA: 조향 중 순정 정보 늘 켬 지원 차
     # KOVA kova_paramstree2_1208: stockLfaGreenCapable (kova_lfagreen3_1208) retired with its setting. KOVA: LFA 켜기 차 조건 은퇴.
   }
 

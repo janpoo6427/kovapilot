@@ -149,6 +149,12 @@
       "title": {"ko": "차선 이탈 진동 지원(현대·기아 CAN FD 각도 조향)", "en": "Lane departure vibration support (Hyundai/Kia CAN FD angle steering)"},
       "guide": {"ko": "카메라 계기판 신호(0x162)로 핸들 진동을 낼 수 있는 차", "en": "a car whose camera cluster frame (0x162) can shake the steering wheel"},
       "unsupportedReason": {"ko": "핸들 진동을 낼 수 없는 차(현대·기아 CAN FD 각도 조향 + 카메라 0x162 차만)", "en": "the steering wheel cannot be vibrated on this car (Hyundai/Kia CAN FD angle steering with the camera frame 0x162 only)"}
+    },
+    {
+      "id": "steerStockInfo",
+      "title": {"ko": "조향 중 순정 정보 늘 켬 지원(현대·기아 CAN FD 각도 조향, openpilot 종방향)", "en": "Keep stock camera info support (Hyundai/Kia CAN FD angle steering, openpilot longitudinal)"},
+      "guide": {"ko": "판다가 차의 길 정보(0x4B9)를 순정 카메라로 넘기는 차", "en": "a car whose panda passes the car road info (0x4B9) to the stock camera"},
+      "unsupportedReason": {"ko": "순정 카메라 길 정보를 판다가 넘기지 않는 차(현대·기아 CAN FD 각도 조향 + 이 시동의 openpilot 종방향 차만)", "en": "panda does not pass the road info to the stock camera on this car (Hyundai/Kia CAN FD angle steering with openpilot longitudinal in this start only)"}
     }
   ],
   "settings": [
@@ -787,6 +793,34 @@
       "access": "readWrite",
       "risk": "behavior",
       "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "labs.steer_stock_info",
+      "statusTitle": {"ko": "순정 정보 늘 켬", "en": "Stock info kept on"},
+      "offValue": 0,
+      "errorValue": 0,
+      "readers": ["openpilot.kovapilot.vehicle.steer_stock_info"],
+      "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
+        {"condition": "steerStockInfo", "title": {"ko": "조향 중 순정 정보 늘 켬 지원", "en": "Keep stock camera info support"}}
+      ],
+      "groupId": "labs",
+      "order": 102,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "조향 중 순정 정보 늘 켬", "en": "Keep stock camera info while steering"},
+      "description": {
+        "ko": "콤마가 조향하는 동안 차(내비)가 순정 카메라로 보내는 길 정보(0x4B9)를 판다가 넘기지 않아 순정 HDA가 꺼지지 않게 합니다. 순정 HDA·LFA가 켜져 있어야 순정 카메라가 주변 차·차선·차로 정보를 냅니다. 콤마가 조향하지 않을 때는 지금처럼 넘깁니다. 다음 시동부터 적용되고, 처음 넣을 때 판다 펌웨어가 다시 깔립니다. 시험 중 기능입니다.",
+        "en": "While openpilot steers, panda does not pass the road info the car (navigation) sends to the stock camera (0x4B9), so the stock HDA does not turn off. The stock camera gives the nearby cars, lane lines and lane information only with its HDA and LFA on. While openpilot does not steer it is passed as before. Applies from the next start; the panda firmware is flashed again the first time this version is installed. A feature under test."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
       "savePolicy": "anytime",
       "availability": "available"
     },
