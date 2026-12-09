@@ -14,7 +14,8 @@ has already started when the MAIN goes off is finished (decision 2 A): turning t
 BLINDSPOT_CLEAR_TIME (BLINDSPOT_CLEAR_TIME_NO_RADAR without radar data), the model has seen a lane there for
 SIDE_LANE_HOLD, and on cars whose radar is used
 (CarParams.radarUnavailable False) the radar has seen no object in that lane near or closing and no moving car ahead in
-it within the side front gap (RadarTrackSource, below) for RADAR_CLEAR_TIME. 1 starts when the driver nudges the wheel
+it within the side front gap (RadarTrackSource, below) for RADAR_CLEAR_TIME, nor (kova_frontcell_1209) a car in the
+trusted stock front cell of that side within the same gap (FrontCellSource, below). 1 starts when the driver nudges the wheel
 that way, as stock openpilot. 2 also starts without the nudge
 a start delay after the driver turns on one blinker (by driving personality, kovapilot/config/personality_weights.py
 LANE_CHANGE_START_DELAY_S: 0.7 / 1.0 / 1.3 / 1.5 s for distance levels 1-4, standard 1.0 s; the side-lane checks do not
@@ -199,8 +200,24 @@ LINK_CLASS 1 a warning frame had the cell filled in 99.6% left / 98.7% right). O
 only for the highway copy of the road class (steering.stock_hda_road_override, setting off on every recorded drive): its
 cells then block like on a highway (a block is the safe side) but are not known to be complete there, so the lane change
 speed does not raise for them (side_cells_on_stock_highway).
-An empty cell never counts as a clear side, the front cells are not used, and fast cars from behind stay with the
-blind-spot monitor. Untrusted or missing cells change no decision (janpoo 2026-11-28 23:35, 11-29 01:07).
+An empty cell never counts as a clear side, the front cells only keep a start waiting (below), and fast cars from behind
+stay with the blind-spot monitor. Untrusted or missing cells change no decision (janpoo 2026-11-28 23:35, 11-29 01:07).
+
+The side front cell (kova_frontcell_1209; janpoo 2026-12-09 14:01 'add whether a car is in that lane to the automatic lane
+change block'): on cars that send the cells and whose radar is used, a start, automatic or by the nudge, also waits while
+the trusted front cell of the target side (carState.sideCells leftFront / rightFront, CCNC_0x162 LEAD_LEFT / LEAD_RIGHT,
+status 1) has a car nearer than the side front gap of the radar, max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME x the own
+speed), now or RADAR_FRONT_GAP_HORIZON from now at the closing speed from the cell distance (front_cell_gap_short; the
+closing speed as rear_cell_closing, REAR_CELL_RATE_FRAMES and REAR_CELL_JUMP), for REAR_CELL_HOLD_FRAMES, and
+RADAR_CLEAR_TIME after it no longer has, also once the cells stop being trusted (FrontCellSource; 80 km/h: 22.2 m,
+100 km/h: 27.8 m, 10 m below 36 km/h). The cell distance is used as the camera reports it: in 207 recorded segments
+(2026-12-03 to 12-09, IONIQ 9) its difference to the nearest moving radar car of that lane at 0-40 m was 0.0 m (median),
+0.4 m (median of the size) and 2.2 m (90th percentile of the size) over 72,775 frames. It only keeps the start waiting, as
+the radar side front gap: the side is not occupied (no laneChangeBlocked alert, no cancel of a lane change in progress, not
+the blind-spot input of DesireHelper), it reports as radar_tracks_wait so the screen and the cluster show the same state,
+and the lane change speed does not slow for a car only the cell sees. An empty cell, a status other than 1, untrusted
+cells, cars without the cells and cars whose radar is not used are as before.
+KOVA: 순정 옆앞 칸(옆 차로 앞차)도 레이더 측전방 간격과 같은 기준으로 시작만 기다림 — 칸 믿을 때만, 경고·취소·감속 0.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -820,6 +837,25 @@ def rear_cell_fast(distances) -> bool:
   return closing > RETURN_URGENT_CLOSING or (closing > 0.0 and distances[-1] <= closing * RETURN_URGENT_TIME)
 
 
+def front_cell(CS, side: int):
+  """KOVA kova_frontcell_1209: the stock front cell on that side (0 left, 1 right), the car ahead in that lane."""
+  cells = CS.sideCells
+  return cells.leftFront if side == 0 else cells.rightFront
+
+
+def front_cell_gap_short(distances, v_ego: float) -> bool:
+  """KOVA kova_frontcell_1209 (janpoo 12/09 14:01 '차로의 차량 존재 여부를 더하자·차선 카메라 제거'): the side front gap
+  of radar_front_gap_short from the stock front cell: min(d, d - closing x RADAR_FRONT_GAP_HORIZON) below
+  max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME x v_ego), d the last cell distance as the camera reports it and closing the
+  rear_cell_closing of the distances (+ closing in, 0 before REAR_CELL_RATE_FRAMES readings in a row).
+  KOVA: 옆앞 칸 거리가 지금이나 2초 뒤 max(10 m, 1.0초 x 내 속도)보다 짧으면 참(레이더 측전방 간격과 같은 기준)."""
+  if not distances:
+    return False
+  distance = distances[-1]
+  closing = rear_cell_closing(distances)
+  return min(distance, distance - closing * RADAR_FRONT_GAP_HORIZON) < max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME * v_ego)
+
+
 class RearCellSource:
   """The stock rear cells (carState.sideCells) on cars that send them. A side is occupied while its rear cell has blocked
   (rear_cell_blocks) for REAR_CELL_HOLD_FRAMES. Only blocks: an empty cell is not a clear side (ready follows the
@@ -878,6 +914,48 @@ class RearCellSource:
         return SideReport(self.name, True, True, False)
       return SideReport(self.name, True, False, False) if waiting else SideReport(self.name, False)
     return SideReport(self.name, True, occupied, not occupied and not waiting)
+
+
+class FrontCellSource:
+  """KOVA kova_frontcell_1209 (janpoo 12/09 14:01 '차로의 차량 존재 여부를 더하자·차선 카메라 제거'): the stock front
+  cells (carState.sideCells leftFront / rightFront) on cars that send them and whose radar is used. A side is not ready (a
+  start waits) while its trusted front cell has a car (status 1) with a short side front gap (front_cell_gap_short) for
+  REAR_CELL_HOLD_FRAMES, and RADAR_CLEAR_TIME after that, also once the cells stop being trusted. Never occupied: no
+  laneChangeBlocked alert, no cancel, not the blind-spot input of DesireHelper. It reports as the radar side front gap wait
+  (RadarTrackSource.name, radar_tracks_wait) so the screen and the cluster show the same state (display_state,
+  hud/lane_display.py). An empty cell is not a clear side; without a wait it has no data and changes no decision.
+  KOVA: 순정 옆앞 칸 차가 가까우면 시작만 기다림(경고·취소 0), 화면은 레이더 간격 기다림과 같은 글자."""
+  name = "front_cells"
+
+  def __init__(self, has_radar: bool = False):
+    self.has_radar = has_radar
+    self.distances = [deque(maxlen=REAR_CELL_RATE_FRAMES + 1), deque(maxlen=REAR_CELL_RATE_FRAMES + 1)]
+    self.hold = [0, 0]  # model frames in a row the gap has been short
+    self.keep = [0, 0]  # model frames left of RADAR_CLEAR_TIME
+    self.waiting = [False, False]
+
+  def update(self, CS) -> None:
+    trusted = self.has_radar and side_cells_trusted(CS)
+    for side in (0, 1):
+      short = False
+      if trusted and front_cell(CS, side).detected:
+        distance = float(front_cell(CS, side).distance)
+        if self.distances[side] and abs(distance - self.distances[side][-1]) > REAR_CELL_JUMP:
+          self.distances[side].clear()  # a new reading (REAR_CELL_JUMP): the closing speed starts over
+        self.distances[side].append(distance)
+        short = front_cell_gap_short(self.distances[side], float(CS.vEgo))
+      else:
+        self.distances[side].clear()
+      self.hold[side] = self.hold[side] + 1 if short else 0
+      if self.hold[side] >= REAR_CELL_HOLD_FRAMES:
+        self.keep[side] = round(RADAR_CLEAR_TIME / DT_MDL)
+      self.waiting[side] = self.keep[side] > 0
+      self.keep[side] = max(self.keep[side] - 1, 0)
+
+  def report(self, CS, side: int) -> SideReport:
+    if self.waiting[side]:
+      return SideReport(RadarTrackSource.name, True, False, False)
+    return SideReport(self.name, False)
 
 
 def side_lane_clear(reports) -> tuple[bool, str]:
@@ -1109,7 +1187,10 @@ class AutoLaneChange:
     self.model_lane = ModelLaneSource()
     self.radar = RadarTrackSource(not getattr(CP, "radarUnavailable", True))
     self.rear_cells = RearCellSource()
-    self.sources = (self.blindspot, self.model_lane, self.radar, self.rear_cells)
+    # KOVA kova_frontcell_1209: the stock front cells keep a start waiting like the radar side front gap (FrontCellSource)
+    # KOVA: 순정 옆앞 칸 출처 더함(레이더 쓰는 차만).
+    self.front_cells = FrontCellSource(not getattr(CP, "radarUnavailable", True))
+    self.sources = (self.blindspot, self.model_lane, self.radar, self.rear_cells, self.front_cells)
     self.CS = None
     self.engaged = False
     self.main_on = False  # carState.cruiseState.available (lane_change_disabled)
@@ -1226,7 +1307,7 @@ class AutoLaneChange:
     dm = sm["driverMonitoringState"]
     self.dm_ok = dm.disableReason != DmDisableReason.none or dm.alertLevel == log.DriverMonitoringState.AlertLevel.none
     for source in self.sources:
-      if source is self.blindspot or source is self.rear_cells:
+      if source is self.blindspot or source is self.rear_cells or source is self.front_cells:  # KOVA kova_frontcell_1209
         source.update(CS)
       elif source is self.model_lane:
         source.update(model, CS.vEgo)
