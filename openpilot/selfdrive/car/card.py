@@ -19,6 +19,7 @@ from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaPa
 from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
 from openpilot.kovapilot.lateral.lane_departure_haptic import apply_lane_departure_haptic, read_lane_departure_haptic
+from openpilot.kovapilot.vehicle.steer_stock_info import apply_steer_stock_info  # KOVA kova_stockinfo_1209
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 # KOVA kova_paramstree2_1208: no stock MAIN/LFA sync or HDA road class setting to read (always on).
 # KOVA kova_paramstree2_1208: 맞추기·일반도로 HDA 설정 읽기 없음(늘 켬).
@@ -194,6 +195,11 @@ class Car:
     # (engagement.lane_departure_haptic, default off), also chosen once per session: CAN FD angle steering with the camera CCNC_0x162.
     # KOVA kova_ldwvib_1209: 차선 이탈 진동 비트(설정 켬 ∧ 지원 차, 시동마다 한 번 — 다음 시동부터).
     apply_lane_departure_haptic(self.CP, read_lane_departure_haptic(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # KOVA kova_stockinfo_1209 (janpoo 12/09 09:17·12:18 'A'·13:29 'master-jh, 실험실 없이 바로'): keep the stock camera info while
+    # openpilot steers, always on for the supported cars (no setting, no switch), also chosen once per session: panda keeps the
+    # car 0x4B9 from the camera while openpilot steers and the car code restarts the camera cruise when its lane change assist
+    # stays off. KOVA kova_stockinfo_1209: 조향 중 순정 정보 비트(지원 차면 늘 켬, 설정 없음, 시동마다 한 번 — 다음 시동부터).
+    apply_steer_stock_info(self.CP, True)
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
     # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)
