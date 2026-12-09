@@ -2,6 +2,9 @@ import math
 import numpy as np
 import raylib_nb as rl
 from dataclasses import dataclass
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): state for the wheel
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): 핸들 색에 씀
+from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA
 from openpilot.selfdrive.ui.mici.onroad.status import STATUS_FADE_RC, lerp_color, status_fade
@@ -24,6 +27,26 @@ WHEEL_SIZE = 52
 WHEEL_WHITE = rl.Color(255, 255, 255, 255)
 WHEEL_GREEN = rl.Color(0, 255, 64, 255)
 WHEEL_ORANGE = rl.Color(255, 115, 0, 255)
+
+
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): green = openpilot steers
+#  (carControl.latActive), not in preEnabled
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): 초록 = 콤마 조향
+#  (carControl.latActive), preEnabled 는 아님
+def kova_wheel_steers(lat_active: bool, state) -> bool:
+  return bool(lat_active) and state != log.SelfdriveState.OpenpilotState.preEnabled
+
+
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): colors per status
+#  for status_fade. OVERRIDE/DISENGAGED: orange (steerRequired) first as before, then green while steering, else white.
+#  ENGAGED: green while steering (also with steerRequired, as before), else white, orange on steerRequired.
+# KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): 상태마다 색
+#  (status_fade 용). OVERRIDE/DISENGAGED: 지금처럼 주황(steerRequired) 먼저, 그다음 조향 중 초록, 아니면 흰색.
+#  ENGAGED: 조향 중 초록(지금처럼 steerRequired 여도), 아니면 흰색, steerRequired 면 주황.
+def kova_wheel_colors(critical: float, steers: float) -> dict[UIStatus, rl.Color]:
+  others = lerp_color(lerp_color(WHEEL_WHITE, WHEEL_GREEN, steers), WHEEL_ORANGE, critical)
+  engaged = lerp_color(lerp_color(WHEEL_WHITE, WHEEL_ORANGE, critical), WHEEL_GREEN, steers)
+  return {UIStatus.ENGAGED: engaged, UIStatus.OVERRIDE: others, UIStatus.DISENGAGED: others}
 
 
 def _texture(rgba: np.ndarray, px: float) -> rl.Texture:
@@ -111,6 +134,9 @@ class HudRenderer(Widget):
     self._chestnut_icon: rl.Texture | None = None
     self._wheel_critical_filter = FirstOrderFilter(0, STATUS_FADE_RC, 1 / gui_app.target_fps)
     self._wheel_lateral_only_filter = FirstOrderFilter(0, STATUS_FADE_RC, 1 / gui_app.target_fps)
+    # KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): same 0.25 s fade for the green
+    # KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): 초록도 같은 0.25 s 로 섞음
+    self._kova_wheel_steers_filter = FirstOrderFilter(0, STATUS_FADE_RC, 1 / gui_app.target_fps)
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._set_speed_alpha = 0.0
@@ -204,8 +230,13 @@ class HudRenderer(Widget):
     # except for steerRequired alerts which show it orange.
     critical = self._wheel_critical_filter.update(self._show_wheel_critical)
     lateral_only = self._wheel_lateral_only_filter.update(ui_state.lateral_only) * (1 - critical)
-    idle_color = lerp_color(lerp_color(WHEEL_WHITE, WHEEL_ORANGE, critical), WHEEL_GREEN, lateral_only)
-    wheel_color = status_fade.color({UIStatus.ENGAGED: WHEEL_GREEN, UIStatus.OVERRIDE: idle_color, UIStatus.DISENGAGED: idle_color})
+    # KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): green while openpilot steers,
+    #  also with gas or driver torque (overriding) and the 0.3 s override hold, gray when it pauses (stopped). Glow and dimming as before
+    # KOVA kova_lfamatch2_1209 (janpoo 12/09 20:23 '콤마가 제어중일때는 콤마 상태 값이랑 맞추면되', 20:35 정차 A): 콤마가 조향하면 초록
+    #  (악셀·핸들 힘(overriding)·override 끝 0.3 s 붙잡기 때도), 쉬면(정차) 회색. 빛남·흐림은 그대로
+    steers = (ui_state.started and ui_state.received_since_started('carControl') and
+              kova_wheel_steers(ui_state.sm['carControl'].latActive, ui_state.sm['selfdriveState'].state))
+    wheel_color = status_fade.color(kova_wheel_colors(critical, self._kova_wheel_steers_filter.update(steers)))
     engaged = max(status_fade.weight(UIStatus.ENGAGED), lateral_only)
     glow = engaged + (1 - engaged) * critical
     wheel_txt = self._txt_wheel
