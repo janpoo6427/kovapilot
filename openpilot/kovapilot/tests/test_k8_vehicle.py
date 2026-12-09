@@ -37,6 +37,8 @@ STOCK_CRUISE_FACTS = {
   "handsOffClearCapable": "unsupported",
   "autoCruiseCapable": "unsupported",
   # kova_paramstree2_1208: stockHdaSyncCapable and stockLfaGreenCapable (kova_lfagreen3_1208) retired
+  # kova_ldwvib_1209: + the condition laneDepartureHaptic (lane departure vibration, Hyundai/Kia CAN FD angle steering + CCNC_0x162)
+  "laneDepartureHaptic": "unsupported",
 }
 DASHCAM_FACTS = {**STOCK_CRUISE_FACTS, "openpilotCruiseSpeedOwner": "unknown", "stockCruiseSpeedOwner": "unknown",
                  "independentLateralControl": "unsupported", "blindSpotMonitor": "unsupported"}

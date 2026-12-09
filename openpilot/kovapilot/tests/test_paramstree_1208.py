@@ -48,7 +48,8 @@ BUNDLES = {"navigation.speed_limits": ("cruise", 120, "내비 속도 제한"), "
 # (key, order, bundleId, parent) of every group in order
 TREE = {
   "engagement": [("cruise.openpilot_longitudinal", 100, None, None), ("steering.always_on", 110, None, None),
-                 ("engagement.auto_cruise", 120, None, None)],
+                 ("engagement.auto_cruise", 120, None, None),
+                 ("engagement.lane_departure_haptic", 130, None, None)],  # kova_ldwvib_1209: new setting
   "steering": [("steering.lane_centering", 100, None, None), ("steering.lane_centering_low", 101, None, None),
                ("steering.lane_change_mode", 110, None, None),
                ("steering.lane_camera_nav_edge", 111, None, "steering.lane_change_mode"),
@@ -90,7 +91,8 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
     assert [(s["key"], s["order"], s.get("bundleId"), sc.parent_of(s)) for s in got] == rows, group
   # kova_paramstree2_1208: 27 with the LFA work (dc467b891 + steering.stock_lfa_green), 24 without the stock MAIN/LFA sync, HDA
   # road class and LFA green (retired, B). KOVA: LFA 일 새 설정 하나 더해 27, 맞추기·일반도로·LFA 켜기 은퇴로 24.
-  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 24
+  # kova_ldwvib_1209: + engagement.lane_departure_haptic (25). KOVA kova_ldwvib_1209: 차선 이탈 진동 새 설정 하나 더해 25.
+  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 25
   # the new parents: the lane change speed under the lane change 1 or 2 (its conditions as before), the one-touch hold under the
   # automatic turn signal 2 (no value condition any more), the diagnostics under the labs switch (then its two conditions)
   speed = BY_KEY["cruise.lane_change_speed"]["dependencies"]

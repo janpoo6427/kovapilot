@@ -79,6 +79,16 @@
       "guide": null
     },
     {
+      "id": "engagement.lane_departure_haptic",
+      "name": "차선 이탈 진동",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 차선 이탈 진동 지원",
+      "guide": {
+        "ko": "'차선 이탈 진동': 이 차는 지원 안 함(핸들 진동을 낼 수 없는 차(현대·기아 CAN FD 각도 조향 + 카메라 0x162 차만))",
+        "en": "'Lane departure vibration': not supported on this car (the steering wheel cannot be vibrated on this car (Hyundai/Kia CAN FD angle steering with the camera frame 0x162 only))"
+      }
+    },
+    {
       "id": "navigation.speed_camera_profile",
       "name": "카메라 감속 프로필",
       "state": "supported",
