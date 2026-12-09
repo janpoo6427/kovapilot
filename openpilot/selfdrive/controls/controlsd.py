@@ -15,6 +15,7 @@ from openpilot.kovapilot.hud.navigation import navigation_active
 from openpilot.kovapilot.hud.lane_change_display import lane_change_display
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
+from openpilot.kovapilot.lateral.lane_departure_haptic import LaneDepartureHaptic
 from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
 
 from opendbc.car.car_helpers import interfaces
@@ -52,6 +53,8 @@ class Controls:
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
     self.lane_lines = LaneLineDisplay()
     self.lane_centering_icon = CenteringIcon()
+    # KOVA kova_ldwvib_1209: the lane departure haptic judgement, only with its flag in this start's CarParams. KOVA: 차선 이탈 진동
+    self.lane_departure_haptic = LaneDepartureHaptic(self.CP)
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
@@ -232,6 +235,15 @@ class Controls:
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
+    # KOVA kova_ldwvib_1209 (janpoo 12/09 07:29·08:08 '1. A 2. 30 3. A'): with the lane departure haptic flag
+    # (this start, card) the lane departure fields come from the kova judgement (kovapilot/lateral/lane_departure_haptic.py: 30 km/h,
+    # no turn signal for 5 s, no lane change, openpilot not steering or the driver turning the wheel; 1 s per side then 3 s rest) in
+    # place of the stock values above, for the car's wheel vibration. Flag off: nothing here (as before).
+    # KOVA kova_ldwvib_1209: 차선 이탈 진동 비트 켬이면 위 순정 값 대신 kova 판단 값(쪽마다 1초 울림·3초 쉼), 끔이면 아무것도 안 함.
+    # (getattr: some tests build Controls without __init__. KOVA: __init__ 없이 만든 Controls 도 그대로)
+    lane_departure_haptic = getattr(self, "lane_departure_haptic", None)
+    if lane_departure_haptic is not None and lane_departure_haptic.enabled:
+      hudControl.leftLaneDepart, hudControl.rightLaneDepart = lane_departure_haptic.update(CS, CC, model)
 
     # KOVA kova_takectlfix_1201: the Hyundai angle carcontroller smooths the request at low speed before its limits, so
     # the sent angle is compared with the smoothed request; the smoothing delay alone is not limited by safety (7bf

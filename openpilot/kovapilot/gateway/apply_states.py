@@ -35,8 +35,10 @@ STOCK_HANDS_OFF_CLEAR_KEY = "steering.stock_hands_off_clear"
 # KOVA kova_paramstree2_1208: 순정 LFA 켜기 설정 은퇴 — 세션 키에서 뺌.
 AUTO_BLINKER_KEY = "steering.auto_blinker"
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
+# KOVA kova_ldwvib_1209 (janpoo 12/09 08:08): the lane departure haptic flag, chosen once per session (card). KOVA: 차선 이탈 진동
+LANE_DEPARTURE_HAPTIC_KEY = "engagement.lane_departure_haptic"
 # the settings card applies through CarParams flags once per session (card.py, before pandad sets the panda safety)
-SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY)
+SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY, LANE_DEPARTURE_HAPTIC_KEY)
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.pedal_resume import pedal_resume_supported
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
   from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
+  from openpilot.kovapilot.lateral.lane_departure_haptic import lane_departure_haptic_available  # KOVA kova_ldwvib_1209
 
   experience = int(cp.alternativeExperience)
   configs = list(cp.safetyConfigs)
@@ -64,6 +67,7 @@ def _session_flags(cp) -> SessionFlags:
     ALWAYS_ON_KEY: always_on_lateral_supported(cp),
     STOCK_HANDS_OFF_CLEAR_KEY: stock_hands_off_clear_available(cp),
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
+    LANE_DEPARTURE_HAPTIC_KEY: lane_departure_haptic_available(cp),  # KOVA kova_ldwvib_1209
   }
   flag = {
     # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): the LFA-only car has the flag with the setting off (the LFA button), the
@@ -71,6 +75,7 @@ def _session_flags(cp) -> SessionFlags:
     ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL) and not bool(getattr(cp, "kovaAlwaysOnLateralLfaOnly", False)),
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
+    LANE_DEPARTURE_HAPTIC_KEY: bool(experience & AE.LANE_DEPARTURE_HAPTIC),  # KOVA kova_ldwvib_1209
   }
   # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
   # function as the condition autoCruiseCapable, config/setting_conditions.py)

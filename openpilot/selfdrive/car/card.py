@@ -18,6 +18,7 @@ from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_crui
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
 from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
+from openpilot.kovapilot.lateral.lane_departure_haptic import apply_lane_departure_haptic, read_lane_departure_haptic
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
 # KOVA kova_paramstree2_1208: no stock MAIN/LFA sync or HDA road class setting to read (always on).
 # KOVA kova_paramstree2_1208: 맞추기·일반도로 HDA 설정 읽기 없음(늘 켬).
@@ -189,6 +190,10 @@ class Car:
     # per session. KOVA kova_paramstree2_1208 (janpoo 12/08 15:54·16:18 B): always on, no setting - the car decides as with it saved
     # on before (CAN FD angle steering). KOVA kova_paramstree2_1208: 순정 LFA 켜기 설정 없이 늘 켬(지원 차 판단은 그대로).
     apply_stock_lfa_green(self.CP, True)
+    # KOVA kova_ldwvib_1209 (janpoo 12/09 07:29·08:08 '1. A 2. 30 3. A'): the lane departure haptic flag
+    # (engagement.lane_departure_haptic, default off), also chosen once per session: CAN FD angle steering with the camera CCNC_0x162.
+    # KOVA kova_ldwvib_1209: 차선 이탈 진동 비트(설정 켬 ∧ 지원 차, 시동마다 한 번 — 다음 시동부터).
+    apply_lane_departure_haptic(self.CP, read_lane_departure_haptic(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
     # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)
