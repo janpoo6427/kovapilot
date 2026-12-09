@@ -66,6 +66,11 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 
 AUTO_BLINKER_KEY = "steering.auto_blinker"
+# KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): labs '운전자 깜빡이 유지를 0x1EA로' (off by default):
+# with it on the driver's turn signal openpilot keeps ('hold' and its 'lane') is lit as leftHold / rightHold (the car holds it
+# by the camera ADRV_0x1ea byte 3 bits 5-6 where card set the panda flag, opendbc spas_blinker.py), 'turn' stays SPAS.
+# KOVA kova_adrvhold2_1209: 실험실 '운전자 깜빡이 유지를 0x1EA로'(기본 끔) — 켜면 'hold'·'lane' 은 유지 값으로, 'turn' 은 그대로.
+ADRV_HOLD_KEY = "steering.driver_blinker_adrv_hold"
 MODE_OFF, MODE_TURN, MODE_LANE = 0, 1, 2
 MODE_DEFAULT = MODE_OFF
 LEFT, RIGHT = "left", "right"
@@ -134,6 +139,30 @@ def read_auto_blinker(params) -> int:
     return value if type(value) is int and value in (MODE_OFF, MODE_TURN, MODE_LANE) else MODE_DEFAULT
   except Exception:
     return MODE_DEFAULT
+
+
+def read_driver_blinker_adrv_hold(params) -> int:
+  """KOVA kova_adrvhold2_1209: the saved steering.driver_blinker_adrv_hold (0 off, 1 on). Never raises: off then."""
+  try:
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[ADRV_HOLD_KEY]
+    return value if type(value) is int and value in (0, 1) else 0
+  except Exception:
+    return 0
+
+
+def driver_blinker_adrv_hold_on(params) -> bool:
+  """KOVA kova_adrvhold2_1209: the switch runs by its setting dependencies (the labs switch, the automatic turn signal 2), the
+  one judgement of the definition (config/setting_conditions.py setting_effective); the car takes it only where card sets the
+  panda flag (vehicle/auto_blinker.py apply_adrv_blinker_hold) and the car controller sees a fresh camera ADRV_0x1ea, SPAS
+  otherwise. Never raises: off then. KOVA kova_adrvhold2_1209: 설정 조건(실험실·자동 방향지시등 2)으로 켬 판단, 차 조건은 card·차 쪽."""
+  try:
+    from openpilot.kovapilot.config.kova_params import bundled_setting
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    from openpilot.kovapilot.config.setting_conditions import setting_effective
+    return setting_effective(bundled_setting(ADRV_HOLD_KEY), kova_values(params)) == 1
+  except Exception:
+    return False
 
 
 @dataclass(frozen=True)
@@ -250,7 +279,7 @@ class NavBlinker:
   """Which turn signal openpilot lights. update() once per model frame after DesireHelper.update(); driver_blinkers()
   before it."""
 
-  def __init__(self, CP, params=None, mode: int | None = None):
+  def __init__(self, CP, params=None, mode: int | None = None, adrv_hold: int | None = None):
     self.supported = nav_blinker_output_supported(CP)
     # the panda flag of this session (kova_settingsapply_1203): without it nothing is requested, the setting applies from
     # the next start (gateway/apply_states.py says so to KovaLink)
@@ -260,6 +289,11 @@ class NavBlinker:
     self.fixed = mode
     self.mode = mode if mode is not None else (read_auto_blinker(params) if params is not None else MODE_DEFAULT)
     self.poll_frame = 0
+    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): adrv_hold fixes the labs switch (tests, replays: 1 on)
+    # KOVA kova_adrvhold2_1209: 0x1EA 유지 스위치(고정값은 시험·재생, 아니면 1초마다 읽음).
+    self.adrv_fixed = adrv_hold
+    self.adrv_hold_on = (adrv_hold == 1) if adrv_hold is not None else (driver_blinker_adrv_hold_on(params) if params is not None
+                                                                        else False)
     self.odo = 0.0  # m of wheel distance since start
     self.side: str | None = None  # the side lit now
     self.reason = ""  # 'turn' or 'lane' while lit
@@ -280,6 +314,10 @@ class NavBlinker:
     self.done_side: str | None = None  # the last guide point lit (or stopped): not again
     self.done_point = 0.0
     self.lane_stopped = False  # the driver stopped the turn signal of this lane change
+    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): with the labs switch, the side whose lane change
+    # hold goes on after the driver's same stalk stopped 'lane' (to the end of that lane change; None: none)
+    # KOVA kova_adrvhold2_1209: 스위치 켬 — 같은 쪽 레버로 'lane' 이 멈춘 뒤에도 그 차선 변경 끝까지 유지하는 쪽.
+    self.adrv_lane_side: str | None = None
     self.stop_reason = ""  # why the last turn signal for a guide point went off
     self.wait_reason = ""  # why a guide point within its start distance is not lit now ('' lit or none)
 
@@ -291,6 +329,8 @@ class NavBlinker:
     if self.poll_frame >= SETTING_POLL_FRAMES:
       self.poll_frame = 0
       self.mode = read_auto_blinker(self.params)
+      if self.adrv_fixed is None:  # KOVA kova_adrvhold2_1209: the labs switch applies at once (off at once, on with the flag)
+        self.adrv_hold_on = driver_blinker_adrv_hold_on(self.params)
 
   # ---- the lamp seen by DesireHelper and AutoLaneChange
   def hold_dir(self):
@@ -353,6 +393,7 @@ class NavBlinker:
     main_off_disengage = blocked == "cancel" and not cancel_pressed and not CS.cruiseState.available
     lane_blocked = "" if main_off_disengage else blocked
 
+    adrv_prev = (self.side, self.reason)  # KOVA kova_adrvhold2_1209: the side and reason lit in the frame before
     side = self._turn(CS, CC, navigation if live else None, turn_blocked, lane_change_state, v_ego)
     reason = "turn" if side is not None else ""
     if side is None:
@@ -378,7 +419,39 @@ class NavBlinker:
       lamp = CS.leftBlinker if self.mask_side == LEFT else CS.rightBlinker
       if self.mask_frames * DT_MDL >= MASK_TAIL_S or (not lamp and self.mask_frames * DT_MDL >= 1.0):
         self.mask_side, self.mask_frames, self.driver_took = None, 0, False
+    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): with the labs switch the driver's turn signal openpilot
+    # keeps (the one-touch hold and its lane change) is the hold value; the navigation turn signal ('turn') as before.
+    # KOVA kova_adrvhold2_1209: 스위치 켬이면 'hold'·'lane' 은 유지 값(차가 0x1EA 로), 'turn' 은 그대로.
+    if side is not None and self.adrv_hold_on and reason in ("hold", "lane"):
+      self.adrv_lane_side = None
+      return TurnSignal.leftHold if side == LEFT else TurnSignal.rightHold
+    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): with the labs switch the driver's same stalk during
+    # openpilot's lane change ('lane' lit in the frame before, stopped now by that stalk alone) keeps the hold to the end of that
+    # lane change (laneChangeStarting, as 'lane' would have); the other stalk, its lamp, a cancel, leaving Drive, steering off or
+    # an unknown stalk end it. Only the value sent: DesireHelper and AutoLaneChange see the same as with the switch off.
+    # KOVA kova_adrvhold2_1209: 스위치 켬 — 차선 변경 중 같은 쪽 레버는 그 차선 변경 끝까지 유지, 반대쪽 레버·램프·취소 등은 끝(값만).
+    adrv_side = self._adrv_lane(CS, adrv_prev, side, lane_blocked, cancelled, lane_change_state, lane_change_direction)
+    if adrv_side is not None:
+      return TurnSignal.leftHold if adrv_side == LEFT else TurnSignal.rightHold
     return _signal(side)
+
+  def _adrv_lane(self, CS, prev, side, lane_blocked: str, cancelled: bool, lane_change_state, lane_change_direction) -> str | None:
+    """KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): the side of the lane change hold the driver's same
+    stalk does not end (labs switch only), None otherwise; it starts in the frame 'lane' stops by that stalk alone."""
+    keep = self.adrv_lane_side
+    if not self.adrv_hold_on or side is not None:
+      self.adrv_lane_side = None
+      return None
+    if keep is None and prev[1] == "lane" and prev[0] is not None:
+      own = CS.leftBlinkerStalk if prev[0] == LEFT else CS.rightBlinkerStalk
+      keep = prev[0] if own else None
+    if keep is not None:
+      other = CS.rightBlinkerStalk if keep == LEFT else CS.leftBlinkerStalk
+      if (lane_change_state != LaneChangeState.laneChangeStarting or _direction_side(lane_change_direction) != keep or
+          lane_blocked not in ("", "stalk") or other or cancelled or self.mode < MODE_LANE or self._opposite(CS, keep)):
+        keep = None
+    self.adrv_lane_side = keep
+    return keep
 
   def _opposite(self, CS, side) -> str:
     """'opposite_lamp' while the other side's lamp is on, '' otherwise."""

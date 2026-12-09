@@ -445,6 +445,12 @@ enum KovaTurnSignal {
   none @0;
   left @1;
   right @2;
+  # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the driver's turn signal on that side (the one-touch hold
+  # or its lane change) with labs steering.driver_blinker_adrv_hold on: controlsd lights that side and marks it the driver's
+  # (CarControl.kovaTurnSignalHold), the car holds it by the camera ADRV_0x1ea instead of SPAS where the panda flag is set.
+  # KOVA kova_adrvhold2_1209: 운전자 깜빡이(원터치 유지·그 차선 변경)를 0x1EA 로 — 실험실 스위치 켬일 때만.
+  leftHold @3;
+  rightHold @4;
 }
 
 # KOVA lane line camera at the navigation outermost-lane block (steering.lane_camera_nav_edge, modelV2.meta)

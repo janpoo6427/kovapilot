@@ -176,7 +176,8 @@ have been off TAP_BLOCK_LAMPS_OFF_S (at most TAP_BLOCK_MAX_S from the last press
 begins. The driver's nudge changes lanes as before meanwhile (decision 3 A). During a lane change before crossing a cancel
 press the other way cancels it and steers back as steering the other way does ('opposite_stalk', decision 2 A); the same
 way the lane change goes on (its turn signal ends, the block follows). With decision 1 (one_touch_tap_off: no switch yet,
-off on the car) a one-touch the same way during a hold is a cancel press too; off, it holds anew as before. Without
+off on the car; kova_adrvhold2_1209: the labs switch steering.lane_change_one_touch_tap_off, off by default) a one-touch the
+same way during a hold is a cancel press too; off, it holds anew as before. Without
 openpilot's turn signal (cars without the SPAS turn signal, the automatic turn signal off or 1 in a lane change, no session
 flag), the stalk value unknown or hazards nothing changes.
 KOVA: 콤마 깜빡이 중 레버 = 취소 누름(기다림 취소, 램프가 꺼질 때까지 자동 시작·새 원터치 유지 차단, 핸들 밀기는 허용),
@@ -383,6 +384,9 @@ OPPOSITE_STEER_TIME = 0.5  # s
 # times); the stock one-touch flashes 7 times, 5.2 s from the first flash (carState 5.64-5.70 s).
 # KOVA: 원터치(레버가 0.5초 안에 돌아옴)로 자동 차선 변경을 기다리면 우리 방향지시등으로 이어 켜 기다림을 이어 감(최대 20초, 기본 끔).
 ONE_TOUCH_HOLD_KEY = "steering.lane_change_one_touch_hold"
+# KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ①A '추천대로'): labs '원터치 다시 누르면 끄기' (decision 1 of
+# kova_blinkcancel_1209, off by default; only with the one-touch hold on). KOVA kova_adrvhold2_1209: ① 실험실 스위치(기본 끔).
+ONE_TOUCH_TAP_OFF_KEY = "steering.lane_change_one_touch_tap_off"
 ONE_TOUCH_STALK_S = 0.5  # s: the driver's stalk back within this is a one-touch
 ONE_TOUCH_STALK_FRAMES = round(ONE_TOUCH_STALK_S / DT_MDL)
 ONE_TOUCH_HOLD_MAX_S = 20.0  # s from the one-touch press (decision 3 B)
@@ -520,6 +524,28 @@ def read_one_touch_hold(params) -> int:
     return value if type(value) is int and value in (0, 1) else 0
   except Exception:
     return 0
+
+
+def read_one_touch_tap_off(params) -> int:
+  """KOVA kova_adrvhold2_1209: the saved steering.lane_change_one_touch_tap_off (0 off, 1 on). Never raises: 0 then."""
+  try:
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[ONE_TOUCH_TAP_OFF_KEY]
+    return value if type(value) is int and value in (0, 1) else 0
+  except Exception:
+    return 0
+
+
+def running_one_touch_tap_off(params, CP) -> bool:
+  """KOVA kova_adrvhold2_1209: the switch runs on this car by the one judgement of the definition (the labs switch, the one-touch
+  hold 1, the blind-spot monitor and turn signal output), as KovaLink shows it. Never raises: off then."""
+  try:
+    from openpilot.kovapilot.config.kova_params import bundled_setting
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    from openpilot.kovapilot.config.setting_conditions import car_effective
+    return car_effective(bundled_setting(ONE_TOUCH_TAP_OFF_KEY), kova_values(params), CP, params) == 1
+  except Exception:
+    return False
 
 
 def running_one_touch_hold(params, CP) -> bool:
@@ -1303,7 +1329,14 @@ class AutoLaneChange:
     # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the cancel press (update_tap); decision 1
     # has no switch yet (a new KovaParams key fails the old setting list tests, RESULT decision 1): off on the car
     # KOVA: 취소 누름 칸. ① 은 스위치 없음(옛 설정 목록 시험) → 차에서는 늘 끔.
-    self.tap_off_on = one_touch_tap_off == 1
+    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ①A '추천대로'): decision 1 now follows the labs switch
+    # steering.lane_change_one_touch_tap_off (read every second with the hold); one_touch_tap_off still fixes it.
+    # KOVA kova_adrvhold2_1209: ① 은 이제 실험실 스위치를 따름(1초마다), 고정값은 그대로 시험·재생용.
+    self.tap_off_fixed = one_touch_tap_off
+    if one_touch_tap_off is not None:
+      self.tap_off_on = one_touch_tap_off == 1
+    else:
+      self.tap_off_on = running_one_touch_tap_off(params, CP) if params is not None else False
     self.tap_frames: int | None = None  # model frames since the last cancel press while its block holds (None: no block)
     self.tap_lamps_off = 0  # model frames in a row with both lamps of carState off during the block
     self.tap_now = False  # a cancel press started this model frame
@@ -1320,6 +1353,8 @@ class AutoLaneChange:
       self.setting = read_lane_change_mode(self.params)
       if self.hold_fixed is None:  # kova_lcfix_1206: steering.lane_change_one_touch_hold applies at once
         self.hold_on = running_one_touch_hold(self.params, self.hold_cp)
+      if self.tap_off_fixed is None:  # KOVA kova_adrvhold2_1209: the labs switch ① applies at once. KOVA: ① 스위치 1초마다
+        self.tap_off_on = running_one_touch_tap_off(self.params, self.hold_cp)
     if lane_change_off:  # a change applies outside a lane change
       self.mode = self.setting
       self.enabled = self.supported and self.mode == MODE_AUTO

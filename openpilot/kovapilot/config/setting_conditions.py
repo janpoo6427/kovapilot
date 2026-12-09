@@ -55,6 +55,9 @@ class CarFacts:
   # KOVA kova_ldwvib_1209 (janpoo 12/09 07:29·08:08 '1. A 2. 30 3. A'): laneDepartureHaptic (engagement.lane_departure_haptic).
   # KOVA kova_ldwvib_1209: 차선 이탈 진동 차 조건.
   lane_departure_haptic: bool | None = None
+  # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): adrvBlinkerHold (steering.driver_blinker_adrv_hold).
+  # KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 차 조건.
+  adrv_blinker_hold: bool | None = None
 
 
 def _guarded(predicate, cp) -> bool | None:
@@ -103,6 +106,14 @@ def lane_departure_haptic_capable(cp) -> bool:
   return lane_departure_haptic_available(cp)  # card apply_lane_departure_haptic
 
 
+# KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the car takes the driver's turn signal hold by the camera
+# ADRV_0x1ea (a car whose turn signal openpilot lights with Hyundai CAN FD angle steering and camera SCC, card apply_adrv_blinker_hold).
+# KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 지원 차 — 판단은 이 한 곳.
+def adrv_blinker_hold_capable(cp) -> bool:
+  from openpilot.kovapilot.vehicle.auto_blinker import adrv_blinker_hold_supported
+  return adrv_blinker_hold_supported(cp)  # card apply_adrv_blinker_hold
+
+
 def openpilot_auto_engage_capable(cp) -> bool:
   """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
   kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
@@ -133,7 +144,8 @@ def car_facts(cp) -> CarFacts:
                   blind_spot=_guarded(blind_spot_monitor, cp), blinker=_guarded(blinker_output, cp),
                   radar=_guarded(radar_tracks, cp),
                   hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
-                  lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp))  # KOVA kova_ldwvib_1209
+                  lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp),  # KOVA kova_ldwvib_1209
+                  adrv_blinker_hold=_guarded(adrv_blinker_hold_capable, cp))  # KOVA kova_adrvhold2_1209
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -187,6 +199,7 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     "handsOffClearCapable": fact("hands_off_clear"),
     "autoCruiseCapable": fact("auto_cruise"),
     "laneDepartureHaptic": fact("lane_departure_haptic"),  # KOVA kova_ldwvib_1209. KOVA: 차선 이탈 진동 지원 차
+    "adrvBlinkerHold": fact("adrv_blinker_hold"),  # KOVA kova_adrvhold2_1209. KOVA: 운전자 깜빡이 0x1EA 유지 지원 차
     # KOVA kova_paramstree2_1208: stockLfaGreenCapable (kova_lfagreen3_1208) retired with its setting. KOVA: LFA 켜기 차 조건 은퇴.
   }
 

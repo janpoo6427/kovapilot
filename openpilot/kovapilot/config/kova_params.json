@@ -149,6 +149,12 @@
       "title": {"ko": "차선 이탈 진동 지원(현대·기아 CAN FD 각도 조향)", "en": "Lane departure vibration support (Hyundai/Kia CAN FD angle steering)"},
       "guide": {"ko": "카메라 계기판 신호(0x162)로 핸들 진동을 낼 수 있는 차", "en": "a car whose camera cluster frame (0x162) can shake the steering wheel"},
       "unsupportedReason": {"ko": "핸들 진동을 낼 수 없는 차(현대·기아 CAN FD 각도 조향 + 카메라 0x162 차만)", "en": "the steering wheel cannot be vibrated on this car (Hyundai/Kia CAN FD angle steering with the camera frame 0x162 only)"}
+    },
+    {
+      "id": "adrvBlinkerHold",
+      "title": {"ko": "운전자 깜빡이 0x1EA 유지 지원(현대·기아 CAN FD 각도 조향)", "en": "Driver turn signal hold by 0x1EA support (Hyundai/Kia CAN FD angle steering)"},
+      "guide": {"ko": "카메라 신호(0x1EA)로 방향지시등 유지를 알릴 수 있는 차", "en": "a car whose camera frame (0x1EA) can tell the turn signal hold"},
+      "unsupportedReason": {"ko": "방향지시등 유지를 0x1EA 로 알릴 수 없는 차(현대·기아 CAN FD 각도 조향·카메라 SCC·주차 보조 SPAS 신호 차만)", "en": "the turn signal hold cannot be told by 0x1EA on this car (Hyundai/Kia CAN FD angle steering with camera SCC and the parking assist SPAS frames only)"}
     }
   ],
   "settings": [
@@ -761,6 +767,63 @@
       "access": "readWrite",
       "risk": "behavior",
       "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "steering.lane_change_one_touch_tap_off",
+      "statusTitle": {"ko": "원터치 다시 누르면 끄기", "en": "One-touch again ends it"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
+      "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
+        {"setting": "steering.lane_change_one_touch_hold", "equals": 1, "title": {"ko": "차선 변경 시도 대기시 원터치 방향지시등 유지 '켬'", "en": "Keep a one-touch turn signal on while a lane change waits 'On'"}},
+        {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
+        {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}}
+      ],
+      "groupId": "labs",
+      "order": 102,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "원터치 다시 누르면 방향지시등 끄기", "en": "A one-touch again turns the turn signal off"},
+      "description": {
+        "ko": "원터치 방향지시등 유지 중 같은 쪽으로 레버를 다시 살짝 누르면(원터치) 유지를 끝내고 다시 켜지 않습니다: openpilot 방향지시등이 꺼지고 그 차선 변경 기다림이 취소되며, 차가 그 누름으로 깜빡이는 동안(약 5초, 양쪽 램프가 1초 꺼질 때까지·최대 7초) 자동 차선 변경을 하지 않습니다(그쪽으로 핸들을 밀면 차선 변경). 예: 켜면 60 km/h 에서 오른쪽 유지 중 오른쪽을 살짝 누르면 우리 방향지시등 끝·기다림 취소, 차가 5초쯤 더 깜빡이고 끝, 그동안 자동 차선 변경 없음. 끄면 지금처럼 놓은 뒤 그때부터 20초 다시 유지합니다. 실험실 기능과 원터치 유지를 켰을 때만 고를 수 있습니다. 바로 적용됩니다(1초 안).",
+        "en": "While a one-touch turn signal is kept on, a one-touch of the stalk the same way again ends the hold and it does not come back: openpilot's turn signal goes off, that lane change wait is cancelled and no automatic lane change starts while the car flashes from that press (about 5 s, until both lamps are off for 1 s, 7 s at most; a nudge that way still changes lanes). Example: on, holding right at 60 km/h, a short push right ends our turn signal and the wait, the car flashes about 5 s more and no automatic lane change starts meanwhile. Off: as before, it holds anew for 20 s from the release. Only with Labs features and the one-touch hold on. Applies at once (within 1 s)."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "steering.driver_blinker_adrv_hold",
+      "statusTitle": {"ko": "운전자 깜빡이 0x1EA 유지", "en": "Driver turn signal hold by 0x1EA"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.navigation.nav_blinker"],
+      "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
+        {"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}},
+        {"condition": "adrvBlinkerHold", "title": {"ko": "운전자 깜빡이 0x1EA 유지 지원", "en": "Driver turn signal hold by 0x1EA support"}}
+      ],
+      "groupId": "labs",
+      "order": 103,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "운전자 깜빡이 유지를 0x1EA로", "en": "Hold the driver's turn signal by 0x1EA"},
+      "description": {
+        "ko": "시험 판입니다. 켜면 운전자가 켠 방향지시등을 openpilot이 이어 켜는 동안(원터치 유지로 차선 변경을 기다리는 동안과 그 차선 변경이 끝날 때까지) SPAS 대신 카메라 신호 0x1EA 의 '방향지시등 유지' 비트로 차에 알립니다(판다가 넘기는 카메라 장에 그 비트만 더하고, 카메라 값은 그대로 둡니다). 내비 회전·진출입 램프 방향지시등은 지금처럼 SPAS 로 켭니다. 레버를 건드리면 그 순간 끝납니다. 예: 60 km/h 에서 원터치로 차선 변경을 기다리는 동안 차가 7번(약 5초)을 넘겨 깜빡이는지, 그 차선 변경이 끝날 때 램프가 멈추는지 보는 시험입니다. 차가 이 비트를 따르는지는 아직 확인 안 됐습니다(따르지 않으면 원터치 유지 동안 순정 7번 뒤 램프가 꺼질 수 있음) — 끄면 지금과 같습니다. 판다 펌웨어가 바뀐 판에서만 동작하고, 실험실 기능과 자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'을 켰을 때, 현대·기아 CAN FD 각도 조향(카메라 SCC·주차 보조 SPAS 신호) 차에서만 고를 수 있습니다. 켜기는 다음 시동부터, 끄기는 바로 적용됩니다.",
+        "en": "A trial. When on, while openpilot keeps a turn signal the driver turned on (the one-touch hold while a lane change waits and that lane change until it ends), the car is told by the 'turn signal hold' bits of the camera frame 0x1EA instead of SPAS (panda adds only those bits to the camera frame it forwards, the camera values stay). The navigation turn and ramp turn signal stays SPAS as before. Touching the stalk ends it at once. Example: at 60 km/h, whether the car flashes past its 7 (about 5 s) while a one-touch lane change waits, and whether the lamp stops when that lane change ends. Whether the car follows this bit is not confirmed yet (if not, the lamp may go off after the stock 7 flashes during the one-touch hold); off is as before. Works only with the panda firmware of this version; can be chosen only with Labs features and the automatic turn signal 'Navigation turns, ramps and lane changes' on, on Hyundai/Kia CAN FD angle steering cars (camera SCC, parking assist SPAS frames). Turning it on applies from the next start, turning it off at once."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "restart",
       "savePolicy": "anytime",
       "availability": "available"
     },

@@ -138,8 +138,12 @@ class Controls:
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
     # KOVA steering.auto_blinker: the turn signal openpilot lights (kovapilot/navigation/nav_blinker.py), only from a live modeld
     if self.sm.alive['modelV2']:
-      CC.kovaLeftTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.left
-      CC.kovaRightTurnSignal = model_v2.meta.kovaTurnSignal == log.KovaTurnSignal.right
+      # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): leftHold / rightHold light that side too and mark it the
+      # driver's (kovaTurnSignalHold: the car holds it by ADRV_0x1ea). KOVA kova_adrvhold2_1209: 유지 값도 그 쪽·운전자 것 표시.
+      kova_turn_signal = model_v2.meta.kovaTurnSignal
+      CC.kovaLeftTurnSignal = kova_turn_signal in (log.KovaTurnSignal.left, log.KovaTurnSignal.leftHold)
+      CC.kovaRightTurnSignal = kova_turn_signal in (log.KovaTurnSignal.right, log.KovaTurnSignal.rightHold)
+      CC.kovaTurnSignalHold = kova_turn_signal in (log.KovaTurnSignal.leftHold, log.KovaTurnSignal.rightHold)
 
     if not CC.latActive:
       self.LaC.reset()
