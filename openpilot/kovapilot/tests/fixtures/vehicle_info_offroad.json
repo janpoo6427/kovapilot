@@ -197,6 +197,16 @@
       }
     },
     {
+      "id": "labs.steer_stock_info",
+      "name": "조향 중 순정 정보 늘 켬",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 조향 중 순정 정보 늘 켬 지원",
+      "guide": {
+        "ko": "'조향 중 순정 정보 늘 켬': 이 차는 지원 안 함(순정 카메라 길 정보를 판다가 넘기지 않는 차(현대·기아 CAN FD 각도 조향 + 이 시동의 openpilot 종방향 차만))",
+        "en": "'Keep stock camera info while steering': not supported on this car (panda does not pass the road info to the stock camera on this car (Hyundai/Kia CAN FD angle steering with openpilot longitudinal in this start only))"
+      }
+    },
+    {
       "id": "power.auto_power_off_minutes",
       "name": "자동 전원 끄기",
       "state": "supported",

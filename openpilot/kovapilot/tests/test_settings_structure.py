@@ -41,6 +41,8 @@ KEY_TEXT = {
   # kova_ldwvib_1209: the lane departure vibration (its module and the gateway session key)
   "engagement.lane_departure_haptic": {"openpilot/kovapilot/gateway/apply_states.py",
                                        "openpilot/kovapilot/lateral/lane_departure_haptic.py"},
+  # kova_labinfo_1209: the keep stock camera info while steering (its module and the gateway session key)
+  "labs.steer_stock_info": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/vehicle/steer_stock_info.py"},
   "navigation.speed_camera_profile": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/navigation/camera_profile.py"},
   "navigation.road_speed_limit_lower": {"openpilot/kovapilot/config/kova_params.py"},  # KOVA kova_limitlower_1208: the new key
   "navigation.road_speed_limit_profile": {"openpilot/kovapilot/config/kova_params.py"},
@@ -98,7 +100,8 @@ class FakeParams(Backend):
 def test_t1_keys_are_unique_and_written_only_where_they_were():
   # kova_lfagreen3_1208: + steering.stock_lfa_green; kova_paramstree2_1208: - the stock MAIN/LFA sync, HDA road class and LFA green
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (25)
-  assert len(KEYS) == len(set(KEYS)) == 25
+  # kova_labinfo_1209: + labs.steer_stock_info (26)
+  assert len(KEYS) == len(set(KEYS)) == 26
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -150,6 +153,7 @@ def _readers():
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_steering
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.lateral.lane_departure_haptic import read_lane_departure_haptic  # kova_ldwvib_1209
+  from openpilot.kovapilot.vehicle.steer_stock_info import read_steer_stock_info  # kova_labinfo_1209
   from openpilot.kovapilot.vision.lane_camera import read_lane_camera_mode
 
   def store(params):
@@ -173,6 +177,7 @@ def _readers():
     "steering.always_on": stored(read_always_on_steering),
     "steering.stock_hands_off_clear": stored(read_stock_hands_off_clear),
     "engagement.lane_departure_haptic": stored(read_lane_departure_haptic),  # kova_ldwvib_1209
+    "labs.steer_stock_info": stored(read_steer_stock_info),  # kova_labinfo_1209: the saved value (the car runs it under labs)
     "steering.lane_centering": read_lane_centering,
     "steering.lane_centering_low": read_lane_centering_low,
     "steering.lane_change_mode": read_lane_change_mode,

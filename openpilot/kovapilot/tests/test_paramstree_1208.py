@@ -65,7 +65,8 @@ TREE = {
               ("display.onroad_brightness_fixed", 110, None, None)],
   "power": [("power.auto_power_off_minutes", 100, None, None)],
   "software": [("software.auto_update", 100, None, None)],
-  "labs": [("labs.enabled", 100, None, None), ("cruise.accelerator_sync_stock_shadow", 101, None, "labs.enabled")],
+  "labs": [("labs.enabled", 100, None, None), ("cruise.accelerator_sync_stock_shadow", 101, None, "labs.enabled"),
+           ("labs.steer_stock_info", 102, None, "labs.enabled")],  # kova_labinfo_1209: new setting
 }
 # f562984aa kova_params.json, sha256 of json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 LFA_SHA256 = {
@@ -92,7 +93,8 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   # kova_paramstree2_1208: 27 with the LFA work (dc467b891 + steering.stock_lfa_green), 24 without the stock MAIN/LFA sync, HDA
   # road class and LFA green (retired, B). KOVA: LFA 일 새 설정 하나 더해 27, 맞추기·일반도로·LFA 켜기 은퇴로 24.
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (25). KOVA kova_ldwvib_1209: 차선 이탈 진동 새 설정 하나 더해 25.
-  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 25
+  # kova_labinfo_1209: + labs.steer_stock_info (26). KOVA kova_labinfo_1209: 조향 중 순정 정보 늘 켬 새 설정 하나 더해 26.
+  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 26
   # the new parents: the lane change speed under the lane change 1 or 2 (its conditions as before), the one-touch hold under the
   # automatic turn signal 2 (no value condition any more), the diagnostics under the labs switch (then its two conditions)
   speed = BY_KEY["cruise.lane_change_speed"]["dependencies"]
