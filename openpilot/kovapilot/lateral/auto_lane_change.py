@@ -166,6 +166,22 @@ off and no new turn signal comes from it; sooner (nav_blinker ONE_TOUCH_LAMP_S) 
 that lamp is the driver's as without the hold, the wait going on as before until it is off. A held stalk, a lamp without the
 driver's stalk (the navigation turn signal), hazards, the setting off and cars that cannot light it are as before.
 
+The cancel press (kova_blinkcancel_1209, janpoo 2026-12-09 19:52 'SPAS 깜빡이 취소 로직', 23:24 decisions 1 A, 2 A, 3 A;
+plan kova_retap2_1209): the driver's stalk (either side, a one-touch or held) while openpilot's turn signal is lit or within
+its tail (nav_blinker: the navigation turn signal, the lane change turn signal or the one-touch hold; comma_lamp of the
+driver view), or while the block of an earlier one holds, cancels it: openpilot's turn signal ends and does not come back
+for that (as before), the wait of that turn signal is cancelled as braking cancels it (cancelled), and until both lamps
+have been off TAP_BLOCK_LAMPS_OFF_S (at most TAP_BLOCK_MAX_S from the last press) no automatic lane change starts
+('tap_cancel', whatever side the car lights from the press: the stock one-touch flashes about 5.2 s) and no one-touch hold
+begins. The driver's nudge changes lanes as before meanwhile (decision 3 A). During a lane change before crossing a cancel
+press the other way cancels it and steers back as steering the other way does ('opposite_stalk', decision 2 A); the same
+way the lane change goes on (its turn signal ends, the block follows). With decision 1 (one_touch_tap_off: no switch yet,
+off on the car) a one-touch the same way during a hold is a cancel press too; off, it holds anew as before. Without
+openpilot's turn signal (cars without the SPAS turn signal, the automatic turn signal off or 1 in a lane change, no session
+flag), the stalk value unknown or hazards nothing changes.
+KOVA: 콤마 깜빡이 중 레버 = 취소 누름(기다림 취소, 램프가 꺼질 때까지 자동 시작·새 원터치 유지 차단, 핸들 밀기는 허용),
+선 넘기 전 반대쪽 = 반대 핸들처럼 취소. ① 은 스위치 없이 늘 끔.
+
 A radar object blocks the nudge exactly as a blind-spot warning does in stock openpilot (DesireHelper stays in
 preLaneChange, selfdrived shows the stock laneChangeBlocked alert through modelV2.meta.kovaLaneChangeBlocked) on every car
 whose radar is used. An object standing still (RADAR_STATIONARY_SPEED: guard rails, tunnel walls, parked cars) blocks only
@@ -230,7 +246,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
 from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import is_scc_track, without_scc_points
-from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_session_output, nav_edge, nav_lane
+from openpilot.kovapilot.navigation.nav_blinker import comma_lamp, nav_blinker_session_output, nav_edge, nav_lane
 
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 MODE_OFF, MODE_NUDGE, MODE_AUTO = 0, 1, 2
@@ -371,6 +387,15 @@ ONE_TOUCH_STALK_S = 0.5  # s: the driver's stalk back within this is a one-touch
 ONE_TOUCH_STALK_FRAMES = round(ONE_TOUCH_STALK_S / DT_MDL)
 ONE_TOUCH_HOLD_MAX_S = 20.0  # s from the one-touch press (decision 3 B)
 ONE_TOUCH_HOLD_MAX_FRAMES = round(ONE_TOUCH_HOLD_MAX_S / DT_MDL)
+
+# KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the block after a cancel press (module
+# docstring) ends once both lamps have been off this long, or this long after the last cancel press. Received rlogs
+# (kova_retap2_1209): the stock flashes the car lights from a press last about 5.2 s (carState 5.64-5.70 s).
+# KOVA: 취소 누름 차단은 양쪽 램프 1초 꺼짐 또는 마지막 누름부터 7초에 끝남(차가 켜는 순정 7번 약 5.2초).
+TAP_BLOCK_LAMPS_OFF_S = 1.0
+TAP_BLOCK_MAX_S = 7.0
+TAP_BLOCK_LAMPS_OFF_FRAMES = round(TAP_BLOCK_LAMPS_OFF_S / DT_MDL)
+TAP_BLOCK_MAX_FRAMES = round(TAP_BLOCK_MAX_S / DT_MDL)
 
 # kova_lcfix_1203 (janpoo 12/03 09:27, curve A): before the car crosses, in a curve, a curvature toward the centre of the
 # target lane is added to the model's, only where the model steers less that way than pure pursuit to the target lane
@@ -1167,9 +1192,12 @@ def lane_change_assist(model, direction, v_ego: float, model_curvature: float) -
 class AutoLaneChange:
   """State for DesireHelper. update() once per model frame before DesireHelper.update()."""
 
-  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None, one_touch_hold: int | None = None):
+  def __init__(self, CP, params=None, enabled: bool | None = None, mode: int | None = None, one_touch_hold: int | None = None,
+               one_touch_tap_off: int | None = None):
     # mode fixes the setting (tests, replays); enabled is the old on / off: on = MODE_AUTO, off = MODE_NUDGE
     # one_touch_hold fixes steering.lane_change_one_touch_hold as it runs (tests, replays: 1 on, 0 off)
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): one_touch_tap_off fixes decision 1 (tests, replays: 1 on)
+    # KOVA: ① 고정값(시험·재생만, 차에서는 스위치 없이 늘 끔).
     if mode is None and enabled is not None:
       mode = MODE_AUTO if enabled else MODE_NUDGE
     self.params = params
@@ -1272,6 +1300,15 @@ class AutoLaneChange:
     self.hold_frames = 0  # model frames since its one-touch was pressed
     self.hold_end = ""  # why the last hold ended (replays, tests)
     self.hold_ended = False  # it ended this model frame: no automatic start in that frame
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the cancel press (update_tap); decision 1
+    # has no switch yet (a new KovaParams key fails the old setting list tests, RESULT decision 1): off on the car
+    # KOVA: 취소 누름 칸. ① 은 스위치 없음(옛 설정 목록 시험) → 차에서는 늘 끔.
+    self.tap_off_on = one_touch_tap_off == 1
+    self.tap_frames: int | None = None  # model frames since the last cancel press while its block holds (None: no block)
+    self.tap_lamps_off = 0  # model frames in a row with both lamps of carState off during the block
+    self.tap_now = False  # a cancel press started this model frame
+    self.tap_side = -1  # its side: 0 left, 1 right
+    self.tap_end = ""  # why the last block ended (replays, tests)
 
   # ---- inputs
   def poll_setting(self, lane_change_off: bool) -> None:
@@ -1341,6 +1378,12 @@ class AutoLaneChange:
       if CS.brakePressed or self.opposite_steer(direction):
         self.cancelled = True
       self.watch_blinker_crossing(model)
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): a cancel press cancels this turn signal's
+    # wait as braking does; before the one-touch hold counts the stalk (update_tap reads the frame before)
+    # KOVA: 취소 누름 = 이 깜빡이 기다림 취소(브레이크와 같은 칸), 원터치 유지가 레버를 세기 전에 봄.
+    self.update_tap(CS, sm["carState"])
+    if self.tap_now and one_blinker:
+      self.cancelled = True
     self.update_one_touch_hold(CS, lane_change_state, direction)  # kova_lcfix_1206
     hold = round(DRIVER_PUSH_HOLD_TIME / DT_MDL)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
@@ -1396,6 +1439,36 @@ class AutoLaneChange:
       self.blinker_crossed = False
     self.blinker_prev_offset = offset
 
+  # ---- KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the cancel press (module docstring)
+  # KOVA: 취소 누름 알아채기·차단 끝내기.
+  def update_tap(self, CS, car_state) -> None:
+    """A press of the driver's stalk (either side, a one-touch or held: on this model frame, not on the one before) while
+    openpilot's turn signal is lit or within its tail (nav_blinker.comma_lamp of the driver view CS), or while the block of
+    an earlier one holds, is a cancel press (tap_now, tap_side); with decision 1 off the same side during a one-touch hold is
+    not (a one-touch holds anew, as before). The block ends once both lamps of carState (car_state, openpilot's lamp
+    included) have been off TAP_BLOCK_LAMPS_OFF_S, or TAP_BLOCK_MAX_S after the last cancel press. stalk_frames is still
+    the frame before here (update_one_touch_hold counts it after)."""
+    self.tap_now = False
+    if self.tap_frames is not None:
+      self.tap_frames += 1
+      lamps = bool(getattr(car_state, "leftBlinker", False)) or bool(getattr(car_state, "rightBlinker", False))
+      self.tap_lamps_off = 0 if lamps else self.tap_lamps_off + 1
+      if self.tap_lamps_off >= TAP_BLOCK_LAMPS_OFF_FRAMES or self.tap_frames >= TAP_BLOCK_MAX_FRAMES:
+        self.tap_end = "lamps_off" if self.tap_lamps_off >= TAP_BLOCK_LAMPS_OFF_FRAMES else "time"
+        self.tap_frames = None
+    if not bool(getattr(CS, "blinkerStalkFresh", False)):
+      return
+    lamp = comma_lamp(CS)
+    for side, name in ((0, "leftBlinkerStalk"), (1, "rightBlinkerStalk")):
+      if not bool(getattr(CS, name, False)) or self.stalk_frames[side] > 0:
+        continue  # not pressed, or pressed before this frame
+      if lamp is None and self.tap_frames is None:
+        continue  # no turn signal of openpilot and no block: the driver's turn signal, as before
+      if self.hold_dir != LaneChangeDirection.none and side == _side(self.hold_dir) and not self.tap_off_on:
+        continue  # decision 1 off: the same side during a one-touch hold holds anew, as before
+      self.tap_now, self.tap_side = True, side
+      self.tap_frames, self.tap_lamps_off, self.tap_end = 0, 0, ""
+
   # ---- kova_lcfix_1206: the one-touch turn signal kept on while the start waits (module docstring)
   def update_one_touch_hold(self, CS, lane_change_state, direction) -> None:
     """Counts the driver's stalk, ends a hold that no longer holds and starts one on a one-touch towards a waiting
@@ -1424,8 +1497,11 @@ class AutoLaneChange:
   def hold_may_start(self, CS, lane_change_state, direction, tapped) -> bool:
     """A one-touch towards tapped may keep its turn signal on: the hold runs here, the automatic lane change waits that way
     with this signal (not cancelled, used, crossed or returning), engaged with the MAIN on, in Drive."""
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): no new hold while the block of a cancel
+    # press holds (drive 12/08 08:33:05: a second press made a new hold)
+    # KOVA: 취소 누름 차단 동안 새 원터치 유지 0.
     return (self.hold_on and self.enabled and self.blinker_output and self.engaged and self.main_on and
-            lane_change_state == LaneChangeState.preLaneChange and direction == tapped and
+            lane_change_state == LaneChangeState.preLaneChange and direction == tapped and self.tap_frames is None and
             not (self.cancelled or self.used or self.blinker_crossed or self.returning) and _in_drive(CS))
 
   def hold_stop_reason(self, CS, lane_change_state, direction, fresh, stalks) -> str:
@@ -1564,6 +1640,11 @@ class AutoLaneChange:
       # by hand while waiting here) starts no automatic lane change; the nudge does not come here
       # KOVA: 켜진 채 그 깜빡이로 옆 차로에 넘어갔으면(손 포함) 그 깜빡이로는 자동 시작 차단, 밀어서는 그대로.
       return "used"
+    if self.tap_frames is not None:
+      # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): no automatic start after a cancel
+      # press until the lamps are off (TAP_BLOCK_*), whatever side the car lights from it; the nudge does not come here
+      # KOVA: 취소 누름 뒤 램프가 꺼질 때까지(최대 7초) 어느 쪽이든 자동 시작 차단, 핸들 밀기는 여기 안 옴(허용).
+      return "tap_cancel"
     if self.cancelled:
       return "cancelled"
     if self.hold_ended:
@@ -1622,6 +1703,11 @@ class AutoLaneChange:
         return "brake"
     if self.opposite_steer_held():
       return "opposite_steer"
+    if self.tap_now and self.tap_side != _side(self.active_dir):
+      # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): a cancel press the other way before
+      # crossing cancels and steers back as steering the other way does (the same window); the same way goes on
+      # KOVA: 선 넘기 전 반대쪽 취소 누름 = 반대 핸들처럼 취소·원래 차로, 같은 쪽은 계속.
+      return "opposite_stalk"
     for report in self.reports(direction):
       if report.source == BlindSpotSource.name and not report.available:
         if self.active_auto:

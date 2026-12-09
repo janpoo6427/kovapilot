@@ -50,6 +50,13 @@ AutoLaneChange (the wait goes on). Once the hold ends without a lane change its 
 after a lane change); within ONE_TOUCH_LAMP_S of the hold's start the stock one-touch may still flash, and that lamp is the
 driver's again, as without the hold (replay 000007db 16:36:39: a one-frame crossing sign ended a hold at 4.95 s and the
 masked stock lamp ended a wait the code before went on with to a lane change at 5.7 s).
+
+The cancel press (kova_blinkcancel_1209, janpoo 2026-12-09 19:52 and 23:24 decisions 1 A, 2 A, 3 A): while openpilot
+lights a turn signal or within its tail (mask_side) driver_blinkers() also says which side (comma_lamp of the view, the
+lamps as before), and AutoLaneChange takes the driver's stalk then as a cancel press (auto_lane_change.py: the wait of that
+turn signal is cancelled and no automatic lane change or one-touch hold starts until the lamps are off; the other way during
+a lane change before crossing cancels it). The turn signal itself stops for the stalk as before.
+KOVA: 콤마 깜빡이를 켠 동안·꼬리에 운전자 눈의 carState 에 그 쪽을 실어 줌(취소 누름은 auto_lane_change.py 가 판단).
 """
 import math
 from dataclasses import dataclass
@@ -218,15 +225,25 @@ def _signal(side) -> int:
 
 
 class _DriverBlinkerState:
-  """carState with the lamp openpilot lights taken out (attribute access forwards to carState)."""
+  """carState with the lamp openpilot lights taken out (attribute access forwards to carState). kova_blinkcancel_1209:
+  kova_comma_lamp is the side of openpilot's lamp, lit now or within its tail (None: none)."""
 
-  def __init__(self, CS, left: bool, right: bool):
+  def __init__(self, CS, left: bool, right: bool, comma_lamp: str | None = None):
     self._cs = CS
     self.leftBlinker = left
     self.rightBlinker = right
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the side of openpilot's lamp for AutoLaneChange
+    # KOVA: 콤마 램프 쪽(켠 동안·꼬리)을 자동 차선 변경에 알려 줌.
+    self.kova_comma_lamp = comma_lamp
 
   def __getattr__(self, name):
     return getattr(self._cs, name)
+
+
+def comma_lamp(CS) -> str | None:
+  """KOVA kova_blinkcancel_1209: LEFT / RIGHT while the view NavBlinker.driver_blinkers() gave says openpilot's lamp is lit on
+  that side or within its tail (MASK_TAIL_S); None for carState itself (openpilot lights nothing) and anything else."""
+  return CS.kova_comma_lamp if isinstance(CS, _DriverBlinkerState) else None
 
 
 class NavBlinker:
@@ -282,19 +299,22 @@ class NavBlinker:
 
   def driver_blinkers(self, CS):
     """carState with openpilot's lamp taken out; carState itself when openpilot lights nothing. kova_lcfix_1206: the lamp of
-    a one-touch hold (hold_dir) stays the driver's."""
+    a one-touch hold (hold_dir) stays the driver's. kova_blinkcancel_1209: while openpilot's lamp is lit or in its tail the
+    view also says which side (comma_lamp), the lamps as before."""
     side = self.mask_side
     if side is None:
       return CS
+    # KOVA kova_blinkcancel_1209 (janpoo 12/09 19:52 취소 로직, 23:24 ①A·②A·③A): the lamps given back to the driver as before, with the side of openpilot's lamp
+    # KOVA: 운전자 램프로 돌려줄 때도 램프 값은 그대로, 콤마 램프 쪽만 더 실음.
     if _direction_side(self.hold_dir()) == side:
-      return CS
+      return _DriverBlinkerState(CS, bool(CS.leftBlinker), bool(CS.rightBlinker), side)
     stalk = CS.leftBlinkerStalk if side == LEFT else CS.rightBlinkerStalk
     if stalk or self.driver_took:
       self.driver_took = True
-      return CS
+      return _DriverBlinkerState(CS, bool(CS.leftBlinker), bool(CS.rightBlinker), side)
     left = bool(CS.leftBlinker) and side != LEFT
     right = bool(CS.rightBlinker) and side != RIGHT
-    return _DriverBlinkerState(CS, left, right)
+    return _DriverBlinkerState(CS, left, right, side)
 
   # ---- one model frame
   def update(self, sm, now_ns: int, lane_change_state, lane_change_direction) -> int:
