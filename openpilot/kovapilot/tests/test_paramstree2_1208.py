@@ -167,8 +167,9 @@ def test_3_the_hands_off_warning_removal_is_last_at_140():
 # ---- ④ (B) the stock LFA green: no switch, on where the car takes it; nothing of it left in the gateway ---------------------
 def test_4_no_session_key_document_row_or_vehicle_feature_for_them():
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (the lane departure vibration flag, chosen once per start)
+  # kova_adrvhold2_1209: + steering.driver_blinker_adrv_hold (the 0x1EA turn signal hold flag, chosen once per start)
   assert apply_states.SESSION_KEYS == ("steering.always_on", "steering.stock_hands_off_clear", "steering.auto_blinker",
-                                      "engagement.lane_departure_haptic")
+                                      "engagement.lane_departure_haptic", "steering.driver_blinker_adrv_hold")
   flags = apply_states._session_flags(_cp(alternativeExperience=ALWAYS))
   assert set(flags.takes) == set(flags.flag) == set(apply_states.SESSION_KEYS)
   assert not hasattr(flags, "keep_camera_hda_road")

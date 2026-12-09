@@ -187,6 +187,26 @@
       }
     },
     {
+      "id": "steering.lane_change_one_touch_tap_off",
+      "name": "원터치 다시 누르면 방향지시등 끄기",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 후측방 경고(BSM) 지원, 방향지시등 켜기 지원",
+      "guide": {
+        "ko": "'원터치 다시 누르면 방향지시등 끄기': 이 차는 지원 안 함(후측방 경고(BSM) 없음, openpilot이 방향지시등을 켤 수 없는 차)",
+        "en": "'A one-touch again turns the turn signal off': not supported on this car (no blind-spot monitor, openpilot cannot turn on the turn signal on this car)"
+      }
+    },
+    {
+      "id": "steering.driver_blinker_adrv_hold",
+      "name": "운전자 깜빡이 유지를 0x1EA로",
+      "state": "unsupported",
+      "reason": "이 차에 없음: 운전자 깜빡이 0x1EA 유지 지원",
+      "guide": {
+        "ko": "'운전자 깜빡이 유지를 0x1EA로': 이 차는 지원 안 함(방향지시등 유지를 0x1EA 로 알릴 수 없는 차(현대·기아 CAN FD 각도 조향·카메라 SCC·주차 보조 SPAS 신호 차만))",
+        "en": "'Hold the driver's turn signal by 0x1EA': not supported on this car (the turn signal hold cannot be told by 0x1EA on this car (Hyundai/Kia CAN FD angle steering with camera SCC and the parking assist SPAS frames only))"
+      }
+    },
+    {
       "id": "power.auto_power_off_minutes",
       "name": "자동 전원 끄기",
       "state": "supported",

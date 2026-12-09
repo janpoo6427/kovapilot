@@ -34,6 +34,9 @@ KEY_TEXT = {
   "steering.lane_change_mode": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/navigation_status.py",
                                 "openpilot/kovapilot/lateral/auto_lane_change.py"},
   "steering.lane_change_one_touch_hold": {"openpilot/kovapilot/lateral/auto_lane_change.py"},
+  # kova_adrvhold2_1209: the two labs switches (their modules and the gateway session key)
+  "steering.lane_change_one_touch_tap_off": {"openpilot/kovapilot/lateral/auto_lane_change.py"},
+  "steering.driver_blinker_adrv_hold": {"openpilot/kovapilot/gateway/apply_states.py", "openpilot/kovapilot/navigation/nav_blinker.py"},
   "steering.auto_blinker": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py",
                             "openpilot/kovapilot/navigation/nav_blinker.py"},
   "engagement.auto_cruise": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py"},
@@ -97,7 +100,8 @@ class FakeParams(Backend):
 def test_t1_keys_are_unique_and_written_only_where_they_were():
   # kova_lfagreen3_1208: + steering.stock_lfa_green; kova_paramstree2_1208: - the stock MAIN/LFA sync, HDA road class and LFA green
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (25); kova_frontcell_1209: - steering.lane_camera_nav_edge (24)
-  assert len(KEYS) == len(set(KEYS)) == 24
+  # kova_adrvhold2_1209: + steering.lane_change_one_touch_tap_off and steering.driver_blinker_adrv_hold (26)
+  assert len(KEYS) == len(set(KEYS)) == 26
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -146,6 +150,8 @@ def _readers():
   from openpilot.kovapilot.lateral.lane_centering import read_low_setting as read_lane_centering_low
   from openpilot.kovapilot.longitudinal.lane_change_speed import read_lane_change_speed
   from openpilot.kovapilot.navigation.nav_blinker import read_auto_blinker
+  from openpilot.kovapilot.lateral.auto_lane_change import read_one_touch_tap_off  # kova_adrvhold2_1209
+  from openpilot.kovapilot.navigation.nav_blinker import read_driver_blinker_adrv_hold  # kova_adrvhold2_1209
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_steering
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.lateral.lane_departure_haptic import read_lane_departure_haptic  # kova_ldwvib_1209
@@ -175,6 +181,8 @@ def _readers():
     "steering.lane_centering_low": read_lane_centering_low,
     "steering.lane_change_mode": read_lane_change_mode,
     "steering.lane_change_one_touch_hold": read_one_touch_hold,
+    "steering.lane_change_one_touch_tap_off": read_one_touch_tap_off,  # kova_adrvhold2_1209
+    "steering.driver_blinker_adrv_hold": read_driver_blinker_adrv_hold,  # kova_adrvhold2_1209
     "steering.auto_blinker": read_auto_blinker,
     "engagement.auto_cruise": read_auto_cruise,
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),
@@ -283,7 +291,9 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
   values = {s["key"]: s["defaultValue"] for s in SETTINGS} | {"navigation.road_speed_limit_lower": 1,
                                                               "steering.lane_change_mode": 2,
                                                               # kova_paramstree_1208: the parent of the one-touch hold, the labs switch
-                                                              "steering.auto_blinker": 2, "labs.enabled": 1}
+                                                              "steering.auto_blinker": 2, "labs.enabled": 1,
+                                                              # kova_adrvhold2_1209: the parent value of the labs one-touch switch
+                                                              "steering.lane_change_one_touch_hold": 1}
   shown = sc.evaluate(SETTINGS, values, _all_met(), CATALOG["conditions"])
   assert {key for key, item in shown.items() if item["visibility"] != sc.SHOWN} == set()
   for setting in SETTINGS:
