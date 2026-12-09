@@ -46,20 +46,46 @@ def thread_ids() -> list[int]:
 class OnroadScheduling:
   """Priority of the UI for onroad / offroad on comma hardware (kova_cpu50impl_1202)."""
 
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): after a start the renderer stays FIFO 53 until the model is up, at most modeld BIG_MODEL_TIMEOUT
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 시동 뒤 모델이 올라올 때까지 화면 FIFO 53 유지, 길어야 이만큼(modeld 큰 모델 시간 초과와 같음)
+  STARTING_MAX_S = 60.0
+
   def __init__(self, realtime: bool):
     self.realtime = realtime
     self.onroad: bool | None = None
     self.next_sweep = 0.0
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): when this start was seen while the renderer still is FIFO 53, else None
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 화면을 아직 FIFO 53 으로 두는 동안 이번 시동을 본 때, 아니면 None
+    self.started_at: float | None = None
 
-  def update(self, onroad: bool, now: float) -> None:
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): starting = no modelV2 since this start yet; the default False lowers at the start as before
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): starting = 이번 시동 뒤 modelV2 를 아직 못 받음, 기본값 False 는 지금처럼 시동 때 바로 내림
+  def update(self, onroad: bool, now: float, starting: bool = False) -> None:
     if not self.realtime:
       return
     if onroad == self.onroad:
+      # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): lowered once, when the model is up or STARTING_MAX_S passed, not raised again this drive
+      # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 모델이 오거나 60 s 가 지나면 그때 한 번 내림, 이번 주행 동안 다시 안 올림
+      if onroad and self.started_at is not None:
+        if starting and now - self.started_at < self.STARTING_MAX_S:
+          return
+        self.started_at = None
+        self._apply(onroad, now)
+        return
       if onroad and now >= self.next_sweep:
         self.next_sweep = now + SWEEP_S
         self._set_nice(ONROAD_NICE)
       return
     self.onroad = onroad
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): a start before the model is up changes nothing yet (the renderer FIFO 53, like offroad)
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 모델이 올라오기 전 시동은 아직 아무것도 안 바꿈(화면 FIFO 53, 오프로드와 같음)
+    self.started_at = now if onroad and starting else None
+    if self.started_at is None:
+      self._apply(onroad, now)
+
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): the calls and values the start and the stop made before, unchanged
+  # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 시동·끔 때 하던 호출·값 그대로
+  def _apply(self, onroad: bool, now: float) -> None:
     self.next_sweep = now + SWEEP_S
     try:
       if onroad:
@@ -104,7 +130,9 @@ def main():
   for should_render, frame_time, cpu_time in gui_app.render():
     extra_start = time.monotonic()
     ui_state.update()
-    scheduling.update(ui_state.started, extra_start)
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): no modelV2 since this start yet: the renderer stays FIFO 53 (at most 60 s)
+    # KOVA kova_uistart_1209 (janpoo 12/09 17:17 '1. A'): 이번 시동 뒤 modelV2 가 아직 없으면 화면 FIFO 53 그대로(최대 60 s)
+    scheduling.update(ui_state.started, extra_start, starting=not ui_state.received_since_started("modelV2"))
 
     if should_render:
       # reaffine after power save offlines our core
