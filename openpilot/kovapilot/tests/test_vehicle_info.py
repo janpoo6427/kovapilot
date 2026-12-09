@@ -322,7 +322,7 @@ def test_no_car_params_features_unknown_and_models_unknown_onroad():
   assert body["selectedVehicleName"] is None and body["vehicleSource"] == "unknown"
   states = {f["id"]: f["state"] for f in body["supportedFeatures"]}
   # kova_settingsfix_1204: the lane camera needs the blind-spot monitor (the lane change itself is shown on every car)
-  assert states["steering.lane_camera_nav_edge"] == "unknown" and states[NATIVE_KEY] == "unknown"
+  assert states["steering.lane_change_one_touch_hold"] == "unknown" and states[NATIVE_KEY] == "unknown"  # kova_frontcell_1209
   # settings that need nothing from the car stay supported
   assert states["display.onroad_brightness_mode"] == "supported"
   assert body["models"]["running"] == "unknown" and body["models"]["modelV2Fresh"] is False
@@ -358,11 +358,7 @@ def test_unsupported_feature_has_reason():
   features = {f["id"]: f for f in body["supportedFeatures"]}
   # kova_settingsfix_1204 (decision 3 A): the lane change works without a blind-spot monitor (off, nudge); only its
   # 'Automatic' needs one, which the guide says. The lane camera needs it as a whole.
-  assert features["steering.lane_camera_nav_edge"] == {
-    "id": "steering.lane_camera_nav_edge", "name": "차선 카메라로 내비 끝 차로 확인", "state": "unsupported",
-    "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
-    "guide": {"ko": "'차선 카메라로 내비 끝 차로 확인': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
-              "en": "'Lane camera check for the navigation outermost lane': not supported on this car (no blind-spot monitor)"}}
+  # kova_frontcell_1209: the lane camera feature (retired) is gone; the one-touch hold keeps the same unsupported row below
   assert features["steering.lane_change_mode"] == {
     "id": "steering.lane_change_mode", "name": "차선 변경", "state": "supported", "reason": None,
     "guide": {"ko": "'차선 변경'의 '자동': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",

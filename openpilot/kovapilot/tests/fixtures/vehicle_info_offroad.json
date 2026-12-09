@@ -42,16 +42,6 @@
       }
     },
     {
-      "id": "steering.lane_camera_nav_edge",
-      "name": "차선 카메라로 내비 끝 차로 확인",
-      "state": "unsupported",
-      "reason": "이 차에 없음: 후측방 경고(BSM) 지원",
-      "guide": {
-        "ko": "'차선 카메라로 내비 끝 차로 확인': 이 차는 지원 안 함(후측방 경고(BSM) 없음)",
-        "en": "'Lane camera check for the navigation outermost lane': not supported on this car (no blind-spot monitor)"
-      }
-    },
-    {
       "id": "steering.lane_change_one_touch_hold",
       "name": "차선 변경 시도 대기시 원터치 방향지시등 유지",
       "state": "unsupported",

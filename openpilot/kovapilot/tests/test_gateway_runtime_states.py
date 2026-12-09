@@ -85,8 +85,8 @@ def test_off_is_off():
     assert link_activity(items[key]) == "꺼짐", key
   # a dependency this car does not have wins over off (the lane camera needs the blind spot monitor; kova_settingsfix_1204:
   # the lane change itself is shown on every car and only its 'Automatic' needs it)
-  assert items["steering.lane_camera_nav_edge"]["dependencies"][0]["state"] == "unsupported"
-  assert link_activity(items["steering.lane_camera_nav_edge"]) == "미지원"
+  assert items["steering.lane_change_one_touch_hold"]["dependencies"][0]["state"] == "unsupported"  # kova_frontcell_1209
+  assert link_activity(items["steering.lane_change_one_touch_hold"]) == "미지원"  # kova_frontcell_1209: BSM first, as the camera
   assert [option["value"] for option in items["steering.lane_change_mode"]["hiddenOptions"]] == [2]
 
 

@@ -37,6 +37,11 @@ STOCK_HDA_ROAD_RETIRED_KEY = "steering.stock_hda_road_override"
 # the car takes it (CAN FD angle steering), as with it saved on; a saved value is not read and is dropped at the next write.
 # KOVA kova_paramstree2_1208: 은퇴 — 콤마 조향 중 순정 LFA 켜기는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
 STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
+# KOVA kova_frontcell_1209 (janpoo 12/09 14:01 '차로의 차량 존재 여부를 더하자·차선 카메라 제거'): retired - the lane line camera (process
+# kovalaned, kova_laneguardfix_1203) is removed and the navigation outermost lane always blocks the automatic start; a saved
+# value (the janpoo comma has 2) is not read and is dropped at the next write, the settings import skips it.
+# KOVA kova_frontcell_1209: 은퇴 — 차선 카메라 뺌, 저장값(장푸님 차 2)은 안 읽고 다음 쓰기에서 지움.
+LANE_CAMERA_RETIRED_KEY = "steering.lane_camera_nav_edge"
 # kova_limitsync_1203 (janpoo 12/03 20:18): the road speed limit sync (card). KOVA kova_limitlower_1208 (janpoo 12/08 20:11:50,
 # 20:16:59 '1. A 2. A'): now 0 off / 1 on = lower only under a new key; the old key (0 off, 1 raise only, 2 raise and lower)
 # moves to it (RENAMED_KEYS: 2 on, 1 and 0 off).
@@ -76,6 +81,7 @@ RENAMED_KEYS = {
 # KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
                           STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
+                          LANE_CAMERA_RETIRED_KEY,  # KOVA kova_frontcell_1209
                           *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting

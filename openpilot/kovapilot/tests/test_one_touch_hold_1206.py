@@ -422,7 +422,7 @@ def test_the_setting_definition_and_the_one_judgement():
   assert "optionRequires" not in setting
   assert sc.parent_of(setting) == "steering.auto_blinker"
   keys = [s["key"] for s in catalog["settings"]]
-  assert keys.index(KEY) == keys.index("steering.lane_camera_nav_edge") + 1
+  assert keys.index(KEY) == keys.index("steering.lane_change_mode") + 1  # kova_frontcell_1209: the lane camera between is gone
   # the KovaLink row is off at the off value and active at 1
   row = {**setting, "availability": "available", "applyStatus": "available", "applyState": "applied",
          "dependencies": [{**d, "state": "met"} for d in setting["dependencies"]]}

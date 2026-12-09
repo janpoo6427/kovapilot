@@ -28,12 +28,12 @@ from openpilot.kovapilot.lateral.lane_centering import LaneCentering
 from openpilot.kovapilot.navigation import nav_blinker as nb
 from openpilot.kovapilot.navigation.nav_blinker import NavBlinker
 from openpilot.kovapilot.tests.test_one_touch_hold_1206 import capnp_cp
-from openpilot.kovapilot.vision import lane_camera as lcam
 
 CP = capnp_cp()  # IONIQ 9 like: the blind-spot monitor and turn signal output (the one-touch hold can run)
-LCM, AB, CAM, HOLD = alc.LANE_CHANGE_MODE_KEY, nb.AUTO_BLINKER_KEY, lcam.LANE_CAMERA_KEY, alc.ONE_TOUCH_HOLD_KEY
+# kova_frontcell_1209: CAM is the retired lane camera key, still saved on the janpoo comma (ignored when read)
+LCM, AB, CAM, HOLD = alc.LANE_CHANGE_MODE_KEY, nb.AUTO_BLINKER_KEY, "steering.lane_camera_nav_edge", alc.ONE_TOUCH_HOLD_KEY
 LCN, LOW = lc.LANE_CENTERING_KEY, lc.LOW_KEY
-SIX = (LCN, LOW, LCM, CAM, HOLD, AB)
+SIX = (LCN, LOW, LCM, HOLD, AB)  # kova_frontcell_1209: five now (the lane camera reader removed)
 JANGPOO = {LCM: 2, AB: 2, CAM: 2, HOLD: 0, LCN: 1, LOW: 1}  # the janpoo comma 12/07 (kova_lc2lane_1207 RESULT)
 ALL_ON = {LCM: 2, AB: 2, CAM: 2, HOLD: 1, LCN: 1, LOW: 1}
 ALL_OFF = {LCM: 1, AB: 0, CAM: 0, HOLD: 0, LCN: 0, LOW: 0}
@@ -68,7 +68,6 @@ READERS = {  # the reader as modeld calls it: (now, the old way)
   "lane_centering.read_low_setting": (lc.read_low_setting, lambda p: old_read(p, LOW, _is((0, 1)), lc.LOW_DEFAULT)),
   "auto_lane_change.read_lane_change_mode": (alc.read_lane_change_mode,
                                              lambda p: old_read(p, LCM, _is((alc.MODE_OFF, alc.MODE_NUDGE, alc.MODE_AUTO)), alc.MODE_DEFAULT)),
-  "lane_camera.read_lane_camera_mode": (lcam.read_lane_camera_mode, lambda p: old_read(p, CAM, _is(lcam.MODES), lcam.MODE_DEFAULT)),
   "auto_lane_change.running_one_touch_hold": (lambda p: alc.running_one_touch_hold(p, CP), old_hold),
   "nav_blinker.read_auto_blinker": (nb.read_auto_blinker, lambda p: old_read(p, AB, _is((nb.MODE_OFF, nb.MODE_TURN, nb.MODE_LANE)), nb.MODE_DEFAULT)),
 }
@@ -114,7 +113,7 @@ def saved_states():
     ("string value", lambda p: put_state(p, {**JANGPOO, LCM: "2"})),
     ("float value", lambda p: put_state(p, {**JANGPOO, AB: 2.0})),
     ("bool value", lambda p: put_state(p, {**JANGPOO, LCN: True})),
-    ("out of range", lambda p: put_state(p, {**JANGPOO, CAM: 3})),
+    ("out of range", lambda p: put_state(p, {**JANGPOO, AB: 3})),  # kova_frontcell_1209: CAM retired
     ("no file again", lambda p: p.remove(KOVA_PARAMS_KEY)),
   ]
   return states
@@ -138,7 +137,7 @@ def frame(a, n, c):
 
 
 def seen(a, n, c):
-  return a.setting, a.mode, a.lane_camera_mode, a.hold_on, n.mode, c.setting, c.low
+  return a.setting, a.mode, a.hold_on, n.mode, c.setting, c.low  # kova_frontcell_1209: - a.lane_camera_mode
 
 
 # ---- 1 the same values ---------------------------------------------------------------------------------------------
@@ -158,7 +157,7 @@ def test_the_six_readers_give_the_old_values_for_every_saved_state(params):
   # the states reach the default and other values of every reader (the comparison is not of defaults only)
   assert results == {
     "lane_centering.read_setting": {0, 1}, "lane_centering.read_low_setting": {0, 1},
-    "auto_lane_change.read_lane_change_mode": {0, 1, 2}, "lane_camera.read_lane_camera_mode": {0, 1, 2},
+    "auto_lane_change.read_lane_change_mode": {0, 1, 2},  # kova_frontcell_1209: - lane_camera.read_lane_camera_mode
     "auto_lane_change.running_one_touch_hold": {False, True}, "nav_blinker.read_auto_blinker": {0, 1, 2}}
 
 
@@ -192,7 +191,7 @@ def test_the_catalog_is_loaded_once_for_the_three_features_over_100_s(params, tm
   monkeypatch.setattr(kova_params_cache, "KovaParamsStore", lambda backend: stores.append(1) or real_store(backend))
   put_state(params, ALL_ON)
   a, n, c = features(params)
-  assert seen(a, n, c) == (2, 2, 2, True, 2, 1, 1)
+  assert seen(a, n, c) == (2, 2, True, 2, 1, 1)  # kova_frontcell_1209: - the lane camera mode
   for _ in range(2000):  # 100 s of model frames: 100 read frames of six reads
     frame(a, n, c)
   assert (len(stores), len(loads)) == (1, 2)  # the store's catalog and bundled_setting's
@@ -201,14 +200,14 @@ def test_the_catalog_is_loaded_once_for_the_three_features_over_100_s(params, tm
   for _ in range(2000):
     frame(a, n, c)
   assert (len(stores), len(loads)) == (2, 4)
-  assert seen(a, n, c) == (2, 2, 2, True, 2, 1, 1)
+  assert seen(a, n, c) == (2, 2, True, 2, 1, 1)  # kova_frontcell_1209: - the lane camera mode
 
 
 # ---- 3 a change at the next read frame -----------------------------------------------------------------------------------
 def test_a_saved_change_applies_at_the_next_read_frame_of_all_three(params):
   put_state(params, ALL_ON)
   a, n, c = features(params)
-  on, off = (2, 2, 2, True, 2, 1, 1), (1, 1, 0, False, 0, 0, 0)
+  on, off = (2, 2, True, 2, 1, 1), (1, 1, False, 0, 0, 0)  # kova_frontcell_1209: - the lane camera mode
   for _ in range(30):  # read at frame 20
     frame(a, n, c)
   assert seen(a, n, c) == on
@@ -233,7 +232,7 @@ def test_the_read_frames_stay_every_20_model_frames(params, monkeypatch):
   a, n, c = features(params)
   calls = {}
   now = [0]
-  for module, name in ((lc, "read_setting"), (lc, "read_low_setting"), (alc, "read_lane_change_mode"), (alc, "read_lane_camera_mode"),
+  for module, name in ((lc, "read_setting"), (lc, "read_low_setting"), (alc, "read_lane_change_mode"),  # kova_frontcell_1209: - camera
                        (alc, "running_one_touch_hold"), (nb, "read_auto_blinker")):
     real = getattr(module, name)
     calls[name] = []
@@ -263,7 +262,7 @@ def test_the_six_reads_of_a_frame_decode_the_saved_values_once_when_they_changed
   assert len(gets) == 1
   for _, old in READERS.values():  # the old way: one decode per read
     old(params)
-  assert len(gets) == 1 + 6
+  assert len(gets) == 1 + 5  # kova_frontcell_1209: five readers (the lane camera removed)
 
 
 # ---- (f) reads from threads while the values are saved -----------------------------------------------------------------

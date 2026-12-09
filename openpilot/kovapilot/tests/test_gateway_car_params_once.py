@@ -131,7 +131,7 @@ def test_a_new_start_reads_the_new_car_params(parses):
       items = None
       for _ in range(count):
         items = await _get(client)
-      lane_change = items["steering.lane_camera_nav_edge"]["dependencies"]  # kova_settingsfix_1204: BSM is its first
+      lane_change = items["steering.lane_change_one_touch_hold"]["dependencies"]  # kova_frontcell_1209: BSM is its first too
       seen.append((items["cruise.openpilot_longitudinal"]["applyState"], vehicle.reads, lane_change))
 
     await documents(3)

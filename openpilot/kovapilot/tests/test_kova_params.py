@@ -85,7 +85,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     # New keys: the speed bump profile starts from the saved camera profile it used to follow.
     "navigation.speed_bump_profile": 2, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
     "navigation.road_speed_limit_lower": 0,  # kova_limitsync_1203, default off
-    "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
+    # kova_frontcell_1209: steering.lane_camera_nav_edge (kova_laneguardfix_1203) retired (the lane line camera removed)
     "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
     "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
     # kova_paramstree_1208: the road speed limit profile retired (not kept), the labs switch new (default 0)
@@ -152,7 +152,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       "power.auto_power_off_minutes": 1440,
       "navigation.speed_bump_profile": 0, "cruise.nav_turn_slowdown": 0, "cruise.lane_change_speed": 1,
       "navigation.road_speed_limit_lower": 0,
-      "steering.lane_camera_nav_edge": 0,  # kova_laneguardfix_1203: new key, default 0 (off)
+      # kova_frontcell_1209: steering.lane_camera_nav_edge (kova_laneguardfix_1203) retired (the lane line camera removed)
       "steering.lane_centering_low": 1,  # kova_lclowflag_1205: new key, default 1 (on)
       "steering.lane_change_one_touch_hold": 0,  # kova_lcfix_1206: new key, default 0 (off)
       "labs.enabled": 0,  # kova_paramstree_1208: new key, default 0 (off); the road speed limit profile retired
@@ -305,7 +305,7 @@ def test_janpoo_comma_settings_need_no_write():
   # kova_paramstree_1208 added labs.enabled (0) and retired navigation.road_speed_limit_profile: the saved 0 is dropped in the
   # same one write
   new_keys = {"steering.lane_centering", "display.onroad_screen_mode", "navigation.road_speed_limit_lower",
-              "steering.lane_camera_nav_edge", "steering.lane_centering_low", "steering.lane_change_one_touch_hold",
+              "steering.lane_centering_low", "steering.lane_change_one_touch_hold",  # kova_frontcell_1209: - lane camera
               "labs.enabled",  # kova_paramstree2_1208 (B): steering.stock_lfa_green (kova_lfagreen3_1208) retired
               "engagement.lane_departure_haptic"}  # kova_ldwvib_1209: new key (0)
   # kova_paramstree2_1208: the stock MAIN/LFA sync and HDA road class retired too (always on): their saved values go in that write
@@ -316,7 +316,7 @@ def test_janpoo_comma_settings_need_no_write():
   assert len(backend.put_calls) == 1
   kept = {key: value for key, value in values.items() if key not in retired}
   assert backend.value["values"] == {**kept, "steering.lane_centering": 0, "display.onroad_screen_mode": 0,
-                                    "navigation.road_speed_limit_lower": 0, "steering.lane_camera_nav_edge": 0,
+                                    "navigation.road_speed_limit_lower": 0,  # kova_frontcell_1209: - lane camera
                                     "steering.lane_centering_low": 1, "steering.lane_change_one_touch_hold": 0,
                                     "labs.enabled": 0,
                                     "engagement.lane_departure_haptic": 0}  # kova_ldwvib_1209: new key (0)

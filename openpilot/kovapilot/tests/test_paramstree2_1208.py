@@ -185,7 +185,7 @@ def test_5_the_steering_tree():
   rows = sorted((s for s in CATALOG["settings"] if s["groupId"] == "steering"), key=lambda s: s["order"])
   assert [(s["key"], s["order"], sc.parent_of(s)) for s in rows] == [
     ("steering.lane_centering", 100, None), ("steering.lane_centering_low", 101, None),
-    ("steering.lane_change_mode", 110, None), ("steering.lane_camera_nav_edge", 111, "steering.lane_change_mode"),
+    ("steering.lane_change_mode", 110, None),  # kova_frontcell_1209: - steering.lane_camera_nav_edge 111 (retired)
     ("cruise.lane_change_speed", 112, "steering.lane_change_mode"), ("steering.auto_blinker", 120, None),
     ("steering.lane_change_one_touch_hold", 121, "steering.auto_blinker"), ("steering.stock_hands_off_clear", 140, None)]
   for group in {s["groupId"] for s in CATALOG["settings"]}:

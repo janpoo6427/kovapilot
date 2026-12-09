@@ -300,8 +300,8 @@ def test_wiring():
   meta = log.ModelDataV2.new_message().meta
   assert meta.kovaLaneChangeBlocked is False
   src = open(importlib.util.find_spec("openpilot.selfdrive.modeld.modeld").origin).read()
-  # kovaNavigation: steering.auto_blinker; kovaLaneLine: steering.lane_camera_nav_edge (kova_laneguardfix_1203)
-  assert "\"lateralDelay\", \"selfdriveState\", \"radarTracks\", \"kovaNavigation\", \"kovaLaneLine\"]" in src
+  # kovaNavigation: steering.auto_blinker; kova_frontcell_1209: kovaLaneLine no longer (the lane line camera removed)
+  assert "\"lateralDelay\", \"selfdriveState\", \"radarTracks\", \"kovaNavigation\"]" in src
   assert "kovaTurnSignal = NB.update(sm, now_ns, DH.lane_change_state, DH.lane_change_direction)" in src
   assert "kovaLaneChangeBlocked = ALC.lane_change_blocked(DH.lane_change_state, DH.lane_change_direction)" in src
   src = open(importlib.util.find_spec("openpilot.selfdrive.selfdrived.selfdrived").origin).read()

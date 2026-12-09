@@ -116,12 +116,12 @@ def test_a_setting_missing_from_the_file_keeps_its_value_and_same_values_count(t
 
 def test_a_value_whose_conditions_do_not_hold_is_saved_and_the_car_runs_it_off(tmp_path):
   b = Params({"steering.lane_change_mode": 1})
-  path = share_file(tmp_path, {"steering.lane_camera_nav_edge": 2})
+  path = share_file(tmp_path, {"steering.lane_change_one_touch_hold": 1})  # kova_frontcell_1209: was the lane camera (retired)
   assert imp.main([str(path), "--apply"], params=b) == 0
   values = store(b).values()
-  assert values["steering.lane_camera_nav_edge"] == 2  # saved as it is (A: hiding never changes a value)
+  assert values["steering.lane_change_one_touch_hold"] == 1  # saved as it is (A: hiding never changes a value)
   conditions = dict.fromkeys((c["id"] for c in CATALOG["conditions"]), sc.MET)
-  judged = sc.evaluate(CATALOG["settings"], values, conditions, CATALOG["conditions"])["steering.lane_camera_nav_edge"]
+  judged = sc.evaluate(CATALOG["settings"], values, conditions, CATALOG["conditions"])["steering.lane_change_one_touch_hold"]
   assert judged["visibility"] == sc.CONDITION_HIDDEN and judged["effective"] == 0  # the lane change is not 'Automatic'
 
 

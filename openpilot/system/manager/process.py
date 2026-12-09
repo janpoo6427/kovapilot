@@ -5,7 +5,7 @@ import time
 import subprocess
 from collections.abc import Callable, ValuesView
 from abc import ABC, abstractmethod
-from multiprocessing import Process, get_context
+from multiprocessing import Process
 
 from setproctitle import setproctitle
 
@@ -149,16 +149,12 @@ class NativeProcess(ManagerProcess):
 
 
 class PythonProcess(ManagerProcess):
-  def __init__(self, name, module, should_run, enabled=True, spawn=False):
+  def __init__(self, name, module, should_run, enabled=True):
     self.name = name
     self.module = module
     self.should_run = should_run
     self.enabled = enabled
     self.launcher = launcher
-    # KOVA kova_laneguardfix_1203 (carrot process.py): spawn=True starts a fresh interpreter (multiprocessing 'spawn')
-    # instead of forking the running manager (carrot docs/xiaoge_onroad_startup.md: a fork start stalled the C3X
-    # manager). Only kovalaned uses it; every other process keeps the default.
-    self.process_factory = get_context('spawn').Process if spawn else Process
 
   def start(self) -> None:
     # In case we only tried a non blocking stop we need to stop it before restarting
@@ -169,7 +165,7 @@ class PythonProcess(ManagerProcess):
       return
 
     cloudlog.info(f"starting python {self.module}")
-    self.proc = self.process_factory(name=self.name, target=self.launcher, args=(self.module, self.name))
+    self.proc = Process(name=self.name, target=self.launcher, args=(self.module, self.name))
     self.proc.start()
     self.shutting_down = False
 

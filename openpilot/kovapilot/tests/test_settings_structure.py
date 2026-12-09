@@ -33,7 +33,6 @@ KEY_TEXT = {
   "steering.lane_centering_low": {"openpilot/kovapilot/lateral/lane_centering.py"},
   "steering.lane_change_mode": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/navigation_status.py",
                                 "openpilot/kovapilot/lateral/auto_lane_change.py"},
-  "steering.lane_camera_nav_edge": {"openpilot/kovapilot/vision/lane_camera.py"},
   "steering.lane_change_one_touch_hold": {"openpilot/kovapilot/lateral/auto_lane_change.py"},
   "steering.auto_blinker": {"openpilot/kovapilot/config/kova_params.py", "openpilot/kovapilot/gateway/apply_states.py",
                             "openpilot/kovapilot/navigation/nav_blinker.py"},
@@ -97,8 +96,8 @@ class FakeParams(Backend):
 # ---- T1 one key once ---------------------------------------------------------------------------------------------
 def test_t1_keys_are_unique_and_written_only_where_they_were():
   # kova_lfagreen3_1208: + steering.stock_lfa_green; kova_paramstree2_1208: - the stock MAIN/LFA sync, HDA road class and LFA green
-  # kova_ldwvib_1209: + engagement.lane_departure_haptic (25)
-  assert len(KEYS) == len(set(KEYS)) == 25
+  # kova_ldwvib_1209: + engagement.lane_departure_haptic (25); kova_frontcell_1209: - steering.lane_camera_nav_edge (24)
+  assert len(KEYS) == len(set(KEYS)) == 24
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -150,7 +149,6 @@ def _readers():
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_steering
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.lateral.lane_departure_haptic import read_lane_departure_haptic  # kova_ldwvib_1209
-  from openpilot.kovapilot.vision.lane_camera import read_lane_camera_mode
 
   def store(params):
     from openpilot.kovapilot.config.kova_params import ParamsKovaParamsBackend
@@ -176,7 +174,6 @@ def _readers():
     "steering.lane_centering": read_lane_centering,
     "steering.lane_centering_low": read_lane_centering_low,
     "steering.lane_change_mode": read_lane_change_mode,
-    "steering.lane_camera_nav_edge": read_lane_camera_mode,
     "steering.lane_change_one_touch_hold": read_one_touch_hold,
     "steering.auto_blinker": read_auto_blinker,
     "engagement.auto_cruise": read_auto_cruise,
@@ -245,7 +242,7 @@ def test_t4_conditions_name_existing_things_and_parents_come_just_before():
   loop = deepcopy(CATALOG)
   # kova_paramstree_1208: the road speed limit profile is retired - the loop through another parent and its child
   parent = next(s for s in loop["settings"] if s["key"] == "steering.lane_change_mode")
-  parent.setdefault("dependencies", []).append({"setting": "steering.lane_camera_nav_edge", "equals": 1, "title": {"ko": "x", "en": "x"}})
+  parent.setdefault("dependencies", []).append({"setting": "cruise.lane_change_speed", "equals": 1, "title": {"ko": "x", "en": "x"}})
   with pytest.raises(KovaParamsValidationError, match="loop"):
     validate_catalog(loop)
   missing = deepcopy(CATALOG)
@@ -337,7 +334,7 @@ def test_t7_a_hidden_setting_runs_its_off_value_and_a_hidden_value_its_fallback(
       effective = sc.effective_values(CATALOG, trial, conditions)
       assert effective[setting["key"]] == setting["offValue"], (setting["key"], dependency)
   lane = sc.effective_values(CATALOG, {**values, "steering.lane_change_mode": 2}, {**_all_met(), "blindSpotMonitor": sc.UNSUPPORTED})
-  assert lane["steering.lane_change_mode"] == 1 and lane["steering.lane_camera_nav_edge"] == 0
+  assert lane["steering.lane_change_mode"] == 1 and lane["steering.lane_change_one_touch_hold"] == 0  # kova_frontcell_1209
   blinker = sc.effective_values(CATALOG, {**values, "steering.lane_change_mode": 0, "steering.auto_blinker": 2}, _all_met())
   assert blinker["steering.auto_blinker"] == 1
   # the car code gives the same for the ones it judges itself: no automatic lane change without the blind-spot monitor

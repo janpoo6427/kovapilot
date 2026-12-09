@@ -125,7 +125,7 @@ def cached_values(params: Any) -> CachedKovaValues:
 def kova_values(params: Any) -> dict[str, Any]:
   """KOVA kova_setlite_1207 (janpoo 12/07 07:05:21 'C'): what KovaParamsStore(ParamsKovaParamsBackend(params)).values()
   returns, through the one CachedKovaValues of this Params (cached_values). modeld reads six settings every second (the
-  readers of lane_centering, auto_lane_change, lane_camera and nav_blinker, all with modeld's one Params) and each read made
+  readers of lane_centering, auto_lane_change, lane_camera (removed by kova_frontcell_1209) and nav_blinker, all with modeld's one Params) and each read made
   a new store, which loads and checks the catalog twice (on the comma that frame took 36.7 ms besides the model, 12/07
   06:20:02). Now the catalog is loaded once (again when kova_params.json changed) and the saved values are decoded only
   when their bytes changed, so a saved change applies at the next read as before. params None (a new Params() at every
