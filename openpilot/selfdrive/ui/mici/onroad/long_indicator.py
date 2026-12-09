@@ -3,6 +3,9 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.kovapilot.config.longitudinal_personality import clamp_personality
 from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA
 from openpilot.selfdrive.ui.mici.onroad.status import status_fade
+# KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): lit bars to green
+# KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): 켜진 칸 초록 섞기
+from openpilot.selfdrive.ui.mici.onroad.status import lerp_color
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
@@ -28,6 +31,13 @@ def _bar_scale(i: int, levels: int) -> float:
 
 BAR_WIDTHS = {levels: tuple(round(BAR_SIZE[0] * _bar_scale(i, levels)) for i in range(levels)) for levels in (3, 4)}
 BAR_GREEN_WIDTHS = {levels: tuple(round(BAR_GREEN_SIZE[0] * _bar_scale(i, levels)) for i in range(levels)) for levels in (3, 4)}
+# KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): while cruise
+#  is on the lit bars are this green: the deep green of the lead car picture car_green.png (its most saturated opaque
+#  colour, also the steering wheel green)
+# KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): 크루즈가
+#  켜지면 켜진 칸을 이 초록으로: 앞차 그림 car_green.png 의 진한 초록(불투명 칸 가운데 가장 진한 색, 핸들 초록과 같음)
+BAR_WHITE = rl.Color(255, 255, 255, 255)
+BAR_CRUISE_GREEN = rl.Color(0, 255, 64, 255)
 
 
 class LongIndicator(Widget):
@@ -107,14 +117,35 @@ class LongIndicator(Widget):
     highlight = now - self._personality_changed_time < HIGHLIGHT_TIME
 
     count = personality + 1
+    # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): cruise
+    #  on = this indicator not in its disengaged look (engaged, or overridden by gas or steering torque), by the same
+    #  status weight as the dimming and the lead car, so the green fades in and out with them
+    # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): 크루즈
+    #  켬 = 이 그림이 꺼짐 모습이 아닐 때(켬, 악셀·핸들 힘 중), 흐림·앞차 아이콘과 같은 상태 무게라 초록도 같이 섞임
+    cruise = 1 - status_fade.weight(UIStatus.DISENGAGED)
     bars = zip(BAR_Y[levels], self._txt_distance[levels], self._distance_filters[:levels], strict=True)
     for i, (y, (white, green), (active_f, green_f)) in enumerate(bars):
       active = active_f.update(float(i < count))
       green_alpha = green_f.update(float(highlight and i == count - 1))
-      self._draw_centered(white, rect, y, (0.35 * (1 - active) + 0.9 * (active - green_alpha)) * alpha)
+      # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'):
+      #  the bar picture keeps its alpha, tinted green by its lit share while cruise is on (unlit bars stay the dim
+      #  white); the glow of a changed level is drawn on top of it as before
+      # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'):
+      #  막대 그림은 알파 그대로, 크루즈 켬이면 켜진 몫만큼 초록으로 물들임(꺼진 칸은 흐린 흰 그대로), 바뀐 칸 빛
+      #  그림은 지금처럼 그 위에
+      bar_alpha = (0.35 * (1 - active) + 0.9 * (active - green_alpha)) * alpha
+      bar_color = lerp_color(BAR_WHITE, BAR_CRUISE_GREEN, cruise * active)
+      bar_color.a = round(255 * bar_alpha)
+      self._draw_centered(white, rect, y, bar_color)
       self._draw_centered(green, rect, y, green_alpha * alpha)
 
+  # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): a colour
+  #  in place of the alpha draws the picture tinted with it (a distance bar, white or green), a number is the alpha of
+  #  the picture's own colour as before
+  # KOVA kova_gapgreen_1210 (janpoo 12/10 07:33 '크루즈가 active 상태일때는 콤마의 차간 거리의 막대를 초록색으로'): 알파
+  #  자리에 색을 주면 그 색으로 물들여 그림(간격 칸, 흰색·초록), 숫자면 지금처럼 그림 제 색의 알파
   @staticmethod
-  def _draw_centered(texture: rl.Texture, rect: rl.Rectangle, y: float, alpha: float) -> None:
+  def _draw_centered(texture: rl.Texture, rect: rl.Rectangle, y: float, alpha: float | rl.Color) -> None:
     pos = rl.Vector2(rect.x + (rect.width - texture.width) / 2, rect.y + y - texture.height / 2)
-    rl.draw_texture_ex(texture, pos, 0.0, 1.0, rl.Color(255, 255, 255, round(255 * alpha)))
+    color = alpha if isinstance(alpha, rl.Color) else rl.Color(255, 255, 255, round(255 * alpha))
+    rl.draw_texture_ex(texture, pos, 0.0, 1.0, color)
