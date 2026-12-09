@@ -50,13 +50,27 @@ This runtime owns the openpilot side, which must stay within that permission:
   KOVA kova_lfabtn_1208: 설정 끔 CAN FD 차 — 크루즈 켜짐은 항시 조향을 켜지 않고(크루즈 조향은 크루즈와 같이 꺼짐), LFA 버튼은 켬과
   같은 규칙으로 항시 조향을 켬(크루즈가 꺼져도 이어 감). 크루즈 조향 중 LFA = 조향만 꺼짐, 다음 LFA = 항시 조향 켬. 새 크루즈 켜짐은
   LFA 로 끈 조향을 다시 켬(끔에서도). 쉼·꺼짐·알림은 그대로.
+- KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A):
+  on a Hyundai/Kia CAN car with stock longitudinal (CarParams flag HYUNDAI_CAN_MAIN_STEER, vehicle/can_main_steer.py) the
+  cruise MAIN is the steering switch, also with the setting off: the MAIN turning on asks for always-on lateral like the LFA
+  button - at once after a driver MAIN press (also waiting in P or R or for an entry block to go), after our MAIN press (always-on
+  steering or the automatic cruise on) at the first accelerator press or release 20 s into Drive (decision 1 B, the CAN FD
+  automatic cruise first start, DriveStartWait), earlier with SET or the MAIN turned off and on by the driver - and the MAIN
+  turning off turns it off like the LFA button, with its small alert (decision 2 A). A cruise engagement arms it as before, so
+  the steering outlives the cruise ended by the brake or CANCEL; the gear, belt and door pauses are unchanged. The LFA (LDW)
+  button of a car that has it (HAS_LDA_BUTTON) works as on CAN FD, except the cars waiting for their signal in a log.
+  KOVA kova_canmain_1209: CAN 차 MAIN = 조향 스위치(설정 끔에도). 운전자 MAIN 켜짐 = 곧바로(P·R·진입 막힘이면 풀릴 때까지), 콤마 MAIN =
+  D 20초 뒤 첫 가속 페달 밟음/뗌(①B, 그 전 SET·MAIN 다시 = 곧바로), MAIN 꺼짐 = LFA 처럼 끔·작은 알림(②A). 크루즈로 켠 조향은 브레이크·
+  CANCEL 뒤에도 이어 감, 기어·벨트·문 쉼 그대로. LFA(LDW) 버튼 있는 차는 CAN FD 처럼(신호 확인 전 차 빼고).
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
 from openpilot.kovapilot.engagement.always_lateral import LateralInputs, LateralState, next_lateral_state
 from openpilot.kovapilot.engagement.driver_condition import DRIVER_CONDITION_EVENTS, STOPPED_GEARS, stopped
+from openpilot.kovapilot.engagement.pedal_resume import DriveStartWait  # KOVA kova_canmain_1209
 from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, always_on_lateral_lfa_only, lfa_button_engages
+from openpilot.kovapilot.vehicle.can_main_steer import can_lfa_button_engages, can_main_steer_enabled  # KOVA kova_canmain_1209
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 EventName = log.OnroadEvent.EventName
@@ -90,6 +104,11 @@ TX_BLOCKED_LIMIT = 5
 # intervals in a row. Panda refusing our steering frames (100 Hz) blocks about 10 in every interval.
 # KOVA: 000007b0에서 '막힘-사본'은 읽는 때가 어긋나 한 칸에 -6~+6으로 흔들렸다(+5·+6 옆엔 항상 -5·-6). 두 칸 잇따라 5 이상일 때만 본다.
 TX_BLOCKED_INTERVALS = 2
+# KOVA kova_canmain_1209: selfdrived steps this runtime once per carState (100 Hz); the CAN MAIN clock counts those steps
+STEP_NS = 10_000_000
+# KOVA kova_canmain_1209: a driver MAIN press (carState mainCruise) this soon before the cruise MAIN turned on turned it on
+# (the 12/08 Sorento drive 00000015: the MAIN followed the press in 0.03 to 0.06 s). KOVA: 운전자 MAIN 누름 뒤 1초 안 켜짐 = 운전자.
+MAIN_PRESS_WINDOW_NS = 1_000_000_000
 
 
 def steering_requested(ss) -> bool:
@@ -104,8 +123,12 @@ def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
 
 class AlwaysLateralRuntime:
   def __init__(self, CP):
-    self.available = always_on_lateral_enabled(CP)
-    self.lfa_button = self.available and lfa_button_engages(CP)
+    # KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A): a Hyundai/Kia CAN car with
+    # stock longitudinal (HYUNDAI_CAN_MAIN_STEER): the cruise MAIN is the steering switch, also with the setting off; the LFA (LDW)
+    # button where the car has it. KOVA kova_canmain_1209: CAN 차 MAIN = 조향 스위치(설정 끔에도), LFA(LDW) 버튼 있는 차는 LFA 도.
+    self.can_main = can_main_steer_enabled(CP)
+    self.available = always_on_lateral_enabled(CP) or self.can_main
+    self.lfa_button = self.available and (lfa_button_engages(CP) or can_lfa_button_engages(CP))
     # KOVA kova_lfabtn_1208: a cruise engagement arms always-on lateral only with the setting on (not the LFA-only car)
     # KOVA kova_lfabtn_1208: 크루즈 켜짐이 항시 조향을 켜는지 = 설정 켬(LFA 로만 켜는 차는 아님)
     self.cruise_arms = self.available and not always_on_lateral_lfa_only(CP)
@@ -119,6 +142,13 @@ class AlwaysLateralRuntime:
     self.active = False
     self.paused = False  # a gear change out of Drive, or the driver's belt or door while stopped
     self.driver_off = False  # the driver turned the steering off with the LFA button
+    # KOVA kova_canmain_1209: the cruise MAIN (carState.cruiseState.available) of the CAN MAIN switch. KOVA: CAN MAIN 상태
+    self.now_ns = 0  # steps * STEP_NS
+    self.main_prev: bool | None = None  # the MAIN in the last step (None before the first)
+    self.driver_main_ns: int | None = None  # the last driver MAIN press
+    self.main_pending: str | None = None  # "driver" or "comma": the MAIN turned on and asks for always-on lateral
+    self.drive_wait = DriveStartWait()
+    self.gas_prev = False
 
   @property
   def engaged(self) -> bool:
@@ -141,6 +171,33 @@ class AlwaysLateralRuntime:
     self.output_prev = steering_alone
     return rejected
 
+  def _can_main_step(self, CS) -> tuple[bool, bool]:
+    """KOVA kova_canmain_1209: (the MAIN asks for always-on lateral now, the MAIN turned off) in this step on a CAN car whose
+    cruise MAIN is the steering switch. A driver MAIN press within MAIN_PRESS_WINDOW_NS before the MAIN turns on asks at once and
+    until it is engaged; a MAIN that turns on without it (our MAIN press) asks at the first accelerator press or release after
+    the first 20 s in Drive (DriveStartWait, the CAN FD automatic cruise first start). A MAIN already on at the first step asks
+    nothing (SET, the LFA button or the MAIN turned off and on then). KOVA: 운전자 MAIN 은 곧바로, 콤마 MAIN 은 D 20초 뒤 첫 가속 페달."""
+    self.now_ns += STEP_NS
+    main_on = bool(CS.cruiseState.available)
+    if any(be.type == ButtonType.mainCruise and be.pressed for be in CS.buttonEvents):
+      self.driver_main_ns = self.now_ns
+    drive_wait = self.drive_wait.update(in_drive=CS.gearShifter == GearShifter.drive, now_ns=self.now_ns)
+    gas = bool(CS.gasPressed)
+    gas_moment = gas != self.gas_prev
+    self.gas_prev = gas
+    main_prev, self.main_prev = self.main_prev, main_on
+    if main_prev is None:
+      return False, False
+    if not main_on:
+      self.main_pending = None
+      return False, main_prev
+    if not main_prev:
+      driver = self.driver_main_ns is not None and self.now_ns - self.driver_main_ns <= MAIN_PRESS_WINDOW_NS
+      self.main_pending = "driver" if driver else "comma"
+    if self.main_pending == "driver":
+      return True, False
+    return self.main_pending == "comma" and not drive_wait and gas_moment, False
+
   def update(self, CS, sm, events, enabled: bool) -> None:
     """Call once per selfdrived step after the state machine; adds the alert events."""
     if not self.available:
@@ -149,6 +206,8 @@ class AlwaysLateralRuntime:
     lfa_pressed = self.lfa_button and any(be.type == ButtonType.lkas and be.pressed for be in CS.buttonEvents)
     cruise_engaged = enabled and not self.enabled_prev
     self.enabled_prev = enabled
+    # KOVA kova_canmain_1209: the CAN MAIN switch, every step (also while paused). KOVA: CAN MAIN 스위치
+    main_request, main_off = self._can_main_step(CS) if self.can_main else (False, False)
 
     dm = sm['driverMonitoringState']
     dm_terminal = not monitoring_is_disabled(sm) and (dm.lockout or dm.alertLevel == AlertLevel.three)
@@ -163,7 +222,8 @@ class AlwaysLateralRuntime:
     driver_condition = any(name in DRIVER_CONDITION_EVENTS for name in events.names)
     pause_only = not other_fault and (CS.gearShifter in GEAR_CHANGE_GEARS or (driver_condition and stopped(CS)))
     # paused: steering waits, resumes by itself
-    if self.engaged and pause_only and not lfa_pressed:
+    # KOVA kova_canmain_1209: the CAN MAIN off ends a pause too. KOVA: 쉬는 중에도 MAIN 꺼짐 = 끔
+    if self.engaged and pause_only and not lfa_pressed and not main_off:
       self.paused = True
       self.active = False
       self.owner_prev = self.engaged and not enabled
@@ -175,10 +235,13 @@ class AlwaysLateralRuntime:
     toggle_off = lfa_pressed and steering
     # KOVA kova_lfabtn_1208: the cruise engagement arms it only with cruise_arms (the LFA button always)
     request = (cruise_engaged and self.cruise_arms) or (lfa_pressed and not steering and not has_event_type(events, ET.NO_ENTRY))
+    # KOVA kova_canmain_1209: the CAN MAIN on asks like the LFA button; the MAIN off turns it off like the LFA button (not driver_off)
+    # KOVA kova_canmain_1209: CAN MAIN 켜짐 = LFA 처럼 켬 요청, MAIN 꺼짐 = LFA 처럼 끔(driver_off 아님)
+    request = request or (main_request and not steering and not has_event_type(events, ET.NO_ENTRY))
 
     was_engaged = self.engaged
     self.state = next_lateral_state(self.state, LateralInputs(
-      mode_enabled=not toggle_off,
+      mode_enabled=not (toggle_off or main_off),  # KOVA kova_canmain_1209: the CAN MAIN off
       engage_requested=request,
       lateral_permitted=not (park_or_reverse or dm_terminal),
       safety_disable=system_fault or rejected,
@@ -192,13 +255,16 @@ class AlwaysLateralRuntime:
       # on again: the LFA button or a new cruise engagement (KOVA kova_lfabtn_1208: with the LFA-only car too, which cruise does
       # not arm; KOVA kova_lfabtn_1208: LFA 로만 켜는 차도 새 크루즈 켜짐이면 LFA 로 끈 조향을 다시 켬)
       self.driver_off = False
+    if self.engaged or lfa_pressed:
+      self.main_pending = None  # KOVA kova_canmain_1209: the MAIN asks once per MAIN on. KOVA: MAIN 켜짐마다 한 번
 
     # alerts only matter while openpilot is not engaged, otherwise its own alerts apply
     owner = self.engaged and not enabled
     if owner and not self.owner_prev:
       events.add(EventName.alwaysLateralEngaged)
     elif was_engaged and not self.engaged and not enabled:
-      events.add(EventName.alwaysLateralDisengaged if toggle_off else EventName.alwaysLateralUnavailable)
+      # KOVA kova_canmain_1209: the CAN MAIN off is the driver turning it off (decision 2 A: the small 'Always-on Steering Off')
+      events.add(EventName.alwaysLateralDisengaged if (toggle_off or main_off) else EventName.alwaysLateralUnavailable)
     elif enabled and toggle_off:
       events.add(EventName.alwaysLateralDisengaged)  # cruise keeps driving without steering
     elif enabled and lfa_pressed and self.engaged and not was_engaged:

@@ -18,6 +18,7 @@ from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_crui
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
 from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, read_always_on_steering
+from openpilot.kovapilot.vehicle.can_main_steer import apply_can_main_steer  # KOVA kova_canmain_1209
 from openpilot.kovapilot.lateral.lane_departure_haptic import apply_lane_departure_haptic, read_lane_departure_haptic
 from openpilot.kovapilot.vehicle.steer_stock_info import apply_steer_stock_info  # KOVA kova_stockinfo_1209
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
@@ -175,6 +176,10 @@ class Car:
 
     # always-on lateral (steering.always_on) is chosen once per session, before pandad sets panda safety
     apply_always_on_lateral(self.CP, read_always_on_steering(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
+    # KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A): on a Hyundai/Kia
+    # CAN car with stock longitudinal the cruise MAIN is the steering switch, always on for the supported cars (no setting), also
+    # chosen once per session. KOVA kova_canmain_1209: CAN 차 MAIN 조향 비트(지원 차면 늘 켬, 설정 없음, 시동마다 한 번).
+    apply_can_main_steer(self.CP)
     # automatic cruise (engagement.auto_cruise) panda flags, also chosen once per session: pedal resume with openpilot
     # longitudinal, the SET/MAIN press copies with stock longitudinal
     auto_cruise = read_auto_cruise(self.params)
