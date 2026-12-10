@@ -11,17 +11,18 @@ import socket
 import ssl
 from contextlib import suppress
 import stat
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from aiohttp import web
 
 
 from openpilot.kovapilot.gateway import wifi
+from openpilot.kovapilot.gateway.owner_registry import OWNER_FILE, OwnerRegistry
 from openpilot.kovapilot.gateway.wifi import PRIVATE_NETWORKS, WIFI_INTERFACE
-OWNER_FILE = "owner.sha256"
+
 TOKEN_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
@@ -40,35 +41,37 @@ class LanAccess:
   @property
   def owner_secret(self) -> bytes | None:
     """Digest of the owner's bearer token: the provisioned one, else the paired phone's."""
-    return self.token_digest if self.token_digest is not None else self.owner_digest
+    return next(iter(self.owner_secrets), None)
+
+  @cached_property
+  def registry(self) -> OwnerRegistry | None:
+    return OwnerRegistry(self.owner_file) if self.owner_file is not None else None
+
+  @property
+  def owner_secrets(self) -> tuple[bytes, ...]:
+    if self.token_digest is not None:
+      return (self.token_digest,)
+    if self.registry is not None:
+      return self.registry.digests()
+    return (self.owner_digest,) if self.owner_digest is not None else ()
 
   def is_owner(self, authorization: list[str]) -> bool:
-    secret = self.owner_secret
-    if secret is None or len(authorization) != 1:
-      return False
+    return self.match_owner(authorization) is not None
+
+  def match_owner(self, authorization: list[str]) -> bytes | None:
+    if len(authorization) != 1:
+      return None
     scheme, _, token = authorization[0].partition(" ")
     if scheme.lower() != "bearer" or TOKEN_PATTERN.fullmatch(token) is None:
-      return False
-    return hmac.compare_digest(hashlib.sha256(token.encode("ascii")).digest(), secret)
+      return None
+    digest = hashlib.sha256(token.encode("ascii")).digest()
+    return next((secret for secret in self.owner_secrets if hmac.compare_digest(digest, secret)), None)
 
-  def set_owner(self, token: str) -> None:
-    """Replace the paired owner. The token itself is never stored."""
+  def set_owner(self, token: str, *, replace: bool = True, previous: bytes | None = None) -> None:
+    """The explicit single-owner operation replaces all; PIN enrollment appends instead."""
     if self.token_digest is not None or self.owner_file is None or TOKEN_PATTERN.fullmatch(token) is None:
       raise ValueError("owner pairing needs automatic Wi-Fi access and a 64 hex token")
-    digest = hashlib.sha256(token.encode("ascii")).digest()
-    fd, temporary = tempfile.mkstemp(dir=self.owner_file.parent, prefix=".owner.")
-    try:
-      with os.fdopen(fd, "w", encoding="ascii") as handle:
-        handle.write(digest.hex() + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-      os.chmod(temporary, 0o600)
-      os.replace(temporary, self.owner_file)
-    except BaseException:
-      with suppress(FileNotFoundError):
-        os.unlink(temporary)
-      raise
-    self.owner_digest = digest
+    OwnerRegistry(self.owner_file).register(hashlib.sha256(token.encode("ascii")).digest(), replace, previous)
 
   def accepts_peer(self, local: str, remote: str) -> bool:
     if self.address is None or local != str(self.address.ip):
@@ -171,19 +174,7 @@ def load_lan_config(directory: Path, *, require_token: bool = True) -> tuple[Lan
   if require_token:
     return LanAccess(token_digest), context
   owner_file = directory / OWNER_FILE
-  return LanAccess(None, owner_digest=read_owner_digest(owner_file), owner_file=owner_file), context
-
-
-def read_owner_digest(path: Path) -> bytes | None:
-  """A damaged or loosely owned record means no owner; Wi-Fi stays up and the phone pairs again."""
-  try:
-    metadata = path.lstat()
-    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
-      return None
-    digest = path.read_text(encoding="ascii").strip()
-  except (OSError, UnicodeDecodeError):
-    return None
-  return bytes.fromhex(digest) if TOKEN_PATTERN.fullmatch(digest) else None
+  return LanAccess(None, owner_file=owner_file), context
 
 
 def wifi_address() -> ipaddress.IPv4Interface | None:

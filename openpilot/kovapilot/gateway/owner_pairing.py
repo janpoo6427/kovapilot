@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import math
 import secrets
+import threading
 import time
 from collections.abc import Callable
 
@@ -50,6 +51,7 @@ class OwnerPairing:
   def __init__(self, access: LanAccess, offroad: Callable[[], bool], show_code: Callable[[str | None], None], *,
                clock: Callable[[], float] = time.monotonic, new_code: Callable[[], str] | None = None,
                new_token: Callable[[], str] | None = None):
+    self.lock = threading.RLock()
     self.access = access
     self.offroad = offroad
     self.show_code = show_code
@@ -74,10 +76,15 @@ class OwnerPairing:
         pass  # The alert clears on the next manager start.
 
   def expire(self) -> None:
-    if self.code is not None and self.clock() >= self.expires:
-      self._clear()
+    with self.lock:
+      if self.code is not None and self.clock() >= self.expires:
+        self._clear()
 
   def start(self) -> int:
+    with self.lock:
+      return self._start()
+
+  def _start(self) -> int:
     if not self.available or not self.offroad():
       raise PairingBlocked
     now = self.clock()
@@ -87,10 +94,18 @@ class OwnerPairing:
     self.code = self.new_code()
     self.expires = now + CODE_SECONDS
     self.attempts = 0
-    self.show_code(self.code)
+    try:
+      self.show_code(self.code)
+    except BaseException:
+      self._clear()
+      raise
     return CODE_SECONDS
 
-  def confirm(self, code: str) -> str:
+  def confirm(self, code: str, previous: bytes | None = None) -> str:
+    with self.lock:
+      return self._confirm(code, previous)
+
+  def _confirm(self, code: str, previous: bytes | None) -> str:
     if not self.available or not self.offroad():
       raise PairingBlocked
     self.expire()
@@ -104,6 +119,6 @@ class OwnerPairing:
         raise PairingExpired
       raise PairingCodeInvalid(remaining)
     token = self.new_token()
-    self.access.set_owner(token)
+    self.access.set_owner(token, replace=False, previous=previous)
     self._clear()
     return token

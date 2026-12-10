@@ -331,7 +331,7 @@ async def local_client(request, handler):
       response.headers["WWW-Authenticate"] = "Bearer"
       return response
     if access.token_digest is None and auth and not access.is_owner(auth):
-      # A phone that pairs again replaces the owner; the old token must fail loudly.
+      # A revoked or unknown owner credential must fail loudly.
       response = _error(401, "authentication_required", "the owner token is not valid for this device")
       response.headers["WWW-Authenticate"] = "Bearer"
       return response
@@ -362,9 +362,13 @@ async def telemetry_stream(request):
   if request.secure and not request.get(VIA_TAILNET, False):
     lan_sockets.add(ws)
 
+  owner_auth = request.headers.getall("Authorization", []) if request.secure else []
+
   async def publish():
     try:
       while not ws.closed:
+        if owner_auth and not request.app[LAN_ACCESS_KEY].is_owner(owner_auth):
+          break  # Do not deliver more telemetry to a revoked owner session.
         frame = source()
         if frame is not None:
           await asyncio.wait_for(ws.send_json(frame), 2)
@@ -449,7 +453,11 @@ async def owner_confirm(request):
      re.fullmatch(r"[0-9]{6}", body["code"]) is None:
     return _error(400, "invalid_request", "expected a six digit code")
   try:
-    token = await asyncio.to_thread(pairing.confirm, body["code"])
+    auth = request.headers.getall("Authorization", [])
+    previous = pairing.access.match_owner(auth) if auth else None
+    if auth and previous is None:
+      return _error(401, "authentication_required", "the owner token is not valid for this device")
+    token = await asyncio.to_thread(pairing.confirm, body["code"], previous)
   except PairingBlocked:
     return _error(409, "owner_pairing_offroad", "turn the vehicle off to pair a phone")
   except PairingExpired:

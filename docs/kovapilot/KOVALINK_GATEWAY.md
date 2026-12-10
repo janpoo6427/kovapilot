@@ -43,9 +43,30 @@ only its SHA-256 in `owner.sha256` next to the automatic TLS identity.
 
 The owner phone sends `Authorization: Bearer <token>` on every request. Other
 phones on the subnet keep the automatic access above without a header. A
-request that sends a wrong or replaced owner token gets 401. Five wrong codes
-end the code. Pairing again with a new code from the comma screen replaces
-the previous owner.
+request that sends a wrong or revoked owner token gets 401. Five wrong codes
+end the code. Each new physical code registers one additional, equal owner;
+an existing phone continues to work without pairing again. Updating from a
+single-owner installation retains that credential as `legacy`. A confirmation
+with the existing owner bearer rotates only that registration, preserving its
+ID and label; without a bearer, a physical PIN creates a separate entry.
+If a phone forgot its token, revoke its old ID separately.
+
+On the comma, from the openpilot checkout as the Gateway OS user, run
+`python3 -m openpilot.kovapilot.gateway.owner_registry list` **before and
+after pairing one phone**. The one new ID is that phone, not a token. Use
+`… owner_registry label ID "phone name"` immediately while the phone is
+known, then later `… owner_registry revoke ID`. If more than one unknown ID
+appears, do not guess: identify the phones before revoking. The old protocol
+provides no hardware ID or phone name. Use `… owner_registry clear --all` to
+remove all registrations; to replace the sole owner, clear and then pair the
+new phone. No phone app change, HTTP management endpoint or restart is
+needed. A damaged registry denies owner access and blocks enrollment rather
+than silently dropping valid entries. After checking the cause, the local
+`clear --all` is an explicit recovery. An older single-owner Gateway cannot
+read the new multi-owner file; downgrading does not retain phone access.
+The original automatic Wi-Fi guest access is not an owner right and
+is unchanged. Revocation denies new authenticated requests; it cannot undo a
+completed action or recall a camera session already handed to WebRTC.
 
 `GET /v1/health` on Wi-Fi also reports `owner` (this request is from the
 owner), `ownerRegistered` and `ownerPairing` (the code flow is available).

@@ -251,10 +251,10 @@ class Tailscale:
   async def _snapshot(self, request: web.Request) -> web.Response:
     auth = request.headers.getall("Authorization", [])
     if (request.remote != "127.0.0.1" or self.current["state"] != "connected" or "Origin" in request.headers
-        or (owner := self.access.owner_secret) is None or len(auth) != 1):
+        or len(auth) != 1):
       raise web.HTTPForbidden()
-    read_token = hmac.digest(owner, READ_TOKEN_CONTEXT, "sha256").hex()
-    if not auth[0].isascii() or not hmac.compare_digest(auth[0], f"Bearer {read_token}"):
+    if not auth[0].isascii() or not any(hmac.compare_digest(auth[0], "Bearer " + hmac.digest(secret, READ_TOKEN_CONTEXT, "sha256").hex())
+                                        for secret in self.access.owner_secrets):
       raise web.HTTPForbidden()
     info = await asyncio.to_thread(self.device_info)
     return web.json_response({**info, "telemetry": self.telemetry()}, headers={"Cache-Control": "no-store"})
