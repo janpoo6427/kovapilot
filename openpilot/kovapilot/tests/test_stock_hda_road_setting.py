@@ -14,9 +14,11 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.kovapilot.vehicle.stock_hda_road import (STOCK_HANDS_OFF_CLEAR_KEY, apply_stock_hands_off_clear, apply_stock_hda_road,
                                                         keep_camera_hda_road, read_stock_hands_off_clear)
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_split
 
-ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
-                 HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
+ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING |
+                 KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
 ROAD = ALTERNATIVE_EXPERIENCE.STOCK_HDA_ROAD
 HANDS_OFF = ALTERNATIVE_EXPERIENCE.STOCK_HANDS_OFF_CLEAR
 
@@ -25,7 +27,7 @@ def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": ANGLE_LONG, "openpilotLongitudinalControl": True,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 def _setting(key):
@@ -73,7 +75,7 @@ def test_road_flag_only_with_openpilot_longitudinal():
   for cp, expected in (
     (_cp(), True),
     (_cp(openpilotLongitudinalControl=False), False),
-    (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), False),
+    (_cp(flags=ANGLE_LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), False),
     (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_CAMERA_SCC)), False),
     (_cp(flags=ANGLE_LONG | int(HyundaiFlags.CANFD_LKA_STEER_MSG)), False),
     (_cp(brand="toyota"), False),
@@ -90,7 +92,7 @@ def test_hands_off_flag_on_angle_steering():
   for cp, expected in (
     (_cp(), True),
     (_cp(openpilotLongitudinalControl=False), True),  # also with the stock cruise and stock HDA
-    (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), False),
+    (_cp(flags=ANGLE_LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), False),
     (_cp(flags=ANGLE_LONG | int(HyundaiFlags.CANFD_LKA_STEER_MSG)), False),
     (_cp(flags=int(HyundaiFlags.CANFD)), False),
     (_cp(brand="toyota"), False),

@@ -20,9 +20,12 @@ from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 from openpilot.selfdrive.car import card
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, kova_flags_kw
 
 EventName = log.OnroadEvent.EventName
-ANGLE_FLAGS = HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING
+ANGLE_FLAGS = HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING
 
 
 def _params(requested):
@@ -43,13 +46,13 @@ def test_flag_only_for_angle_steering_stock_longitudinal():
   CP.passive = True
   assert not apply_stock_auto_cruise(CP, True)
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_5, angle_fingerprint(), [], False, False, False)
-  if not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING:
+  if not CP.kovaFlags & HyundaiKovaFlags.CANFD_ANGLE_STEERING:
     assert not apply_stock_auto_cruise(CP, True)
 
 
 def _stock_runtime(monkeypatch, tmp_path, requested=True, flag=True):
   monkeypatch.setattr(auto_engage_settings, "status_path", lambda: tmp_path / "auto-cruise.json")
-  cp = car.CarParams.new_message(brand="hyundai", flags=int(ANGLE_FLAGS), pcmCruise=True, openpilotLongitudinalControl=False,
+  cp = car.CarParams.new_message(brand="hyundai", **kova_flags_kw(int(ANGLE_FLAGS)), pcmCruise=True, openpilotLongitudinalControl=False,
                                 alternativeExperience=ALTERNATIVE_EXPERIENCE.STOCK_AUTO_CRUISE if flag else 0,
                                 safetyConfigs=[{"safetyModel": "hyundaiCanfd", "safetyParam": 1}])
   sm = Inputs(

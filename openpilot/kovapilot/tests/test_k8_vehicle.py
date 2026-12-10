@@ -17,6 +17,8 @@ from opendbc.car.structs import CarParams
 
 from openpilot.kovapilot.config.setting_conditions import facts
 from openpilot.kovapilot.gateway.native_longitudinal import vehicle_capability, vehicle_dependency_conditions
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
 
 K8 = CAR.KIA_K8_HEV_1ST_GEN
 # from the public CI route 78ad5150de133637/2023-09-13--16-15-57 (opendbc routes.py), LKA steering harness: E-CAN = bus 1
@@ -85,7 +87,7 @@ def test_k8_is_lka_torque_hybrid_on_stock_cruise_only():
     CP = k8_car_params(k8_fingerprint(), alpha_long)
     assert CP.carFingerprint == K8
     assert CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and CP.flags & HyundaiFlags.HYBRID and CP.flags & HyundaiFlags.HAS_BSM
-    assert not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING
+    assert not CP.kovaFlags & HyundaiKovaFlags.CANFD_ANGLE_STEERING
     assert CP.steerControlType == CarParams.SteerControlType.torque
     assert not CP.dashcamOnly
     assert [(c.safetyModel, c.safetyParam) for c in CP.safetyConfigs] == [(CarParams.SafetyModel.hyundaiCanfd, LKA | HYBRID_GAS)]

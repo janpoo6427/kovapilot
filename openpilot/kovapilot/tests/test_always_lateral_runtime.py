@@ -13,14 +13,17 @@ from openpilot.kovapilot.gateway import native_longitudinal
 from openpilot.kovapilot.vehicle.always_lateral import (always_on_lateral_enabled, always_on_lateral_supported, apply_always_on_lateral,
                                                         lfa_button_engages, read_always_on_steering)
 from openpilot.selfdrive.selfdrived.events import Events
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.kova_flags import KovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, kova_flags_kw
 
 EventName = log.OnroadEvent.EventName
 ALERTS = (EventName.alwaysLateralEngaged, EventName.alwaysLateralDisengaged, EventName.alwaysLateralUnavailable)
 
 
 def _cp(*, canfd=True, always_on=True, brand="hyundai", model="hyundaiCanfd", steer="angle", **kwargs):
-  flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_ANGLE_STEERING) if canfd else 0
-  return car.CarParams.new_message(brand=brand, flags=flags, steerControlType=steer, safetyConfigs=[{"safetyModel": model}],
+  flags = int(HyundaiFlags.CANFD | KOVA_OLD_CANFD_ANGLE_STEERING) if canfd else 0
+  return car.CarParams.new_message(brand=brand, **kova_flags_kw(flags), steerControlType=steer, safetyConfigs=[{"safetyModel": model}],
                                    alternativeExperience=ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL if always_on else 0, **kwargs)
 
 
@@ -328,7 +331,7 @@ def test_apply_flag_once_per_session():
   assert cp.alternativeExperience == ALTERNATIVE_EXPERIENCE.ALLOW_AEB | ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
   # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): this CAN FD car keeps the flag with the setting off (the LFA button), LfaOnly set
   # KOVA kova_lfabtn_1208: CAN FD 차는 설정 끔이어도 비트 켬(LFA 버튼) + LfaOnly 칸 켬 — 옛 기대값(비트 0)을 새 뜻으로.
-  assert apply_always_on_lateral(cp, False) and cp.kovaAlwaysOnLateralLfaOnly
+  assert apply_always_on_lateral(cp, False) and bool(cp.kovaFlags & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY)
   assert cp.alternativeExperience == ALTERNATIVE_EXPERIENCE.ALLOW_AEB | ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
   unsupported = _cp(always_on=False, passive=True)
   assert not apply_always_on_lateral(unsupported, True)

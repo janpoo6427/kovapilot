@@ -12,9 +12,11 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 # value): its definition and off value row tests are gone with it, the condition lines with the condition; the reader and card
 # tests read no value any more (the on path). KOVA kova_paramstree2_1208: 설정 은퇴 — 정의·끔 값 줄 시험 빠짐, 늘 켬 꼴.
 from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green, stock_lfa_green_available
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, kova_split
 
 REPO = Path(__file__).parents[3]
-ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING | HyundaiFlags.EV)
+ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING | HyundaiFlags.EV)
 GREEN = ALTERNATIVE_EXPERIENCE.STOCK_LFA_GREEN
 
 
@@ -22,14 +24,14 @@ def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": ANGLE, "openpilotLongitudinalControl": False,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 def test_condition_and_flag_on_angle_steering_only():
   for cp, expected in (
     (_cp(), True),
     (_cp(openpilotLongitudinalControl=True), True),
-    (_cp(flags=ANGLE & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), False),
+    (_cp(flags=ANGLE & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), False),
     (_cp(flags=ANGLE | int(HyundaiFlags.CANFD_LKA_STEER_MSG)), False),
     (_cp(flags=int(HyundaiFlags.CANFD)), False),
     (_cp(brand="toyota"), False),

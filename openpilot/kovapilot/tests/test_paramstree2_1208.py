@@ -25,14 +25,16 @@ from openpilot.kovapilot.vehicle.stock_hda_road import apply_stock_hda_road, kee
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
 from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green
 from tools.kovapilot import kova_params_import as imp
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_split
 
 REPO = Path(__file__).parents[3]
 CATALOG = load_bundled_catalog()
 BY_KEY = {setting["key"]: setting for setting in CATALOG["settings"]}
 RETIRED_NOW = (STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY)
 RETIRED_CONDITIONS = ("stockHdaSyncCapable", "stockLfaGreenCapable")
-ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
-                 HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
+ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING |
+                 KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
 ALWAYS = AE.STOCK_HDA_SYNC | AE.STOCK_HDA_ROAD | AE.STOCK_LFA_GREEN
 # (CarParams changes, the flags card sets now): the sync and the road class need openpilot longitudinal and camera SCC, the LFA green
 # CAN FD angle steering without the LKA steering message (opendbc stock_hda_sync.py, hyundaicanfd.py stock_lfa_green_supported)
@@ -40,7 +42,7 @@ CARS = {
   "angle steering, openpilot longitudinal": ({}, ALWAYS),
   "angle steering, stock longitudinal": ({"openpilotLongitudinalControl": False}, AE.STOCK_LFA_GREEN),
   "no camera SCC": ({"flags": ANGLE_LONG & ~int(HyundaiFlags.CANFD_CAMERA_SCC)}, AE.STOCK_LFA_GREEN),
-  "no angle steering": ({"flags": ANGLE_LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)}, 0),
+  "no angle steering": ({"flags": ANGLE_LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)}, 0),
   "LKA steering message": ({"flags": ANGLE_LONG | int(HyundaiFlags.CANFD_LKA_STEER_MSG)}, 0),
   "CAN FD only": ({"flags": int(HyundaiFlags.CANFD)}, 0),
   "toyota": ({"brand": "toyota"}, 0),
@@ -54,7 +56,7 @@ def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": ANGLE_LONG, "openpilotLongitudinalControl": True,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 class Backend:
@@ -169,7 +171,7 @@ def test_4_no_session_key_document_row_or_vehicle_feature_for_them():
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (the lane departure vibration flag, chosen once per start)
   # kova_adrvhold2_1209: + steering.driver_blinker_adrv_hold (the 0x1EA turn signal hold flag, chosen once per start)
   assert apply_states.SESSION_KEYS == ("steering.always_on", "steering.stock_hands_off_clear", "steering.auto_blinker",
-                                      "engagement.lane_departure_haptic", "steering.driver_blinker_adrv_hold")
+                                      "engagement.lane_departure_haptic")  # KOVA kova_adrvonly2_1210 '가': - the retired 0x1EA switch
   flags = apply_states._session_flags(_cp(alternativeExperience=ALWAYS))
   assert set(flags.takes) == set(flags.flag) == set(apply_states.SESSION_KEYS)
   assert not hasattr(flags, "keep_camera_hda_road")

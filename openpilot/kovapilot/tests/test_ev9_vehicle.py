@@ -14,11 +14,13 @@ from opendbc.car.hyundai.fingerprints import FW_VERSIONS
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.radar_interface import GROUP3_MSG_COUNT, GROUP3_MSG_LEN, GROUP3_START_ADDR
-from opendbc.car.hyundai.values import CANFD_ANGLE_LONGITUDINAL_PROFILE, CANFD_ANGLE_STEERING_PROFILE, CAR, HyundaiFlags
+from opendbc.car.hyundai.values import CANFD_ANGLE_LONGITUDINAL_PROFILE, CANFD_ANGLE_STEERING_PROFILE, CAR
 from opendbc.car.structs import CarParams
 
 from openpilot.kovapilot.config.setting_conditions import car_facts, facts
 from openpilot.kovapilot.gateway.native_longitudinal import vehicle_capability, vehicle_dependency_conditions
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
 
 EV9 = "KIA_EV9"
 IONIQ9 = "HYUNDAI_IONIQ_9"
@@ -107,7 +109,7 @@ def test_ev9_with_the_ioniq9_messages_is_seen_like_the_ioniq9():
         assert [(c.safetyModel, c.safetyParam) for c in ev9.safetyConfigs] == \
                [(c.safetyModel, c.safetyParam) for c in ioniq9.safetyConfigs], case
         for field in ("steerControlType", "dashcamOnly", "alphaLongitudinalAvailable", "openpilotLongitudinalControl",
-                      "pcmCruise", "radarUnavailable", "kovaSpasBlinker"):
+                      "pcmCruise", "radarUnavailable", "kovaFlags"):
           assert getattr(ev9, field) == getattr(ioniq9, field), (field, case)
         assert kova_view(ev9, alpha_long, release) == kova_view(ioniq9, alpha_long, release), case
         checked += 1
@@ -115,7 +117,7 @@ def test_ev9_with_the_ioniq9_messages_is_seen_like_the_ioniq9():
   # the IONIQ 9 values it follows: angle steering, panda 1033 (1037 with openpilot longitudinal), always-on lateral and the
   # blind-spot lane change supported, the longitudinal switch offered but off until chosen (stock cruise by default)
   ev9 = car_params(EV9, angle_fingerprint(bsm=True))
-  assert ev9.flags & HyundaiFlags.CANFD_ANGLE_STEERING and ev9.steerControlType == CarParams.SteerControlType.angle
+  assert ev9.kovaFlags & HyundaiKovaFlags.CANFD_ANGLE_STEERING and ev9.steerControlType == CarParams.SteerControlType.angle
   assert [(c.safetyModel, c.safetyParam) for c in ev9.safetyConfigs] == [(CarParams.SafetyModel.hyundaiCanfd, 1033)]
   _, conditions, capability, _ = kova_view(ev9)
   assert conditions["independentLateralControl"] == "met" and conditions["blindSpotMonitor"] == "met"
@@ -138,7 +140,7 @@ def test_ev9_the_angle_profile_does_not_take_is_dashcam_with_no_feature():
     for alpha_long in (False, True):
       CP = car_params(EV9, fingerprint, alpha_long)
       assert CP.dashcamOnly, name
-      assert not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING, name
+      assert not CP.kovaFlags & HyundaiKovaFlags.CANFD_ANGLE_STEERING, name
       # as opendbc gives it and as card publishes it (passive, noOutput): no feature on this car
       for seen in (CP, as_card_publishes(CP)):
         params = FakeParams({"CarParams": seen.to_bytes(), "AlphaLongitudinalEnabled": alpha_long})

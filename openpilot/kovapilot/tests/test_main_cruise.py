@@ -15,13 +15,15 @@ from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.engagement.main_cruise import AUTHORITY_WAIT_NS, MainCruiseInputs, MainCruiseStart
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, VCruiseHelper
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_flags_kw
 
 ButtonType = car.CarState.ButtonEvent.Type
 FRAME_NS = 10_000_000
 # driving in Drive well after the departure and after comma got ready (carrot used 20 s after Drive)
 SETTLE_NS = 21_000_000_000
-IONIQ9_FLAGS = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
-                   HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE)
+IONIQ9_FLAGS = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING |
+                   KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE)
 
 
 class Driver:
@@ -111,7 +113,7 @@ def test_set_speed_starts_at_the_current_speed_like_set():
 def _ioniq9_runtime(monkeypatch, tmp_path, *, requested=True, pedal=True, flags=IONIQ9_FLAGS):
   monkeypatch.setattr(auto_engage_settings, "status_path", lambda: tmp_path / "auto-engage.json")
   alt = ALTERNATIVE_EXPERIENCE.PEDAL_RESUME if pedal else 0
-  cp = car.CarParams.new_message(brand="hyundai", flags=flags, openpilotLongitudinalControl=True, alternativeExperience=alt,
+  cp = car.CarParams.new_message(brand="hyundai", **kova_flags_kw(flags), openpilotLongitudinalControl=True, alternativeExperience=alt,
                                  safetyConfigs=[{"safetyModel": "hyundaiCanfd", "safetyParam": 1}])
   params = SimpleNamespace(get=lambda key, **kwargs: 40 if key == "InitialCruiseSpeedKph" else {
     "schemaVersion": 1, "revision": 0, "values": {AUTO_CRUISE_KEY: int(requested)},

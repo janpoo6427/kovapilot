@@ -14,6 +14,8 @@ from openpilot.kovapilot.longitudinal.standstill_hold import (GAS_DEPTH, GAS_DEP
                                                               StandstillHoldInputs, gas_depth_needed, hold_available,
                                                               hold_inputs, pitch_deg)
 from openpilot.kovapilot.tests.test_pedal_resume import Driver
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
 
 FRAME_NS = 10_000_000
 UPHILL = 10.2   # 7ba segment 2, 20:37:24
@@ -376,11 +378,11 @@ def test_pedal_resume_soft_hold_start():
 
 
 def test_hold_available_and_pitch():
-  CP = SimpleNamespace(brand="hyundai", flags=HyundaiFlags.CANFD | HyundaiFlags.CANFD_ANGLE_STEERING,
+  CP = SimpleNamespace(brand="hyundai", flags=HyundaiFlags.CANFD, kovaFlags=int(HyundaiKovaFlags.CANFD_ANGLE_STEERING),
                        openpilotLongitudinalControl=True)
   assert hold_available(CP)
   assert not hold_available(SimpleNamespace(**{**vars(CP), "openpilotLongitudinalControl": False}))
-  assert not hold_available(SimpleNamespace(**{**vars(CP), "flags": HyundaiFlags.CANFD}))
+  assert not hold_available(SimpleNamespace(**{**vars(CP), "kovaFlags": 0}))
   assert not hold_available(SimpleNamespace(**{**vars(CP), "brand": "toyota"}))
   assert math.isclose(pitch_deg([0.0, math.radians(10.2), 0.0]), 10.2)
   assert math.isnan(pitch_deg([]))

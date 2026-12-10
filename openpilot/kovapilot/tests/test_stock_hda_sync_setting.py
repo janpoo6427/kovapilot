@@ -9,16 +9,18 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 # kova_paramstree2_1208 (janpoo 12/08 13:33:17): the setting is retired (always on, no saved value): its definition test is gone,
 # the reader test reads no value any more (the on path). KOVA kova_paramstree2_1208: 설정 은퇴 — 정의 시험 빠짐, 읽기 시험은 늘 켬 꼴.
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_split
 
-ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING |
-                 HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
+ANGLE_LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING |
+                 KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE | HyundaiFlags.EV)
 
 
 def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": ANGLE_LONG, "openpilotLongitudinalControl": True,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 def _set(cp):
@@ -29,9 +31,9 @@ def test_flag_only_on_angle_steering_camera_scc_openpilot_longitudinal():
   for cp, expected in (
     (_cp(), True),
     (_cp(openpilotLongitudinalControl=False), False),
-    (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), False),
+    (_cp(flags=ANGLE_LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), False),
     (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_CAMERA_SCC)), False),
-    (_cp(flags=ANGLE_LONG & ~int(HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE)), False),
+    (_cp(flags=ANGLE_LONG & ~int(KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE)), False),
     (_cp(flags=ANGLE_LONG | int(HyundaiFlags.CANFD_LKA_STEER_MSG)), False),
     (_cp(flags=ANGLE_LONG | int(HyundaiFlags.CANFD_ALT_BUTTONS)), False),
     (_cp(flags=int(HyundaiFlags.CANFD)), False),

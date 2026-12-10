@@ -19,6 +19,8 @@ from openpilot.kovapilot.lateral.auto_lane_change import (AUTO_LANE_CHANGE_MIN_S
                                                          return_curvature, side_lane_clear)
 from openpilot.kovapilot.navigation.nav_blinker import nav_blinker_output_supported
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import kova_spas
 
 LCS = log.LaneChangeState
 LCD = log.LaneChangeDirection
@@ -717,7 +719,9 @@ def test_catalog_entries():
   assert [d["condition"] for d in settings["steering.lane_change_mode"]["optionRequires"]["2"]["requires"]] == ["blindSpotMonitor"]
   assert settings["steering.auto_blinker"]["optionRequires"]["2"] == {
     "requires": [{"setting": "steering.lane_change_mode", "in": [1, 2], "title": {"ko": "차선 변경 '조향 개입 시'·'자동'",
-                                                                                 "en": "Lane change 'On steering input' or 'Automatic'"}}],
+                                                                                 "en": "Lane change 'On steering input' or 'Automatic'"}},
+                 # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): the driver turn signal hold by 0x1EA
+                 {"condition": "adrvBlinkerHold", "title": {"ko": "운전자 깜빡이 0x1EA 유지 지원", "en": "Driver turn signal hold by 0x1EA support"}}],
     "fallback": 1}
   assert "steering.auto_lane_change" not in settings
   assert "navigation.auto_blinker" not in settings  # renamed to steering.auto_blinker (janpoo 2026-11-30)
@@ -728,8 +732,8 @@ def test_catalog_entries():
 def test_blinker_output_needs_spas_frames():
   # opendbc marks the cars whose turn signal openpilot can light (CarParams.kovaSpasBlinker, spas_blinker.py)
   assert not nav_blinker_output_supported(car_params(True))
-  assert nav_blinker_output_supported(SimpleNamespace(kovaSpasBlinker=True))
-  assert not nav_blinker_output_supported(SimpleNamespace(kovaSpasBlinker=False))
+  assert nav_blinker_output_supported(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True)))
+  assert not nav_blinker_output_supported(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(False)))
 
 
 def test_return_curvature_has_the_openpilot_sign():

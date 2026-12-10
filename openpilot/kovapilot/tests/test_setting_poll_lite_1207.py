@@ -233,7 +233,7 @@ def test_the_read_frames_stay_every_20_model_frames(params, monkeypatch):
   calls = {}
   now = [0]
   for module, name in ((lc, "read_setting"), (lc, "read_low_setting"), (alc, "read_lane_change_mode"),  # kova_frontcell_1209: - camera
-                       (alc, "running_one_touch_hold"), (nb, "read_auto_blinker")):
+                       (alc, "running_one_touch_hold"), (nb, "read_auto_blinker_running")):  # KOVA kova_adrvonly2_1210 '가': the value the car runs
     real = getattr(module, name)
     calls[name] = []
     monkeypatch.setattr(module, name, lambda *args, real=real, name=name: calls[name].append(now[0]) or real(*args))

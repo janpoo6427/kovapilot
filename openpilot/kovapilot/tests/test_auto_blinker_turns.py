@@ -10,6 +10,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.navigation import nav_blinker as nb
 from openpilot.kovapilot.navigation.nav_blinker import MODE_LANE, MODE_TURN, NavBlinker
 from openpilot.kovapilot.tests.test_auto_blinker import LCD, LCS, TS, World, navigation
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import kova_spas
 
 KPH = 1 / 3.6
 NOT_LIT = (6, 7, 117, 118, 123, 124)  # Y forks, 'direction', beside an underpass / overpass
@@ -210,7 +212,7 @@ def test_stop_rule_reads_selfdrive_state_as_controlsd():
 
 def test_stop_rule_follows_the_cars_min_steer_speed():
   w = World()
-  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, minSteerSpeed=2.0, safetyConfigs=SESSION_CONFIGS), mode=MODE_TURN)
+  w.nb = NavBlinker(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True), minSteerSpeed=2.0, safetyConfigs=SESSION_CONFIGS), mode=MODE_TURN)
   lit_turn(kph=20.0, distance=25.0, w=w)
   w.cs.vEgo = 1.5  # below minSteerSpeed: controlsd counts it as standing
   w.step()

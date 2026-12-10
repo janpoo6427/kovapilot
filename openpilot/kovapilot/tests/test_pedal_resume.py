@@ -19,6 +19,8 @@ from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume, pedal_resume_enabled
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS, AudibleAlert
 from openpilot.selfdrive.selfdrived.state import State
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import kova_split
 
 ButtonType = car.CarState.ButtonEvent.Type
 FRAME_NS = 10_000_000
@@ -200,7 +202,7 @@ def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": int(HyundaiFlags.CANFD), "openpilotLongitudinalControl": True,
                 "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))  # old bit places in the flags of other tests
 
 
 def test_panda_flag_only_for_hyundai_canfd_openpilot_longitudinal():

@@ -21,11 +21,14 @@ from openpilot.kovapilot.config.kova_params import load_bundled_catalog
 from openpilot.kovapilot.lateral import lane_departure_haptic as ldh
 from openpilot.kovapilot.lateral.lane_departure_haptic import (LANE_DEPARTURE_HAPTIC_KEY, LaneDepartureHaptic, apply_lane_departure_haptic,
                                                                lane_departure_haptic_available, read_lane_departure_haptic)
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_SIDE_CELLS, kova_split
 
 REPO = Path(__file__).parents[3]
 FLAG = ALTERNATIVE_EXPERIENCE.LANE_DEPARTURE_HAPTIC
-ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING | HyundaiFlags.EV)
-SIDE = int(HyundaiFlags.CANFD_SIDE_CELLS)
+ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING | HyundaiFlags.EV)
+SIDE = int(KOVA_OLD_CANFD_SIDE_CELLS)
 LCS = log.LaneChangeState
 KPH = CV.KPH_TO_MS
 
@@ -34,7 +37,7 @@ def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": ANGLE | SIDE, "openpilotLongitudinalControl": False,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 def _ioniq9_cp(side_cells=True):
@@ -270,7 +273,7 @@ def test_off_value_row_is_off():
 
 def test_condition_janpoo_car_yes_sorento_no():
   ioniq9 = _ioniq9_cp()
-  assert ioniq9.flags & HyundaiFlags.CANFD_SIDE_CELLS and ioniq9.flags & HyundaiFlags.CANFD_ANGLE_STEERING
+  assert ioniq9.kovaFlags & HyundaiKovaFlags.CANFD_SIDE_CELLS and ioniq9.kovaFlags & HyundaiKovaFlags.CANFD_ANGLE_STEERING
   states = sc.condition_states(sc.car_facts(ioniq9), release_branch=False, longitudinal_saved=False, disengage_on_accelerator=False)
   assert states["laneDepartureHaptic"] == sc.MET
   for cp in (_sorento_cp(), _ioniq9_cp(side_cells=False)):

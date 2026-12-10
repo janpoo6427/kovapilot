@@ -15,18 +15,20 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.kovapilot.config.kova_params import load_bundled_catalog
 from openpilot.kovapilot.vehicle.stock_hda_road import stock_hda_road_available
 from openpilot.kovapilot.vehicle.steer_stock_info import apply_steer_stock_info, steer_stock_info_available, steer_stock_info_enabled
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_split
 
 REPO = Path(__file__).parents[3]
 FLAG = ALTERNATIVE_EXPERIENCE.STEER_STOCK_INFO
-LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING | HyundaiFlags.EV |
-           HyundaiFlags.CANFD_LONGITUDINAL_CANDIDATE)
+LONG = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING | HyundaiFlags.EV |
+           KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE)
 
 
 def _cp(**kwargs):
   values = {"brand": "hyundai", "flags": LONG, "openpilotLongitudinalControl": True,
             "safetyConfigs": [{"safetyModel": "hyundaiCanfd", "safetyParam": 1}]}
   values.update(kwargs)
-  return car.CarParams.new_message(**values)
+  return car.CarParams.new_message(**kova_split(values))
 
 
 def _ioniq9_cp(long=True):
@@ -46,14 +48,14 @@ def test_supported_cars_janpoo_ioniq9_yes_sorento_no():
 
 def test_supported_cars_are_the_wake_up_and_0x4a3_copy_cars():
   for cp in (_cp(), _cp(openpilotLongitudinalControl=False), _cp(flags=LONG | int(HyundaiFlags.CANFD_LKA_STEER_MSG)),
-             _cp(flags=LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), _cp(brand="toyota"), _cp(passive=True),
+             _cp(flags=LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), _cp(brand="toyota"), _cp(passive=True),
              _ioniq9_cp(), _ioniq9_cp(long=False), _sorento_cp()):
     assert steer_stock_info_available(cp) == stock_hda_road_available(cp)
 
 
 def test_flag_next_start_on_supported_cars_only():
   for cp, expected in ((_cp(), True), (_cp(openpilotLongitudinalControl=False), False),
-                       (_cp(flags=LONG & ~int(HyundaiFlags.CANFD_ANGLE_STEERING)), False), (_cp(brand="toyota"), False),
+                       (_cp(flags=LONG & ~int(KOVA_OLD_CANFD_ANGLE_STEERING)), False), (_cp(brand="toyota"), False),
                        (_cp(passive=True), False), (_ioniq9_cp(), True), (_ioniq9_cp(long=False), False), (_sorento_cp(), False)):
     assert apply_steer_stock_info(cp) == expected  # card: always requested, the car decides
     assert bool(cp.alternativeExperience & FLAG) == expected and steer_stock_info_enabled(cp) == expected

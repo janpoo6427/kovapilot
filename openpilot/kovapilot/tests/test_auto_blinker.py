@@ -17,6 +17,8 @@ from openpilot.kovapilot.navigation.nav_blinker import (MODE_LANE, MODE_OFF, MOD
 from openpilot.kovapilot.tests.test_auto_lane_change import Drive, model, no_tracks
 from openpilot.kovapilot.tests.test_kova_params import MemoryBackend
 from openpilot.kovapilot.vehicle.auto_blinker import FLAG, apply_auto_blinker, session_supported
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import kova_spas
 
 LCS = log.LaneChangeState
 LCD = log.LaneChangeDirection
@@ -48,7 +50,7 @@ class World:
   60 km/h). The heading (carControl.orientationNED, NED yaw: right raises it) turns by yaw_rate rad/s."""
 
   def __init__(self, mode=MODE_TURN, supported=True):
-    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=supported, safetyConfigs=SESSION_CONFIGS), mode=mode)
+    self.nb = NavBlinker(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(supported), safetyConfigs=SESSION_CONFIGS), mode=mode)
     self.cs = SimpleNamespace(vEgo=60 / 3.6, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False,
                               rightBlinkerStalk=False, blinkerStalkFresh=True, steeringPressed=False, steeringTorque=0.0,
                               steeringAngleDeg=0.0, gearShifter="drive", buttonEvents=[], cruiseState=SimpleNamespace(available=True),
@@ -120,7 +122,7 @@ def test_reader_never_raises():
 # ---- the panda flag per session (card)
 def _cp(capable=True, model="hyundaiCanfd", param=8, models=None):
   configs = [SimpleNamespace(safetyModel=m, safetyParam=0) for m in (models or [])] + [SimpleNamespace(safetyModel=model, safetyParam=param)]
-  return SimpleNamespace(passive=False, dashcamOnly=False, notCar=False, kovaSpasBlinker=capable, safetyConfigs=configs)
+  return SimpleNamespace(passive=False, dashcamOnly=False, notCar=False, brand="hyundai", kovaFlags=kova_spas(capable), safetyConfigs=configs)
 
 
 def test_panda_flag_only_with_the_setting_on_a_capable_car():
@@ -259,7 +261,7 @@ def test_setting_off_stops_at_once(monkeypatch):
   setting = {"mode": MODE_TURN}
   monkeypatch.setattr(nb, "read_auto_blinker", lambda params: setting["mode"])
   w = World()
-  w.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=SESSION_CONFIGS), params=object())
+  w.nb = NavBlinker(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True), safetyConfigs=SESSION_CONFIGS), params=object())
   w.nav = navigation(12, 90.0)
   assert w.nb.mode == MODE_TURN and w.step() == TS.left
   setting["mode"] = MODE_OFF
@@ -382,7 +384,7 @@ class NavDrive(Drive):
   def __init__(self, lanes=None, turn=None, blinker_mode=MODE_TURN, **kw):
     self.nav = navigation(turn, 90.0, lanes)
     self.now = 10 * SEC
-    self.nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=SESSION_CONFIGS), mode=blinker_mode)
+    self.nb = NavBlinker(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True), safetyConfigs=SESSION_CONFIGS), mode=blinker_mode)
     self.signal = TS.none
     super().__init__(**kw)
     for name, value in (("leftBlinkerStalk", False), ("rightBlinkerStalk", False), ("blinkerStalkFresh", True),

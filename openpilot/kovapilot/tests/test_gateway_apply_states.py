@@ -15,6 +15,9 @@ from openpilot.kovapilot.gateway import apply_states
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.navigation.nav_blinker import MODE_LANE, NavBlinker, SESSION_FLAG, nav_blinker_session_output
 from openpilot.kovapilot.tests.kovalink_text import link_badge
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import kova_spas
 
 BLINKER = "steering.auto_blinker"
 ALWAYS_ON = "steering.always_on"
@@ -55,8 +58,9 @@ def car_params(*, blinker_flag=False, always_on=False, spas=True, pedal_resume=F
   cp = car.CarParams.new_message()
   cp.brand = "hyundai"
   cp.steerControlType = "angle"
-  cp.kovaSpasBlinker = spas
-  cp.flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING)
+  cp.flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC)
+  # KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+  cp.kovaFlags = int(HyundaiKovaFlags.CANFD_ANGLE_STEERING) | (int(HyundaiKovaFlags.SPAS_BLINKER) if spas else 0)
   cp.openpilotLongitudinalControl = long
   cp.pcmCruise = not long
   configs = cp.init("safetyConfigs", 1)
@@ -213,7 +217,7 @@ class _Sm(dict):
 
 def _blinker_world(session_flag: bool, mode=MODE_LANE):
   configs = [SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=SESSION_FLAG if session_flag else 0)]
-  nb = NavBlinker(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=configs), mode=mode)
+  nb = NavBlinker(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True), safetyConfigs=configs), mode=mode)
   cs = SimpleNamespace(vEgo=20.0, leftBlinker=False, rightBlinker=False, leftBlinkerStalk=False, rightBlinkerStalk=False,
                        blinkerStalkFresh=True, steeringAngleDeg=0.0, gearShifter="drive", buttonEvents=[],
                        cruiseState=SimpleNamespace(available=True), standstill=False, steerFaultTemporary=False,
@@ -236,5 +240,5 @@ def test_no_turn_signal_request_without_the_session_flag():
     sm["kovaNavigation"].current.valid = False
     lane = nb.update(sm, 1_100_000_000, log.LaneChangeState.laneChangeStarting, log.LaneChangeDirection.right)
     assert lane == (log.KovaTurnSignal.right if flag else log.KovaTurnSignal.none)
-  assert not nav_blinker_session_output(SimpleNamespace(kovaSpasBlinker=True, safetyConfigs=[]))
+  assert not nav_blinker_session_output(SimpleNamespace(brand="hyundai", kovaFlags=kova_spas(True), safetyConfigs=[]))
   assert apply_states.SESSION_KEYS

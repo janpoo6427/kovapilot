@@ -66,8 +66,7 @@ TREE = {
   "power": [("power.auto_power_off_minutes", 100, None, None)],
   "software": [("software.auto_update", 100, None, None)],
   "labs": [("labs.enabled", 100, None, None), ("cruise.accelerator_sync_stock_shadow", 101, None, "labs.enabled"),
-           ("steering.lane_change_one_touch_tap_off", 102, None, "labs.enabled"),  # kova_adrvhold2_1209: new setting
-           ("steering.driver_blinker_adrv_hold", 103, None, "labs.enabled")],  # kova_adrvhold2_1209: new setting
+           ("steering.lane_change_one_touch_tap_off", 102, None, "labs.enabled")],  # kova_adrvhold2_1209: new setting
 }
 # f562984aa kova_params.json, sha256 of json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 LFA_SHA256 = {
@@ -96,7 +95,8 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   # kova_ldwvib_1209: + engagement.lane_departure_haptic (25). KOVA kova_ldwvib_1209: 차선 이탈 진동 새 설정 하나 더해 25.
   # kova_frontcell_1209: - steering.lane_camera_nav_edge (24). KOVA kova_frontcell_1209: 차선 카메라 설정 은퇴로 24.
   # kova_adrvhold2_1209: + the two labs switches (26). KOVA kova_adrvhold2_1209: 실험실 스위치 둘 더해 26.
-  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 26
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): - the labs 0x1EA switch (25)
+  assert sum(len(rows) for rows in TREE.values()) == len(CATALOG["settings"]) == 25
   # the new parents: the lane change speed under the lane change 1 or 2 (its conditions as before), the one-touch hold under the
   # automatic turn signal 2 (no value condition any more), the diagnostics under the labs switch (then its two conditions)
   speed = BY_KEY["cruise.lane_change_speed"]["dependencies"]
@@ -105,7 +105,7 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   hold = BY_KEY["steering.lane_change_one_touch_hold"]
   assert "optionRequires" not in hold
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in hold["dependencies"]] == [
-    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput"]
+    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_adrvonly2_1210 '가'
   shadow = BY_KEY[CRUISE_SYNC_SHADOW_KEY]["dependencies"]
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in shadow] == [
     (LABS_ENABLED_KEY, 1), "stockCruiseSpeedOwner", "acceleratorDisengagementOff"]

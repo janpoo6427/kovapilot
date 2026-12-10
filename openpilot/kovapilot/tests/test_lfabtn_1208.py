@@ -17,6 +17,8 @@ from openpilot.kovapilot.tests import test_always_lateral_runtime as tal  # modu
 from openpilot.kovapilot.vehicle.always_lateral import (always_on_lateral_enabled, always_on_lateral_lfa_only, apply_always_on_lateral,
                                                         lfa_button_engages)
 from openpilot.selfdrive.selfdrived.events import Events
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from opendbc.car.kova_flags import KovaFlags
 
 EventName = log.OnroadEvent.EventName
 AOL = ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
@@ -51,16 +53,16 @@ def test_card_flags_per_car_and_setting():
     assert always_on_lateral_enabled(cp) is bit, (setting, canfd)
     assert bool(cp.alternativeExperience & AOL) is bit
     assert always_on_lateral_lfa_only(cp) is lfa_only, (setting, canfd)
-    assert cp.kovaAlwaysOnLateralLfaOnly is lfa_only
+    assert bool(cp.kovaFlags & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY) is lfa_only
   # a car without always-on lateral support gets neither, whatever the setting
   for setting in (False, True):
     cp = tal._cp(always_on=False, passive=True)
     assert not apply_always_on_lateral(cp, setting)
-    assert cp.alternativeExperience == 0 and not cp.kovaAlwaysOnLateralLfaOnly
+    assert cp.alternativeExperience == 0 and not cp.kovaFlags & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY
   # once per session: the setting turned on again clears the field, off sets it again (CAN FD)
   cp = _session(False)
-  assert apply_always_on_lateral(cp, True) and not cp.kovaAlwaysOnLateralLfaOnly
-  assert apply_always_on_lateral(cp, False) and cp.kovaAlwaysOnLateralLfaOnly
+  assert apply_always_on_lateral(cp, True) and not cp.kovaFlags & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY
+  assert apply_always_on_lateral(cp, False) and bool(cp.kovaFlags & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY)
   assert lfa_button_engages(cp)
 
 

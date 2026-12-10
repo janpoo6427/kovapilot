@@ -41,6 +41,8 @@ from openpilot.kovapilot.tests.test_auto_lane_change import model, no_tracks
 from openpilot.kovapilot.tests.test_rear_cell_lane_change import cell, cells
 from openpilot.kovapilot.tests.test_settings_structure import FakeParams
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_0X1EA_CAR, kova_spas
 
 LCS, LCD, TS = log.LaneChangeState, log.LaneChangeDirection, log.KovaTurnSignal
 DM = log.DriverMonitoringState
@@ -58,14 +60,18 @@ ON = {"steering.lane_change_mode": 2, "steering.auto_blinker": 2, KEY: 1}
 def hold_cp(spas=True, bsm=True):
   """IONIQ 9 like: the blind-spot monitor, radar used, the SPAS turn signal and this session's panda flag."""
   return SimpleNamespace(brand="hyundai", passive=False, dashcamOnly=False, notCar=False,
-                         flags=HyundaiFlags.HAS_BSM.value if bsm else 0, radarUnavailable=False, kovaSpasBlinker=spas,
+                         # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): janpoo's car, the camera SCC 0x1EA car
+                         flags=(HyundaiFlags.HAS_BSM.value if bsm else 0) | HyundaiFlags.CANFD_CAMERA_SCC.value,
+                         radarUnavailable=False, kovaFlags=kova_spas(spas) | KOVA_0X1EA_CAR,
                          safetyConfigs=SESSION_CONFIGS, minSteerSpeed=0.0)
 
 
 def capnp_cp(spas=True, bsm=True):
   """The same as CarParams (the one judgement reads the car facts from it)."""
-  cp = car.CarParams.new_message(brand="hyundai", flags=HyundaiFlags.HAS_BSM.value if bsm else 0, radarUnavailable=False)
-  cp.kovaSpasBlinker = spas
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): janpoo's car, the camera SCC 0x1EA car
+  cp = car.CarParams.new_message(brand="hyundai", flags=(HyundaiFlags.HAS_BSM.value if bsm else 0) | HyundaiFlags.CANFD_CAMERA_SCC.value,
+                                 radarUnavailable=False, kovaFlags=KOVA_0X1EA_CAR)
+  cp.kovaFlags = (cp.kovaFlags & ~kova_spas(True)) | kova_spas(spas)
   configs = cp.init("safetyConfigs", 1)
   configs[0].safetyModel = "hyundaiCanfd"
   configs[0].safetyParam = 2048
@@ -418,7 +424,7 @@ def test_the_setting_definition_and_the_one_judgement():
   # kova_paramstree_1208 (janpoo 12/08 12:48:24 4 A): under the automatic turn signal 2 (its parent, the first setting value), then
   # the lane change 2; the value condition of before (optionRequires 1: the turn signal 2, fallback 0) is that dependency now
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in setting["dependencies"]] == [
-    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput"]
+    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_adrvonly2_1210 '가'
   assert "optionRequires" not in setting
   assert sc.parent_of(setting) == "steering.auto_blinker"
   keys = [s["key"] for s in catalog["settings"]]

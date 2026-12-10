@@ -30,20 +30,24 @@ from openpilot.kovapilot.config import setting_conditions as sc
 from openpilot.kovapilot.config.kova_params import load_bundled_catalog
 from openpilot.kovapilot.lateral.auto_lane_change import (MODE_AUTO, ONE_TOUCH_TAP_OFF_KEY, SETTING_POLL_FRAMES as ALC_POLL,
                                                           AutoLaneChange, read_one_touch_tap_off, running_one_touch_tap_off)
-from openpilot.kovapilot.navigation.nav_blinker import (ADRV_HOLD_KEY, SETTING_POLL_FRAMES, NavBlinker,
-                                                        driver_blinker_adrv_hold_on, read_driver_blinker_adrv_hold)
+from openpilot.kovapilot.navigation.nav_blinker import SETTING_POLL_FRAMES, NavBlinker, nav_blinker_adrv_hold_session
+from openpilot.kovapilot.vehicle.auto_blinker import read_adrv_blinker_hold  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가')
+from opendbc.car.hyundai.values import HyundaiKovaFlags
 from openpilot.kovapilot.tests.test_auto_blinker import navigation
 from openpilot.kovapilot.tests.test_blinker_tap_cancel_1209 import TapCar
 from openpilot.kovapilot.tests.test_one_touch_hold_1206 import capnp_cp, hold_cp
 from openpilot.kovapilot.tests.test_settings_structure import REPO, FakeParams
 from openpilot.kovapilot.vehicle.auto_blinker import (ADRV_HOLD_FLAG, FLAG, adrv_blinker_hold_supported, apply_adrv_blinker_hold)
+# KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
+from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, kova_flags_kw, kova_spas
 
 LCS, LCD, TS = log.LaneChangeState, log.LaneChangeDirection, log.KovaTurnSignal
+ADRV_HOLD_KEY = "steering.driver_blinker_adrv_hold"  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): the retired labs switch
 CATALOG = load_bundled_catalog()
 ADRV_ON = {"labs.enabled": 1, "steering.lane_change_mode": 2, "steering.auto_blinker": 2, ADRV_HOLD_KEY: 1}
 TAP_ON = {"labs.enabled": 1, "steering.lane_change_mode": 2, "steering.auto_blinker": 2,
           "steering.lane_change_one_touch_hold": 1, ONE_TOUCH_TAP_OFF_KEY: 1}
-ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ANGLE_STEERING | HyundaiFlags.HAS_BSM)
+ANGLE = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC | KOVA_OLD_CANFD_ANGLE_STEERING | HyundaiFlags.HAS_BSM)
 
 
 def plain(value):
@@ -283,9 +287,10 @@ def test_controlsd_lights_that_side_and_marks_the_hold():
 # ---- e
 
 def angle_cp(spas=True, angle=True, camera=True, flag=True, model="hyundaiCanfd"):
-  flags = ANGLE & ~(0 if angle else int(HyundaiFlags.CANFD_ANGLE_STEERING)) & ~(0 if camera else int(HyundaiFlags.CANFD_CAMERA_SCC))
-  cp = car.CarParams.new_message(brand="hyundai", flags=flags, radarUnavailable=False)
-  cp.kovaSpasBlinker = spas
+  flags = ANGLE & ~(0 if angle else int(KOVA_OLD_CANFD_ANGLE_STEERING)) & ~(0 if camera else int(HyundaiFlags.CANFD_CAMERA_SCC))
+  cp = car.CarParams.new_message(brand="hyundai", **kova_flags_kw(flags), radarUnavailable=False)
+  cp.kovaFlags |= int(HyundaiKovaFlags.CANFD_ADRV_HOLD_FP)  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): the start fingerprint's camera 0x1EA
+  cp.kovaFlags = (cp.kovaFlags & ~kova_spas(True)) | kova_spas(spas)
   configs = cp.init("safetyConfigs", 1)
   configs[0].safetyModel = model
   configs[0].safetyParam = FLAG if flag else 0
@@ -308,21 +313,21 @@ def test_card_sets_the_panda_flag_only_with_the_switch_the_turn_signal_flag_and_
 
 def test_card_applies_it_once_after_the_turn_signal_flag():
   src = (REPO / "openpilot/selfdrive/car/card.py").read_text()
-  call = "apply_adrv_blinker_hold(self.CP, driver_blinker_adrv_hold_on(self.params))"
+  call = "apply_adrv_blinker_hold(self.CP, read_adrv_blinker_hold(self.params, self.CP))"  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가')
   assert src.count(call) == 1
   assert src.index("apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))") < src.index(call)
 
 
 def test_the_session_key_and_the_car_fact():
   from openpilot.kovapilot.gateway import apply_states
-  assert apply_states.ADRV_BLINKER_HOLD_KEY == ADRV_HOLD_KEY and ADRV_HOLD_KEY in apply_states.SESSION_KEYS
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가') 3: the labs switch is retired - no session key; the hold is this session's panda flag
+  assert ADRV_HOLD_KEY not in apply_states.SESSION_KEYS and not hasattr(apply_states, "ADRV_BLINKER_HOLD_KEY")
   for set_flag in (False, True):
     cp = angle_cp()
     apply_adrv_blinker_hold(cp, set_flag)
     session = apply_states._session_flags(cp)
-    assert session.takes[ADRV_HOLD_KEY] and session.flag[ADRV_HOLD_KEY] == set_flag
-    assert apply_states.session_applied_value(ADRV_HOLD_KEY, 1, session) == int(set_flag)
-  assert not apply_states._session_flags(angle_cp(angle=False)).takes[ADRV_HOLD_KEY]
+    assert ADRV_HOLD_KEY not in session.takes and ADRV_HOLD_KEY not in session.flag
+    assert nav_blinker_adrv_hold_session(cp) == set_flag
   assert sc.car_facts(angle_cp()).adrv_blinker_hold is True
   assert sc.car_facts(angle_cp(angle=False)).adrv_blinker_hold is False
   assert sc.car_facts(angle_cp(spas=False)).adrv_blinker_hold is False
@@ -339,9 +344,9 @@ def _setting(key):
 
 def test_the_two_definitions():
   from openpilot.kovapilot.gateway import runtime_states
-  tap, adrv = _setting(ONE_TOUCH_TAP_OFF_KEY), _setting(ADRV_HOLD_KEY)
-  for setting, order, readers, policy in ((tap, 102, ["openpilot.kovapilot.lateral.auto_lane_change"], "immediate"),
-                                          (adrv, 103, ["openpilot.kovapilot.navigation.nav_blinker"], "restart")):
+  tap = _setting(ONE_TOUCH_TAP_OFF_KEY)
+  assert ADRV_HOLD_KEY not in {s["key"] for s in CATALOG["settings"]}  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): retired
+  for setting, order, readers, policy in ((tap, 102, ["openpilot.kovapilot.lateral.auto_lane_change"], "immediate"),):
     assert (setting["groupId"], setting["order"], setting["type"], setting["control"], setting["options"], setting["defaultValue"],
             setting["offValue"], setting["readers"], setting["applyPolicy"]) == ("labs", order, "enum", "switch", [0, 1], 0, 0,
                                                                                 readers, policy)
@@ -356,34 +361,34 @@ def test_the_two_definitions():
     runtime_states.add_runtime_states(rows)
     assert rows[0]["runtimeStates"] == [{"title": setting["statusTitle"], "state": "off"}]  # the link row is off at 0
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in tap["dependencies"]] == [
-    ("labs.enabled", 1), ("steering.lane_change_one_touch_hold", 1), "blindSpotMonitor", "blinkerOutput"]
-  assert [d.get("condition") or (d["setting"], d["equals"]) for d in adrv["dependencies"]] == [
-    ("labs.enabled", 1), ("steering.auto_blinker", 2), "adrvBlinkerHold"]
+    ("labs.enabled", 1), ("steering.lane_change_one_touch_hold", 1), "blindSpotMonitor", "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_adrvonly2_1210 '가'
   condition = next(c for c in CATALOG["conditions"] if c["id"] == "adrvBlinkerHold")
   assert all(condition[f]["ko"] and condition[f]["en"] for f in ("title", "guide", "unsupportedReason"))
-  assert "0x1EA" in adrv["title"]["ko"] and "SPAS" in adrv["description"]["ko"] and "시험 판" in adrv["description"]["ko"]
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): the condition text names the camera 0x1EA
+  assert "0x1EA" in condition["unsupportedReason"]["ko"] and "0x1EA" in condition["unsupportedReason"]["en"]
 
 
 def test_the_one_judgement_labs_off_is_off():
   met = dict.fromkeys((c["id"] for c in CATALOG["conditions"]), sc.MET)
-  for labs, ab, hold, adrv, tap in itertools.product((0, 1), (0, 1, 2), (0, 1), (0, 1), (0, 1)):
+  for labs, ab, hold, tap in itertools.product((0, 1), (0, 1, 2), (0, 1), (0, 1)):
     values = {"labs.enabled": labs, "steering.auto_blinker": ab, "steering.lane_change_mode": 2,
-              "steering.lane_change_one_touch_hold": hold, ADRV_HOLD_KEY: adrv, ONE_TOUCH_TAP_OFF_KEY: tap}
+              "steering.lane_change_one_touch_hold": hold, ONE_TOUCH_TAP_OFF_KEY: tap}
     effective = sc.effective_values(CATALOG, values, met)
-    assert effective[ADRV_HOLD_KEY] == (1 if (labs, ab, adrv) == (1, 2, 1) else 0), values
+    assert ADRV_HOLD_KEY not in effective  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): retired
     assert effective[ONE_TOUCH_TAP_OFF_KEY] == (1 if (labs, hold, tap) == (1, 1, 1) else 0), values
   # a car without it: unsupported, off
-  values = {**ADRV_ON}
-  item = sc.evaluate(CATALOG["settings"], values, {**met, "adrvBlinkerHold": sc.UNSUPPORTED}, CATALOG["conditions"])[ADRV_HOLD_KEY]
-  assert item["visibility"] == sc.UNSUPPORTED and item["effective"] == 0
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가') 2: the one-touch hold and ① are unsupported there
+  judged = sc.evaluate(CATALOG["settings"], TAP_ON, {**met, "adrvBlinkerHold": sc.UNSUPPORTED}, CATALOG["conditions"])
+  for key in ("steering.lane_change_one_touch_hold", ONE_TOUCH_TAP_OFF_KEY):
+    assert judged[key]["visibility"] == sc.UNSUPPORTED and judged[key]["effective"] == 0, key
 
 
 def test_the_car_takes_the_same_judgement():
-  assert driver_blinker_adrv_hold_on(FakeParams(ADRV_ON))
-  for change in ({"labs.enabled": 0}, {"steering.auto_blinker": 1}, {ADRV_HOLD_KEY: 0}):
-    assert not driver_blinker_adrv_hold_on(FakeParams({**ADRV_ON, **change})), change
-  assert read_driver_blinker_adrv_hold(FakeParams(ADRV_ON)) == 1 and read_driver_blinker_adrv_hold(FakeParams({})) == 0
-  assert not driver_blinker_adrv_hold_on(None) and read_driver_blinker_adrv_hold(None) == 0  # never raises
+  # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가') 3: no switch - card asks the hold with the automatic turn signal running 2 on the car
+  assert read_adrv_blinker_hold(FakeParams(ADRV_ON), angle_cp())
+  for change in ({"steering.auto_blinker": 1}, {"steering.lane_change_mode": 0}):
+    assert not read_adrv_blinker_hold(FakeParams({**ADRV_ON, **change}), angle_cp()), change
+  assert not read_adrv_blinker_hold(FakeParams(ADRV_ON), angle_cp(angle=False))
   assert running_one_touch_tap_off(FakeParams(TAP_ON), capnp_cp())
   for change in ({"labs.enabled": 0}, {"steering.lane_change_one_touch_hold": 0}, {ONE_TOUCH_TAP_OFF_KEY: 0}):
     assert not running_one_touch_tap_off(FakeParams({**TAP_ON, **change}), capnp_cp()), change
@@ -392,12 +397,15 @@ def test_the_car_takes_the_same_judgement():
 
 
 def test_nav_blinker_reads_the_switch_every_second():
-  nb = NavBlinker(hold_cp(), params=FakeParams(ADRV_ON))
-  assert nb.adrv_hold_on
+  # KOVA kova_adrvonly2_1210 '가' 3: no switch to read - this session's panda flag (card at the start) decides
+  cp = hold_cp()
+  held = SimpleNamespace(**{**vars(cp), "safetyConfigs": [SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=FLAG | ADRV_HOLD_FLAG)]})
+  nb = NavBlinker(held, params=FakeParams(ADRV_ON))
+  assert nb.adrv_hold_on and not NavBlinker(cp, params=FakeParams(ADRV_ON)).adrv_hold_on
   nb.params = FakeParams({**ADRV_ON, "labs.enabled": 0})
   for _ in range(SETTING_POLL_FRAMES):
     nb.poll_setting()
-  assert not nb.adrv_hold_on
+  assert nb.adrv_hold_on
   assert not NavBlinker(hold_cp(), params=FakeParams(ADRV_ON), adrv_hold=0).adrv_hold_on  # the fixed value wins
   assert not NavBlinker(hold_cp()).adrv_hold_on  # no params: off
 
