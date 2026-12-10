@@ -338,19 +338,19 @@
       "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
       "dependencies": [
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
-        {"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}},
         {"setting": "steering.lane_change_mode", "equals": 2, "title": {"ko": "차선 변경 '자동'", "en": "Lane change 'Automatic'"}},
+        {"setting": "steering.auto_blinker", "equals": 2, "title": {"ko": "자동 방향지시등 '내비 회전·진출입 램프 + 차선 변경'", "en": "Automatic turn signal 'Navigation turns, ramps and lane changes'"}},
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}},
         {"condition": "adrvBlinkerHold", "title": {"ko": "운전자 깜빡이 0x1EA 유지 지원", "en": "Driver turn signal hold by 0x1EA support"}}
       ],
       "groupId": "steering",
-      "order": 121,
+      "order": 113,
       "type": "enum",
       "control": "switch",
       "options": [0, 1],
       "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
       "defaultValue": 0,
-      "title": {"ko": "차선 변경 시도 대기시 원터치 방향지시등 유지", "en": "Keep a one-touch turn signal on while a lane change waits"},
+      "title": {"ko": "자동 차선 변경 원터치 방향지시등 유지", "en": "One-touch turn signal hold for automatic lane change"},
       "description": {
         "ko": "차선 변경 '자동'에서 방향지시등 레버를 살짝 눌렀다 놓아(원터치, 0.5초 안에 돌아옴) 차선 변경을 기다리는 동안, 순정 원터치 깜박임(7번, 약 5초)이 끝나도 openpilot이 그쪽 방향지시등을 이어 켜서 옆 차로가 빌 때까지 기다림을 이어 갑니다. 원터치를 알아본 바로 뒤부터 켜고, 차선 변경이 시작되면 차선 변경 방향지시등으로 넘어갑니다. 레버를 누른 때부터 20초가 지나거나, 브레이크·반대 방향 핸들·크루즈 해제·MAIN 끔·D가 아님, 레버를 다시 건드림(같은 쪽 원터치면 그때부터 새로 기다림, 반대쪽은 짧게 건드려도 끝이고 차가 그 누름으로 깜빡이는 동안 자동 차선 변경을 하지 않음), 반대쪽 방향지시등, 손으로 옆 차로에 넘어감이면 우리 방향지시등을 끄고 다시 켜지 않습니다(순정 원터치 깜빡임이 아직 남아 있으면 그 동안은 지금처럼 기다림). 레버를 붙잡고 켜 방향지시등·내비 방향지시등·비상등은 지금과 같습니다. 자동 방향지시등이 '내비 회전·진출입 램프 + 차선 변경'일 때만 켤 수 있고, 시동 때 카메라 신호 0x1EA 가 보인 차(현대·기아 CAN FD 각도 조향·카메라 SCC·주차 보조 SPAS 신호)에서만 동작합니다 — 그런 차는 이 유지를 늘 0x1EA 로 알리고(SPAS 로는 켜지 않음), 달리다 0x1EA 가 0.1초 넘게 끊기면 그동안은 순정대로입니다. 끄면 지금과 똑같습니다. 바로 적용됩니다(1초 안).",
         "en": "With the lane change 'Automatic', while a lane change waits after a one-touch of the turn signal stalk (pushed and back within 0.5 s), openpilot keeps that turn signal on after the stock one-touch flashes (7, about 5 s) end, so the wait goes on until the side lane is clear. It comes on right after the one-touch is recognised and goes over to the lane change turn signal when the lane change starts. It goes off and does not come back 20 s after the stalk was pushed, on braking, steering the other way, cruise disengaging, the MAIN off, leaving Drive, touching the stalk again (a one-touch the same way waits anew from then; the other way ends it, also briefly, and no automatic lane change starts while the car flashes from that press), the other turn signal or crossing into the next lane by hand (while the stock one-touch still flashes, the wait goes on as before until it ends). A turn signal held on with the stalk, the navigation turn signal and the hazard lights are as before. It can be turned on only with the automatic turn signal 'Navigation turns, ramps and lane changes' and works only on a car whose camera frame 0x1EA showed at the start (Hyundai/Kia CAN FD angle steering with camera SCC and the parking assist SPAS frames): there the hold always goes by 0x1EA (never SPAS), and while 0x1EA is lost for more than 0.1 s the lamp is stock. Off is exactly as before. Applies at once (within 1 s)."
@@ -779,7 +779,7 @@
       "readers": ["openpilot.kovapilot.lateral.auto_lane_change"],
       "dependencies": [
         {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
-        {"setting": "steering.lane_change_one_touch_hold", "equals": 1, "title": {"ko": "차선 변경 시도 대기시 원터치 방향지시등 유지 '켬'", "en": "Keep a one-touch turn signal on while a lane change waits 'On'"}},
+        {"setting": "steering.lane_change_one_touch_hold", "equals": 1, "title": {"ko": "자동 차선 변경 원터치 방향지시등 유지 '켬'", "en": "One-touch turn signal hold for automatic lane change 'On'"}},
         {"condition": "blindSpotMonitor", "title": {"ko": "후측방 경고(BSM) 지원", "en": "Blind-spot monitor support"}},
         {"condition": "blinkerOutput", "title": {"ko": "방향지시등 켜기 지원", "en": "Turn signal output support"}},
         {"condition": "adrvBlinkerHold", "title": {"ko": "운전자 깜빡이 0x1EA 유지 지원", "en": "Driver turn signal hold by 0x1EA support"}}

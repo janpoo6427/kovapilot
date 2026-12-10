@@ -53,8 +53,9 @@ TREE = {
   "steering": [("steering.lane_centering", 100, None, None), ("steering.lane_centering_low", 101, None, None),
                ("steering.lane_change_mode", 110, None, None),
                # kova_frontcell_1209: - ("steering.lane_camera_nav_edge", 111, ...) retired (the lane line camera removed)
-               ("cruise.lane_change_speed", 112, None, "steering.lane_change_mode"), ("steering.auto_blinker", 120, None, None),
-               ("steering.lane_change_one_touch_hold", 121, None, "steering.auto_blinker"),
+               ("cruise.lane_change_speed", 112, None, "steering.lane_change_mode"),
+               # KOVA kova_lcsub_1210: the one-touch hold under the lane change 2 right after the speed matching (was 121 under the turn signal)
+               ("steering.lane_change_one_touch_hold", 113, None, "steering.lane_change_mode"), ("steering.auto_blinker", 120, None, None),
                ("steering.stock_hands_off_clear", 140, None, None)],  # kova_paramstree2_1208: last (the tree 140)
   "cruise": [("cruise.accelerator_sync", 100, None, None),
              ("navigation.speed_camera_profile", 120, "navigation.speed_limits", None),
@@ -105,7 +106,7 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   hold = BY_KEY["steering.lane_change_one_touch_hold"]
   assert "optionRequires" not in hold
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in hold["dependencies"]] == [
-    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_adrvonly2_1210 '가'
+    "blindSpotMonitor", ("steering.lane_change_mode", 2), ("steering.auto_blinker", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_lcsub_1210
   shadow = BY_KEY[CRUISE_SYNC_SHADOW_KEY]["dependencies"]
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in shadow] == [
     (LABS_ENABLED_KEY, 1), "stockCruiseSpeedOwner", "acceleratorDisengagementOff"]

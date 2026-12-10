@@ -420,13 +420,14 @@ def test_the_setting_definition_and_the_one_judgement():
   assert (setting["type"], setting["control"], setting["options"], setting["defaultValue"], setting["offValue"],
           setting["applyPolicy"], setting["readers"]) == ("enum", "switch", [0, 1], 0, 0, "immediate",
                                                           ["openpilot.kovapilot.lateral.auto_lane_change"])
-  assert setting["title"]["ko"] == "차선 변경 시도 대기시 원터치 방향지시등 유지"
+  assert setting["title"]["ko"] == "자동 차선 변경 원터치 방향지시등 유지"  # KOVA kova_lcsub_1210 (janpoo 12/10 15:17:56): the new title
   # kova_paramstree_1208 (janpoo 12/08 12:48:24 4 A): under the automatic turn signal 2 (its parent, the first setting value), then
   # the lane change 2; the value condition of before (optionRequires 1: the turn signal 2, fallback 0) is that dependency now
+  # KOVA kova_lcsub_1210 (janpoo 12/10 15:17:56): under the lane change 2 now (its parent, the first setting value), then the turn signal 2
   assert [d.get("condition") or (d["setting"], d["equals"]) for d in setting["dependencies"]] == [
-    "blindSpotMonitor", ("steering.auto_blinker", 2), ("steering.lane_change_mode", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_adrvonly2_1210 '가'
+    "blindSpotMonitor", ("steering.lane_change_mode", 2), ("steering.auto_blinker", 2), "blinkerOutput", "adrvBlinkerHold"]  # KOVA kova_lcsub_1210
   assert "optionRequires" not in setting
-  assert sc.parent_of(setting) == "steering.auto_blinker"
+  assert sc.parent_of(setting) == "steering.lane_change_mode"  # KOVA kova_lcsub_1210
   keys = [s["key"] for s in catalog["settings"]]
   assert keys.index(KEY) == keys.index("steering.lane_change_mode") + 1  # kova_frontcell_1209: the lane camera between is gone
   # the KovaLink row is off at the off value and active at 1
