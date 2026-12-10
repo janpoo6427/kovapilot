@@ -62,6 +62,10 @@ This runtime owns the openpilot side, which must stay within that permission:
   KOVA kova_canmain_1209: CAN 차 MAIN = 조향 스위치(설정 끔에도). 운전자 MAIN 켜짐 = 곧바로(P·R·진입 막힘이면 풀릴 때까지), 콤마 MAIN =
   D 20초 뒤 첫 가속 페달 밟음/뗌(①B, 그 전 SET·MAIN 다시 = 곧바로), MAIN 꺼짐 = LFA 처럼 끔·작은 알림(②A). 크루즈로 켠 조향은 브레이크·
   CANCEL 뒤에도 이어 감, 기어·벨트·문 쉼 그대로. LFA(LDW) 버튼 있는 차는 CAN FD 처럼(신호 확인 전 차 빼고).
+- KOVA kova_canmain2_1210 (janpoo 12/10 09:29 '자동크루즈나 항시조향에 따라, 종방향이랑은 상관 없잖아', 09:42 승인 ①A·②A):
+  the same on a Hyundai/Kia CAN car with openpilot longitudinal (the openpilot MAIN of opendbc car/hyundai/can_oplong_main.py is
+  carState.cruiseState.available); its MAIN on at the first step is ours (started on by the settings) and asks like our MAIN
+  (decision 1 B). KOVA kova_canmain2_1210: openpilot 종방향 CAN 도 같음, 첫 걸음에 켜진 MAIN = 설정으로 켠 콤마 MAIN(①B).
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
@@ -71,6 +75,7 @@ from openpilot.kovapilot.engagement.driver_condition import DRIVER_CONDITION_EVE
 from openpilot.kovapilot.engagement.pedal_resume import DriveStartWait  # KOVA kova_canmain_1209
 from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, always_on_lateral_lfa_only, lfa_button_engages
 from openpilot.kovapilot.vehicle.can_main_steer import can_lfa_button_engages, can_main_steer_enabled  # KOVA kova_canmain_1209
+from openpilot.kovapilot.vehicle.can_main_steer import can_oplong_main_enabled  # KOVA kova_canmain2_1210
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 EventName = log.OnroadEvent.EventName
@@ -127,6 +132,9 @@ class AlwaysLateralRuntime:
     # stock longitudinal (HYUNDAI_CAN_MAIN_STEER): the cruise MAIN is the steering switch, also with the setting off; the LFA (LDW)
     # button where the car has it. KOVA kova_canmain_1209: CAN 차 MAIN = 조향 스위치(설정 끔에도), LFA(LDW) 버튼 있는 차는 LFA 도.
     self.can_main = can_main_steer_enabled(CP)
+    # KOVA kova_canmain2_1210: openpilot longitudinal CAN: the MAIN starts with the settings (the first step below)
+    # KOVA kova_canmain2_1210: openpilot 종방향 CAN — MAIN 시작 = 설정(아래 첫 걸음)
+    self.can_main_oplong = self.can_main and can_oplong_main_enabled(CP)
     self.available = always_on_lateral_enabled(CP) or self.can_main
     self.lfa_button = self.available and (lfa_button_engages(CP) or can_lfa_button_engages(CP))
     # KOVA kova_lfabtn_1208: a cruise engagement arms always-on lateral only with the setting on (not the LFA-only car)
@@ -187,6 +195,10 @@ class AlwaysLateralRuntime:
     self.gas_prev = gas
     main_prev, self.main_prev = self.main_prev, main_on
     if main_prev is None:
+      # KOVA kova_canmain2_1210: openpilot longitudinal CAN: a MAIN on at the first step is ours (started on by the settings) and
+      # asks like our MAIN (decision 1 B). KOVA kova_canmain2_1210: openpilot 종방향 CAN 첫 걸음에 켜진 MAIN = 콤마 MAIN(①B).
+      if self.can_main_oplong and main_on:
+        self.main_pending = "comma"
       return False, False
     if not main_on:
       self.main_pending = None

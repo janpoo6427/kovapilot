@@ -8,7 +8,8 @@ the next start; turning it off stops the presses at once (card clears the contro
 """
 from opendbc.car.hyundai.stock_auto_cruise import stock_auto_cruise_enabled, stock_auto_cruise_supported
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
-from openpilot.kovapilot.vehicle.can_main_steer import can_auto_set_enabled, can_main_steer_available  # KOVA kova_canmain_1209
+from openpilot.kovapilot.vehicle.can_main_steer import can_auto_set_enabled  # KOVA kova_canmain_1209
+from openpilot.kovapilot.vehicle.can_main_steer import can_stock_main_steer_available  # KOVA kova_canmain2_1210
 
 IGNORED_SAFETY_MODELS = ("noOutput", "silent")
 
@@ -17,7 +18,9 @@ def stock_auto_cruise_available(CP) -> bool:
   # KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A): Hyundai/Kia CAN with
   # stock longitudinal too (janpoo 20:20 'CAN 차 ... 자동 크루즈까지 켜면 set 도'): the CLU11 MAIN and SET copies of opendbc
   # can_main_steer.py by the CAN FD rules. KOVA kova_canmain_1209: CAN 순정 종방향 차도 자동 크루즈 지원(링크 '지원 안 함' → 지원).
-  if can_main_steer_available(CP):
+  # KOVA kova_canmain2_1210: the stock longitudinal CAN cars only (openpilot longitudinal CAN takes the openpilot automatic
+  # engagement, vehicle/pedal_resume.py). KOVA kova_canmain2_1210: 순정 종방향 CAN 만(openpilot 종방향 CAN 은 openpilot 자동 켜기).
+  if can_stock_main_steer_available(CP):
     return True
   if CP.passive or CP.dashcamOnly or CP.notCar or len(CP.safetyConfigs) == 0 or not stock_auto_cruise_supported(CP):
     return False

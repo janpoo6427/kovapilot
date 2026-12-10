@@ -181,6 +181,8 @@ class Car:
     # KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A): on a Hyundai/Kia
     # CAN car with stock longitudinal the cruise MAIN is the steering switch, always on for the supported cars (no setting), also
     # chosen once per session. KOVA kova_canmain_1209: CAN 차 MAIN 조향 비트(지원 차면 늘 켬, 설정 없음, 시동마다 한 번).
+    # KOVA kova_canmain2_1210 (janpoo 12/10 09:29, 09:42 승인 ①A·②A): openpilot longitudinal CAN too, and before the pedal resume
+    # flag (vehicle/pedal_resume.py takes those cars with this flag). KOVA kova_canmain2_1210: openpilot 종방향 CAN 도, 페달 비트보다 먼저.
     apply_can_main_steer(self.CP)
     # automatic cruise (engagement.auto_cruise) panda flags, also chosen once per session: pedal resume with openpilot
     # longitudinal, the SET/MAIN press copies with stock longitudinal
