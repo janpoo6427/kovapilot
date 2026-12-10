@@ -37,6 +37,7 @@ def ioniq9(alpha_long=False, angle=True, spas=True):
   for addr in range(GROUP3_START_ADDR, GROUP3_START_ADDR + GROUP3_MSG_COUNT):
     fingerprint[CAN.ACAN][addr] = GROUP3_MSG_LEN
   fingerprint[CAN.CAM][0x162] = 32
+  fingerprint[CAN.CAM][0x1EA] = 32  # the camera ADRV_0x1ea of the start fingerprint (the car of kova_adrvonly2_1210 3단계 "가")
   if spas:
     fingerprint[CAN.ECAN].update({0x165: 24, 0x16A: 32, 0x3C1: 8})
   fw = [structs.CarParams.CarFw(ecu=ecu, address=address, subAddress=0, fwVersion=versions[0])
