@@ -11,8 +11,16 @@ not engage always-on lateral (its steering ends with cruise). The setting only d
 continues after cruise. CAN cars (hyundai, hyundaiLegacy) are unchanged: the flag only with the setting on.
 KOVA kova_lfabtn_1208: CAN FD 차는 설정과 상관없이 LFA 버튼으로 콤마 조향을 켜고 끔(끔이면 비트 + LfaOnly 칸, 크루즈로 켠 조향은
 크루즈와 같이 꺼짐). 설정은 '크루즈로 켠 조향을 크루즈가 꺼진 뒤에도 이어 갈지'만. CAN 차는 지금 그대로.
+
+KOVA kova_teslaaolimpl_1210 (janpoo 12/10 17:44 'bfayers hw45 기준', 18:13 '상시조향 켬이 유지, 끔이 끔'): the Tesla Model Y HW4.5
+(the Gen2 layout: CarParams.kovaFlags GEN2_LAYOUT with the panda tesla Gen2 param, not dashcam only) is supported too. The setting on
+keeps the steering engaged with cruise after the brake or the stalk ends cruise, like the bfayers hw45 'remain active'; off is the
+current behavior (the steering ends with cruise). The Tesla ends and pauses are in bridges/always_lateral_runtime.py.
+KOVA kova_teslaaolimpl_1210: 테슬라 모델 Y HW4.5(Gen2 — kovaFlags GEN2_LAYOUT·판다 Gen2 값·대시캠 아님)도 지원. 켬 = 브레이크·휠로 TACC 가
+꺼져도 조향 유지(bfayers 유지), 끔 = 지금 그대로(크루즈와 같이 꺼짐). 테슬라 끝·쉼은 bridges/always_lateral_runtime.py.
 """
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.tesla.values import TeslaKovaFlags, TeslaSafetyFlags  # KOVA kova_teslaaolimpl_1210
 from opendbc.car.kova_flags import KovaFlags, kova_flags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
@@ -21,13 +29,29 @@ ALWAYS_ON_STEERING_KEY = "steering.always_on"
 # by the always-on lateral safety tests.
 SUPPORTED_SAFETY_MODELS = ("hyundai", "hyundaiLegacy", "hyundaiCanfd")
 IGNORED_SAFETY_MODELS = ("noOutput", "silent")
+# KOVA kova_teslaaolimpl_1210: the Tesla HW4.5 safety mode (tesla.h with the Gen2 param, covered by its always-on lateral tests)
+# KOVA kova_teslaaolimpl_1210: 테슬라 HW4.5 안전 모드(tesla.h Gen2 값 — 항시 조향 판다 시험이 덮음)
+TESLA_SUPPORTED_SAFETY_MODELS = ("tesla",)
+
+
+def tesla_always_on_lateral(CP) -> bool:
+  """KOVA kova_teslaaolimpl_1210: the Tesla Model Y HW4.5 (the Gen2 layout and the panda Gen2 param). KOVA: 테슬라 HW4.5(Gen2)"""
+  return CP.brand == "tesla" and bool(kova_flags(CP) & TeslaKovaFlags.GEN2_LAYOUT) and len(CP.safetyConfigs) > 0 and \
+    bool(CP.safetyConfigs[-1].safetyParam & TeslaSafetyFlags.GEN2_LAYOUT)
 
 
 def always_on_lateral_supported(CP) -> bool:
-  if CP.brand != "hyundai" or CP.passive or CP.dashcamOnly or CP.notCar or len(CP.safetyConfigs) == 0:
+  # KOVA kova_teslaaolimpl_1210: Hyundai as before, and the Tesla HW4.5 (Gen2) with its safety mode. KOVA: 현대 그대로 + 테슬라 HW4.5
+  if CP.passive or CP.dashcamOnly or CP.notCar or len(CP.safetyConfigs) == 0:
+    return False
+  if CP.brand == "hyundai":
+    supported_models = SUPPORTED_SAFETY_MODELS
+  elif tesla_always_on_lateral(CP):
+    supported_models = TESLA_SUPPORTED_SAFETY_MODELS
+  else:
     return False
   models = [config.safetyModel for config in CP.safetyConfigs]
-  return models[-1] in SUPPORTED_SAFETY_MODELS and all(model in IGNORED_SAFETY_MODELS for model in models[:-1]) and \
+  return models[-1] in supported_models and all(model in IGNORED_SAFETY_MODELS for model in models[:-1]) and \
     CP.steerControlType in ("torque", "angle")
 
 

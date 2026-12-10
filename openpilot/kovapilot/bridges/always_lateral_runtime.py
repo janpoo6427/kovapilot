@@ -66,6 +66,19 @@ This runtime owns the openpilot side, which must stay within that permission:
   the same on a Hyundai/Kia CAN car with openpilot longitudinal (the openpilot MAIN of opendbc car/hyundai/can_oplong_main.py is
   carState.cruiseState.available); its MAIN on at the first step is ours (started on by the settings) and asks like our MAIN
   (decision 1 B). KOVA kova_canmain2_1210: openpilot 종방향 CAN 도 같음, 첫 걸음에 켜진 MAIN = 설정으로 켠 콤마 MAIN(①B).
+- KOVA kova_teslaaolimpl_1210 (janpoo 12/10 17:44 'bfayers hw45 기준', 17:57 '브레이크 때 조향 유지 = kova 상시조향', 18:13 '상시조향
+  켬이 유지, 끔이 끔'): the Tesla Model Y HW4.5 (Gen2) with the setting on, the meaning of the bfayers hw45 'remain active' in our
+  code. A cruise engagement arms it as above; the brake or the stalk ending cruise keeps the steering (comma does not cancel the
+  TACC). It ends (a new cruise engagement arms it again) on the driver's hard steering (steerDisengage: hands-on level 3, the EAC
+  high angle rate error, 5 Nm torsion bar torque, as panda tesla.h), on the two-pedal gesture (one pedal held, the other pressed and
+  released) and on the car's Autosteer setting (invalidLkasSetting: the stock Autosteer takes over, B of 12/10 11:22), each with the
+  small "Always-on Steering Off"; driving with the door or the belt open, and N or P at 2.5 m/s (9 km/h) or more, end it with
+  "TAKE CONTROL" at once (bfayers warns 3 s first; this runtime has no warning-then-off path). Faults and panda blocking our frames
+  end it as above. The pauses are the ones above (N, P, R, the door or belt while stopped); the car has no brake hold or parking
+  brake field. While the Autosteer setting is on nothing arms it, and panda tesla.h drops its arming at the stock Autosteer.
+  KOVA kova_teslaaolimpl_1210: 테슬라 HW4.5(Gen2) 켬 = bfayers 유지 뜻(우리 코드). 크루즈 켜짐 = 켬, 브레이크·휠 TACC 끔 = 조향 계속(취소 0).
+  끝(TACC 다시 켤 때까지): 핸들 세게·두 페달 몸짓·메뉴 오토스티어 켬 = 작은 'Always-on Steering Off', 달리며 문·벨트·시속 9 km 넘어 N·P =
+  곧바로 'TAKE CONTROL'(bfayers 3초 경고 길 없음). 쉼 그대로(N·P·R·정차 중 문·벨트), 브레이크 홀드·주차 브레이크 칸 없음.
 """
 from openpilot.cereal import log
 from opendbc.car.structs import car
@@ -76,6 +89,7 @@ from openpilot.kovapilot.engagement.pedal_resume import DriveStartWait  # KOVA k
 from openpilot.kovapilot.vehicle.always_lateral import always_on_lateral_enabled, always_on_lateral_lfa_only, lfa_button_engages
 from openpilot.kovapilot.vehicle.can_main_steer import can_lfa_button_engages, can_main_steer_enabled  # KOVA kova_canmain_1209
 from openpilot.kovapilot.vehicle.can_main_steer import can_oplong_main_enabled  # KOVA kova_canmain2_1210
+from openpilot.kovapilot.vehicle.always_lateral import tesla_always_on_lateral  # KOVA kova_teslaaolimpl_1210
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 EventName = log.OnroadEvent.EventName
@@ -114,6 +128,12 @@ STEP_NS = 10_000_000
 # KOVA kova_canmain_1209: a driver MAIN press (carState mainCruise) this soon before the cruise MAIN turned on turned it on
 # (the 12/08 Sorento drive 00000015: the MAIN followed the press in 0.03 to 0.06 s). KOVA: 운전자 MAIN 누름 뒤 1초 안 켜짐 = 운전자.
 MAIN_PRESS_WINDOW_NS = 1_000_000_000
+# KOVA kova_teslaaolimpl_1210 (janpoo 12/10 17:44 'bfayers hw45 기준'): Tesla HW4.5 ends while driving — the door or belt events
+# with openpilot steering (engagement/driver_condition.py), and N or P at this speed or more (R pauses at any speed)
+# KOVA kova_teslaaolimpl_1210: 테슬라 HW4.5 끝 — 달리며 문·벨트 이벤트, 2.5 m/s(시속 9 km) 이상에서 N·P(R 은 늘 쉼)
+TESLA_DRIVING_END_EVENTS = frozenset((EventName.doorOpenDriving, EventName.seatbeltUnlatchedDriving))
+TESLA_GEAR_END_GEARS = (GearShifter.neutral, GearShifter.park)
+TESLA_GEAR_END_SPEED = 2.5  # m/s
 
 
 def steering_requested(ss) -> bool:
@@ -124,6 +144,34 @@ def steering_requested(ss) -> bool:
 
 def has_event_type(events, event_type: str, ignored=frozenset()) -> bool:
   return any(event_type in EVENTS.get(name, {}) for name in events.names if name not in NOT_LATERAL_EVENTS and name not in ignored)
+
+
+class PedalGesture:
+  """KOVA kova_teslaaolimpl_1210: one pedal held while the other is pressed and released (the bfayers hw45 'both pedals' meaning,
+  our code): found at the release of the tapped pedal; releasing the held pedal first cancels it, and moving from one pedal to the
+  other (launch, hill start) is not it. KOVA: 한 페달을 밟은 채 다른 페달을 밟았다 뗌(뗄 때 셈, 밟던 페달을 먼저 떼면 0)."""
+
+  def __init__(self):
+    self.gas_prev = False
+    self.brake_prev = False
+    self.gas_tapping = False  # the gas went down while the brake was held
+    self.brake_tapping = False  # the brake went down while the gas was held
+
+  @staticmethod
+  def _tap(held: bool, now: bool, prev: bool, tapping: bool) -> tuple[bool, bool]:
+    if not held:
+      return False, False
+    if now and not prev:
+      return False, True
+    if tapping and prev and not now:
+      return True, False
+    return False, tapping
+
+  def update(self, gas: bool, brake: bool) -> bool:
+    gas_tap, self.gas_tapping = self._tap(brake, gas, self.gas_prev, self.gas_tapping)
+    brake_tap, self.brake_tapping = self._tap(gas, brake, self.brake_prev, self.brake_tapping)
+    self.gas_prev, self.brake_prev = gas, brake
+    return gas_tap or brake_tap
 
 
 class AlwaysLateralRuntime:
@@ -157,6 +205,9 @@ class AlwaysLateralRuntime:
     self.main_pending: str | None = None  # "driver" or "comma": the MAIN turned on and asks for always-on lateral
     self.drive_wait = DriveStartWait()
     self.gas_prev = False
+    # KOVA kova_teslaaolimpl_1210: the Tesla HW4.5 ends (_tesla_step). KOVA: 테슬라 HW4.5 끝
+    self.tesla = self.available and tesla_always_on_lateral(CP)
+    self.pedal_gesture = PedalGesture()
 
   @property
   def engaged(self) -> bool:
@@ -210,6 +261,16 @@ class AlwaysLateralRuntime:
       return True, False
     return self.main_pending == "comma" and not drive_wait and gas_moment, False
 
+  def _tesla_step(self, CS, events) -> tuple[bool, bool]:
+    """KOVA kova_teslaaolimpl_1210: (the driver turns always-on lateral off, it ends with "TAKE CONTROL") in this step on the Tesla
+    HW4.5. Off: hard steering (steerDisengage), the two-pedal gesture, the car's Autosteer setting on (also keeps it from arming).
+    End: the door or belt while driving, N or P at TESLA_GEAR_END_SPEED or more. KOVA: (운전자 끔, 'TAKE CONTROL' 끝)"""
+    gesture = self.pedal_gesture.update(bool(CS.gasPressed), bool(CS.brakePressed))
+    driver_off = gesture or EventName.steerDisengage in events.names or bool(CS.invalidLkasSetting)
+    end = any(name in TESLA_DRIVING_END_EVENTS for name in events.names) or \
+      (CS.gearShifter in TESLA_GEAR_END_GEARS and CS.vEgo >= TESLA_GEAR_END_SPEED)
+    return driver_off, end
+
   def update(self, CS, sm, events, enabled: bool) -> None:
     """Call once per selfdrived step after the state machine; adds the alert events."""
     if not self.available:
@@ -220,6 +281,8 @@ class AlwaysLateralRuntime:
     self.enabled_prev = enabled
     # KOVA kova_canmain_1209: the CAN MAIN switch, every step (also while paused). KOVA: CAN MAIN 스위치
     main_request, main_off = self._can_main_step(CS) if self.can_main else (False, False)
+    # KOVA kova_teslaaolimpl_1210: the Tesla HW4.5 ends, every step (the gesture follows the pedals). KOVA: 테슬라 끝, 걸음마다
+    tesla_off, tesla_end = self._tesla_step(CS, events) if self.tesla else (False, False)
 
     dm = sm['driverMonitoringState']
     dm_terminal = not monitoring_is_disabled(sm) and (dm.lockout or dm.alertLevel == AlertLevel.three)
@@ -235,7 +298,8 @@ class AlwaysLateralRuntime:
     pause_only = not other_fault and (CS.gearShifter in GEAR_CHANGE_GEARS or (driver_condition and stopped(CS)))
     # paused: steering waits, resumes by itself
     # KOVA kova_canmain_1209: the CAN MAIN off ends a pause too. KOVA: 쉬는 중에도 MAIN 꺼짐 = 끔
-    if self.engaged and pause_only and not lfa_pressed and not main_off:
+    # KOVA kova_teslaaolimpl_1210: a Tesla end is not a pause. KOVA: 테슬라 끝은 쉼이 아님
+    if self.engaged and pause_only and not lfa_pressed and not main_off and not tesla_off and not tesla_end:
       self.paused = True
       self.active = False
       self.owner_prev = self.engaged and not enabled
@@ -253,7 +317,7 @@ class AlwaysLateralRuntime:
 
     was_engaged = self.engaged
     self.state = next_lateral_state(self.state, LateralInputs(
-      mode_enabled=not (toggle_off or main_off),  # KOVA kova_canmain_1209: the CAN MAIN off
+      mode_enabled=not (toggle_off or main_off or tesla_off or tesla_end),  # KOVA kova_canmain_1209: the CAN MAIN off; kova_teslaaolimpl_1210
       engage_requested=request,
       lateral_permitted=not (park_or_reverse or dm_terminal),
       safety_disable=system_fault or rejected,
@@ -276,7 +340,8 @@ class AlwaysLateralRuntime:
       events.add(EventName.alwaysLateralEngaged)
     elif was_engaged and not self.engaged and not enabled:
       # KOVA kova_canmain_1209: the CAN MAIN off is the driver turning it off (decision 2 A: the small 'Always-on Steering Off')
-      events.add(EventName.alwaysLateralDisengaged if (toggle_off or main_off) else EventName.alwaysLateralUnavailable)
+      # KOVA kova_teslaaolimpl_1210: the Tesla driver off (hard steering, the pedal gesture, the Autosteer setting) too
+      events.add(EventName.alwaysLateralDisengaged if (toggle_off or main_off or tesla_off) else EventName.alwaysLateralUnavailable)
     elif enabled and toggle_off:
       events.add(EventName.alwaysLateralDisengaged)  # cruise keeps driving without steering
     elif enabled and lfa_pressed and self.engaged and not was_engaged:
