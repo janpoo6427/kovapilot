@@ -36,7 +36,7 @@ The bursty HDA2 blind-spot frame is decoded without making the full powertrain p
 
 Longitudinal remains behind `ENABLE_CANFD_LONGITUDINAL_STAGING = False`. Enabling it requires a source change and new build; no Param or KovaLink setting can enable it.
 
-Even with the source flag changed, activation additionally requires the development opt-in and the `CANFD_LONGITUDINAL_CANDIDATE` message evidence. The initial profile describes an ADAS physical harness with stock SCC on CAM and replacement SCC on ECAN, without ECU disable or diagnostic traffic.
+Even with the source flag changed, activation additionally requires the development opt-in and the `CANFD_LONGITUDINAL_CANDIDATE` message evidence (a KOVA flag in `CarParams.kovaFlags`, `HyundaiKovaFlags`, since kova_adrvonly2_1210). The initial profile describes an ADAS physical harness with stock SCC on CAM and replacement SCC on ECAN, without ECU disable or diagnostic traffic.
 
 The staged controller output is limited to:
 

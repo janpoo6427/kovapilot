@@ -63,6 +63,7 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
   from openpilot.kovapilot.lateral.lane_departure_haptic import lane_departure_haptic_available  # KOVA kova_ldwvib_1209
   from openpilot.kovapilot.vehicle.auto_blinker import ADRV_HOLD_FLAG, adrv_blinker_hold_supported  # KOVA kova_adrvhold2_1209
+  from opendbc.car.kova_flags import KovaFlags, kova_flags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
 
   experience = int(cp.alternativeExperience)
   configs = list(cp.safetyConfigs)
@@ -77,7 +78,8 @@ def _session_flags(cp) -> SessionFlags:
   flag = {
     # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): the LFA-only car has the flag with the setting off (the LFA button), the
     # applied setting is off there. KOVA kova_lfabtn_1208: LFA 로만 켜는 차는 비트가 있어도 적용 값 = 끔(저장값과 같게).
-    ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL) and not bool(getattr(cp, "kovaAlwaysOnLateralLfaOnly", False)),
+    # KOVA kova_adrvonly2_1210: the LFA-only mark is in CarParams.kovaFlags. KOVA kova_adrvonly2_1210: 그 표시는 kovaFlags 칸에.
+    ALWAYS_ON_KEY: bool(experience & AE.ALWAYS_ON_LATERAL) and not bool(kova_flags(cp) & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY),
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
     LANE_DEPARTURE_HAPTIC_KEY: bool(experience & AE.LANE_DEPARTURE_HAPTIC),  # KOVA kova_ldwvib_1209

@@ -32,7 +32,7 @@ of controlsd steering_requested) and the car reports no steering fault (carState
 else above still stops it at once. The lane change turn signal (2) still needs carControl.latActive.
 
 The car lights it from CarControl.kovaLeftTurnSignal / kovaRightTurnSignal on Hyundai CAN-FD camera-SCC cars with the
-parking ECU's SPAS frames (CarParams.kovaSpasBlinker, opendbc car/hyundai/spas_blinker.py) once card set the panda flag
+parking ECU's SPAS frames (CarParams.kovaFlags SPAS_BLINKER, opendbc car/hyundai/spas_blinker.py) once card set the panda flag
 for the session (kovapilot/vehicle/auto_blinker.py); on other cars the setting is unavailable (gateway condition
 blinkerOutput) and nothing is requested. A session started without the flag (the setting was off at the start) requests
 nothing either, the navigation and the lane change turn signal alike (kova_settingsapply_1203, janpoo 2026-12-03 21:50):
@@ -62,6 +62,8 @@ import math
 from dataclasses import dataclass
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
+from opendbc.car.kova_flags import kova_flags  # KOVA kova_adrvonly2_1210: 우리 표시는 kovaFlags 칸에
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 
@@ -113,8 +115,10 @@ TurnSignal = log.KovaTurnSignal
 
 
 def nav_blinker_output_supported(CP) -> bool:
-  """Vehicles where openpilot can turn the turn signal on (opendbc spas_blinker.py, CarParams.kovaSpasBlinker)."""
-  return bool(getattr(CP, "kovaSpasBlinker", False))
+  """Vehicles where openpilot can turn the turn signal on (opendbc spas_blinker.py, CarParams.kovaFlags SPAS_BLINKER).
+  KOVA kova_adrvonly2_1210 (janpoo 12/10 10:17 '가'·11:08 '추가 칸'·11:20): the Hyundai KOVA flag (was CarParams.kovaSpasBlinker),
+  meaningful with the brand only. KOVA kova_adrvonly2_1210: 현대 우리 표시칸 kovaFlags 의 SPAS 깜빡이(브랜드도 봄)."""
+  return getattr(CP, "brand", "") == "hyundai" and bool(kova_flags(CP) & HyundaiKovaFlags.SPAS_BLINKER)
 
 
 SESSION_FLAG = HyundaiSafetyFlags.CANFD_SPAS_BLINKER.value  # card sets it at the start (vehicle/auto_blinker.py)

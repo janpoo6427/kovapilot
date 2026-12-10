@@ -41,7 +41,7 @@ This runtime owns the openpilot side, which must stay within that permission:
   steering against an automatic lane change still ends it (AutoLaneChange opposite_steer), as with cruise engaged.
   KOVA: 상시 조향만 켜진 때도 핸들을 잡으면 조향을 멈추지 않는다(크루즈 켜진 때와 같은 한 길). 힘만 매끄럽게 줄이고 놓으면 천천히 돌려받는다.
 - KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): the LFA button turns comma steering on and off whatever the
-  setting on the cars whose panda reads it (CarParams.kovaAlwaysOnLateralLfaOnly with the setting off, the panda flag set as
+  setting on the cars whose panda reads it (CarParams.kovaFlags ALWAYS_ON_LATERAL_LFA_ONLY with the setting off, the panda flag set as
   with it on). There a cruise engagement does not arm always-on lateral: cruise steers and its steering ends with cruise, as
   without the flag. The LFA button arms it by the same rules as with the setting on (no entry block) and it then outlives
   cruise; the LFA button while cruise steers turns the steering off (driver_off, cruise drives on) and the next press arms

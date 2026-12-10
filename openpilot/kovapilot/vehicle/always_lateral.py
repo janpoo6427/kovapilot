@@ -6,13 +6,14 @@ setting applies from the next start.
 
 KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): the LFA button turns comma steering on and off whatever the
 setting on the cars whose panda reads it (Hyundai/Kia/Genesis CAN FD): there the flag is set with the setting off too (the
-same panda permission as with it on) together with CarParams.kovaAlwaysOnLateralLfaOnly, and then a cruise engagement does
+same panda permission as with it on) together with CarParams.kovaFlags ALWAYS_ON_LATERAL_LFA_ONLY, and then a cruise engagement does
 not engage always-on lateral (its steering ends with cruise). The setting only decides whether steering engaged with cruise
 continues after cruise. CAN cars (hyundai, hyundaiLegacy) are unchanged: the flag only with the setting on.
 KOVA kova_lfabtn_1208: CAN FD 차는 설정과 상관없이 LFA 버튼으로 콤마 조향을 켜고 끔(끔이면 비트 + LfaOnly 칸, 크루즈로 켠 조향은
 크루즈와 같이 꺼짐). 설정은 '크루즈로 켠 조향을 크루즈가 꺼진 뒤에도 이어 갈지'만. CAN 차는 지금 그대로.
 """
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.kova_flags import KovaFlags, kova_flags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 ALWAYS_ON_STEERING_KEY = "steering.always_on"
@@ -42,7 +43,8 @@ def always_on_lateral_enabled(CP) -> bool:
 def always_on_lateral_lfa_only(CP) -> bool:
   # KOVA kova_lfabtn_1208: the flag is set for the LFA button only (setting off, CAN FD): cruise does not engage always-on lateral
   # KOVA kova_lfabtn_1208: LFA 로만 켜는 차(설정 끔 CAN FD) — 크루즈 켜짐은 항시 조향을 켜지 않음
-  return bool(getattr(CP, "kovaAlwaysOnLateralLfaOnly", False))
+  # KOVA kova_adrvonly2_1210: the brand-independent KOVA flag in CarParams.kovaFlags (was CarParams.kovaAlwaysOnLateralLfaOnly)
+  return bool(kova_flags(CP) & KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY)
 
 
 def read_always_on_steering(store) -> bool:
@@ -57,10 +59,13 @@ def apply_always_on_lateral(CP, requested: bool) -> bool:
   """Set or clear the flag on a CarParams builder; returns whether it is set."""
   supported = always_on_lateral_supported(CP)
   # KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): on an LFA button car the flag is set with the setting
-  # off too, and kovaAlwaysOnLateralLfaOnly tells selfdrived and the car controller that cruise does not engage it.
+  # off too, and kovaFlags ALWAYS_ON_LATERAL_LFA_ONLY tells selfdrived and the car controller that cruise does not engage it.
   # KOVA kova_lfabtn_1208: LFA 차(지원 ∧ CAN FD)는 설정 끔이어도 비트 켬 + LfaOnly 칸 켬, CAN 차는 지금처럼 설정 켬일 때만.
   lfa_only = supported and lfa_button_engages(CP) and not requested
-  CP.kovaAlwaysOnLateralLfaOnly = lfa_only
+  # KOVA kova_adrvonly2_1210 (janpoo 12/10 10:17 '가'·11:08 '추가 칸'·11:20): the mark is the brand-independent
+  # CarParams.kovaFlags bit (written on every car, as the field was). KOVA kova_adrvonly2_1210: kovaFlags 칸의 브랜드 공통 비트(모든 차에 씀).
+  lfa_bit = int(KovaFlags.ALWAYS_ON_LATERAL_LFA_ONLY)
+  CP.kovaFlags = (kova_flags(CP) | lfa_bit) if lfa_only else (kova_flags(CP) & ~lfa_bit)
   enabled = (requested and supported) or lfa_only
   if enabled:
     CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL

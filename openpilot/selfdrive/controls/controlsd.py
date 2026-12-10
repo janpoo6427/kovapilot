@@ -121,7 +121,7 @@ class Controls:
                    not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or (self.CP.steerAtStandstill and ss.active))
     # KOVA kova_lfabtn_1208 (janpoo 12/08 17:40·18:03 A): always-on lateral is engaged (also paused) - the car controller
-    # of an LFA-only car (CarParams.kovaAlwaysOnLateralLfaOnly) treats the panda flag as always-on lateral only while this is set.
+    # of an LFA-only car (CarParams.kovaFlags ALWAYS_ON_LATERAL_LFA_ONLY) treats the panda flag as always-on lateral only while this is set.
     # KOVA kova_lfabtn_1208: 항시 조향 켜짐(쉼 포함)을 차 쪽에 알림 — LFA 로만 켜는 차는 이 칸일 때만 항시 조향으로 봄.
     CC.kovaAlwaysOnLateralEngaged = bool(getattr(ss, "alwaysOnLateralEngaged", False))
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl

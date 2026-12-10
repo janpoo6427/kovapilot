@@ -43,6 +43,8 @@ import math
 from dataclasses import dataclass
 
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.hyundai.values import HyundaiKovaFlags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
+from opendbc.car.kova_flags import kova_flags  # KOVA kova_adrvonly2_1210: 우리 표시는 kovaFlags 칸에
 
 from openpilot.kovapilot.config.parked_setting import fresh_message
 from openpilot.kovapilot.longitudinal.lead_restart import MIN_DEPARTURE_MPS
@@ -63,7 +65,7 @@ CUT_IN_GO_SPEED = MIN_DEPARTURE_MPS    # m/s: the cut-in car this fast drives of
 
 
 def hold_available(CP) -> bool:
-  return (CP.brand == "hyundai" and bool(CP.flags & HyundaiFlags.CANFD) and bool(CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING)
+  return (CP.brand == "hyundai" and bool(CP.flags & HyundaiFlags.CANFD) and bool(kova_flags(CP) & HyundaiKovaFlags.CANFD_ANGLE_STEERING)
           and CP.openpilotLongitudinalControl)
 
 

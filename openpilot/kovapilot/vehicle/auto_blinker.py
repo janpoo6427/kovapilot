@@ -1,7 +1,7 @@
 """Automatic turn signal panda flag (steering.auto_blinker), chosen once per vehicle session.
 
 card sets HyundaiSafetyFlags.CANFD_SPAS_BLINKER on the Hyundai CAN-FD safety config before pandad configures panda safety,
-only on cars that take a turn signal in the parking ECU's SPAS frames (CarParams.kovaSpasBlinker, opendbc
+only on cars that take a turn signal in the parking ECU's SPAS frames (CarParams.kovaFlags SPAS_BLINKER, opendbc
 car/hyundai/spas_blinker.py) and only with the setting on (1 or 2). Without the flag panda passes no SPAS frame and opendbc
 sends none. Turning the setting on applies from the next start; turning it off stops the requests at once (modeld reads the
 setting every second, nav_blinker.NavBlinker), the flag stays until the next start.
@@ -43,9 +43,12 @@ def adrv_blinker_hold_supported(CP) -> bool:
   openpilot lights (session_supported) with Hyundai CAN FD angle steering and camera SCC. The camera ADRV_0x1ea itself is not in
   CarParams: the car controller holds by it only while that frame is fresh, SPAS otherwise (opendbc carcontroller.py).
   KOVA kova_adrvhold2_1209: 깜빡이를 켤 수 있는 현대·기아 CAN FD 각도 조향·카메라 SCC 차(카메라 0x1EA 는 차 쪽이 그때그때 봄)."""
-  from opendbc.car.hyundai.values import HyundaiFlags
+  from opendbc.car.hyundai.values import HyundaiFlags, HyundaiKovaFlags
+  from opendbc.car.kova_flags import kova_flags
   flags = int(getattr(CP, "flags", 0))
-  return (session_supported(CP) and bool(flags & HyundaiFlags.CANFD_ANGLE_STEERING) and
+  # KOVA kova_adrvonly2_1210 (janpoo 12/10 10:17 '가'·11:08 '추가 칸'·11:20): angle steering is a KOVA flag in CarParams.kovaFlags.
+  # KOVA kova_adrvonly2_1210: 각도 조향은 우리 표시칸 kovaFlags 에서 읽음.
+  return (session_supported(CP) and bool(kova_flags(CP) & HyundaiKovaFlags.CANFD_ANGLE_STEERING) and
           bool(flags & HyundaiFlags.CANFD_CAMERA_SCC))
 
 
