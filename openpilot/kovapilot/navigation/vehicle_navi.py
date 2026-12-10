@@ -38,6 +38,17 @@ SECTION_SOURCE = "vehicle_navi_section"
 SECTION_START_AVG = 510
 SECTION_MIN_LIMIT = 30
 SECTION_INVALID_LIMIT = 255
+# A stock navigation event ahead (CAN-FD 0x4BE/0x4B8, profile type 16): the NAV icon counts it for 120 s after the last one.
+# KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 순정 앞길 사건 뒤 120초 NAV 초록(표시만)
+NAVI_PROFILE_4BE_ADDR = 0x4BE  # CAN-FD E-CAN: carrot hyundai_canfd.dbc BO_ 1214 NEW_MSG_4BE
+NAVI_PROFILE_4B8_ADDR = 0x4B8  # CAN-FD E-CAN: carrot hyundai_canfd.dbc BO_ 1208 NEW_MSG_4B8 (the same layout)
+NAVI_PROFILE_ADDRS = frozenset((NAVI_PROFILE_4BE_ADDR, NAVI_PROFILE_4B8_ADDR))
+NAVI_PROFILE_EVENT_TYPE = 16  # PROLONG_PROFILE_TYPE of the events ahead: camera, speed bump, limit zone, school zone
+NAVI_PROFILE_MAX_VALUE = 0x1FF
+NAVI_PROFILE_ZONE_KIND = 7  # value & 0xF with no distance: a speed limit zone
+NAVI_PROFILE_MAX_OFFSET_M = 8190  # PROLONG_OFFSET 8191: no distance
+# rlog 000007f7 2026-12-09 (no app): events at most 91.2 s apart while driving; 120 s bridges them all
+STOCK_PROFILE_HOLD_NS = 120_000_000_000
 
 
 @dataclass(frozen=True)
@@ -208,3 +219,33 @@ class VehicleSectionTracker:
     return {"source": self.source, "session": self.session, "eventId": section.event_id, "sequence": self.sequence,
             "observedMonoTime": now_ns, "state": state, "roadMatch": True, "verifiedSinglePoint": True,
             "distanceM": 0.0, "targetMps": float(section.limit_kph / 3.6) if state != "clear" else 0.0}
+
+
+# The stock navigation events ahead for the NAV icon only: whether a frame is one, not which (the kinds are for tests).
+# KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 순정 앞길 사건이냐만 봄(표시만)
+@dataclass(frozen=True)
+class NaviProfile:
+  value: int
+  offset_m: int
+  profile_type: int
+
+
+def decode_navi_profile(dat: bytes) -> NaviProfile | None:
+  """0x4BE / 0x4B8, 8 bytes little endian (carrot NEW_MSG_4BE / NEW_MSG_4B8): PROLONG_VALUE 0|32@1+, PROLONG_OFFSET 32|13@1+ (m),
+  PROLONG_PROFILE_TYPE 54|5@1+. Other lengths are not this layout."""
+  if len(dat) != 8:
+    return None
+  raw = int.from_bytes(dat, "little")
+  return NaviProfile(raw & 0xFFFFFFFF, (raw >> 32) & 0x1FFF, (raw >> 54) & 0x1F)
+
+
+def navi_profile_event(profile: NaviProfile | None) -> bool:
+  """A stock navigation event ahead, as measured in the drive logs (kova_navlamp_1210 nl_gap.profile_event): profile type 16,
+  0 < value <= 0x1FF and either a limit zone (kind 7) with no distance or 0 < distance <= 8190 m. carrot
+  (_classify_vehicle_navi_profile) names them: camera kinds 0-2 with a speed code, speed bump 6, school zone 9, limit zone 7;
+  this keeps every type 16 value it reads, whatever the kind, since only whether one is ahead counts here."""
+  if profile is None or profile.profile_type != NAVI_PROFILE_EVENT_TYPE or not 0 < profile.value <= NAVI_PROFILE_MAX_VALUE:
+    return False
+  if (profile.value & 0xF) == NAVI_PROFILE_ZONE_KIND and profile.offset_m == 0:
+    return True
+  return 0 < profile.offset_m <= NAVI_PROFILE_MAX_OFFSET_M

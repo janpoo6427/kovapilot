@@ -35,6 +35,9 @@ from openpilot.kovapilot.navigation.vehicle_navi import HDA_INFO_4A3_ADDR, NAVI_
 # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): 순정 구간단속.
 from openpilot.kovapilot.navigation.vehicle_navi import (ALT_NAVI_ADDRS, NAVI_POSITION_4B4_ADDR, NAVI_SEGMENT_4B9_ADDR,
                                                          SECTION_SOURCE, VehicleSectionTracker, decode_navi_position_4b4)
+# The stock navigation events ahead for the NAV icon (kova_navfix_1210).
+# KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 순정 앞길 사건(NAV 표시만).
+from openpilot.kovapilot.navigation.vehicle_navi import NAVI_PROFILE_ADDRS, STOCK_PROFILE_HOLD_NS, decode_navi_profile, navi_profile_event
 
 
 LOOP_S = 0.05
@@ -99,6 +102,9 @@ class NavCamera:
     self.navi_position: tuple[int, int] | None = None  # (mono ns, 0x4B4 POS_RANGE_AVG_SPEED) of the last 0x4B4
     self.segment_4b9_seen = False
     self.alt_navi_seen = False  # an 8-byte 0x4B5 / 0x4DE: GV80-style stock navigation, 0x4B4 is no zone average there
+    # logMonoTime of the last stock navigation event ahead (0x4BE/0x4B8 on the camera warning's bus), for the NAV icon only.
+    # KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 마지막 순정 앞길 사건 시각
+    self.profile_event_ns: int | None = None
     # Road limit events only while plannerd follows them (the road speed limit sync on; kova_limitlower_1208: off / on, the
     # old 2 moved to on; kova_paramstree_1208: the road speed limit profile setting is retired, the profile follows the
     # driving personality in plannerd).
@@ -143,6 +149,11 @@ class NavCamera:
       # KOVA kova_stocksectfix_1208 (janpoo 12/08 07:06:59·07:19:42): CAN-FD 는 같은 버스 0x4B4·0x4B9·0x4B5·0x4DE 도 읽음.
       elif address == HDA_INFO_4A3_ADDR and frame.address in SECTION_FRAME_ADDRS and frame.src == bus:
         self._section_frame(frame.address, bytes(frame.dat), event.logMonoTime)
+      # CAN-FD: the stock navigation events ahead on the same bus (8 bytes), each one restarting the NAV icon's 120 s.
+      # KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 0x4BE/0x4B8 사건마다 다시 셈
+      elif address == HDA_INFO_4A3_ADDR and frame.address in NAVI_PROFILE_ADDRS and frame.src == bus:
+        if navi_profile_event(decode_navi_profile(bytes(frame.dat))):
+          self.profile_event_ns = event.logMonoTime
 
   def _section_frame(self, address: int, dat: bytes, mono_ns: int) -> None:
     if address == NAVI_POSITION_4B4_ADDR:
@@ -187,6 +198,10 @@ class NavCamera:
     warning = self.warning[1] if self.warning is not None and 0 <= now_ns - self.warning[0] <= SIGNAL_TIMEOUT_NS else None
     # The car navigation reports road info: a road speed limit or a camera warning, within SIGNAL_TIMEOUT_NS.
     self.vehicle_valid = warning is not None and (warning.limit_kph > 0 or warning.camera)
+    # Or a stock navigation event ahead within STOCK_PROFILE_HOLD_NS: the NAV icon only (the app's 4 s, 0x4A3's 1 s as they are).
+    # KOVA kova_navfix_1210 (janpoo 12/10 13:11 '신호가 들어올 때마다 타이머 갱신', 13:25 A 120초, 13:30 '앱은 따로'): 순정 앞길 사건 120초 안이면 참
+    self.vehicle_valid = self.vehicle_valid or (self.profile_event_ns is not None and
+                                                0 <= now_ns - self.profile_event_ns <= STOCK_PROFILE_HOLD_NS)
     self.road_limit_kph = road_limit_choice(self.v2_live, snapshot.road_limit_kph, connected, warning)
     if not self.vehicle_cameras:
       warning = None
