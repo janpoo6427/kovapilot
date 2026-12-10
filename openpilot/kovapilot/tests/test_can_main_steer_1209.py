@@ -98,7 +98,9 @@ def test_card_flag_on_supported_cars_whatever_the_settings():
       assert bool(alt & AE.STOCK_AUTO_CRUISE) is auto_cruise  # the automatic cruise flag now also on CAN
       assert can_auto_main_enabled(cp) is (always_on or auto_cruise)
       assert stock_auto_cruise_flag(cp) is auto_cruise
-  for cp in (can_cp(long=True), tal._cp(always_on=False), can_cp(model="hyundaiCanfd")):
+  # KOVA kova_canmain2_1210 (janpoo 12/10 09:29, 09:42 승인): openpilot longitudinal CAN takes the flag too (before: not)
+  assert cms.apply_can_main_steer(can_cp(long=True))
+  for cp in (tal._cp(always_on=False), can_cp(model="hyundaiCanfd")):
     assert not cms.apply_can_main_steer(cp) and not cp.alternativeExperience & AE.HYUNDAI_CAN_MAIN_STEER
   cp = can_cp()
   cp.passive = True
@@ -320,7 +322,8 @@ def test_link_automatic_cruise_supported_on_can_stock_longitudinal():
   assert auto_cruise_capable(cp)
   states = condition_states(car_facts(cp), release_branch=False, longitudinal_saved=False, disengage_on_accelerator=False)
   assert states["autoCruiseCapable"] == "met"
-  assert not auto_cruise_capable(can_cp(long=True))  # openpilot longitudinal CAN: as before (kova_sorentolongimpl_1207)
+  # KOVA kova_canmain2_1210 (janpoo 12/10 09:29, 09:42 승인 ②A): openpilot longitudinal CAN supported too (before: not, 12/07)
+  assert auto_cruise_capable(can_cp(long=True))
   assert apply_stock_auto_cruise(cp, True) and cp.alternativeExperience & AE.STOCK_AUTO_CRUISE
   assert not apply_stock_auto_cruise(cp, False) and not cp.alternativeExperience & AE.STOCK_AUTO_CRUISE
 
@@ -346,7 +349,9 @@ def _random_drive(cp, seed, steps=3000):
 
 
 def test_canfd_and_openpilot_longitudinal_can_unchanged():
-  for make in (lambda: tal._cp(), lambda: tal._cp(always_on=False), lambda: can_cp(long=True, always_on=True)):
+  # KOVA kova_canmain2_1210 (janpoo 12/10 09:29, 09:42 승인): openpilot longitudinal CAN left this range - the flag turns its MAIN
+  # switch on (tests/test_can_oplong_main_1210.py); CAN FD as before
+  for make in (lambda: tal._cp(), lambda: tal._cp(always_on=False)):
     for seed in range(4):
       cp, flagged = make(), make()
       flagged.alternativeExperience |= AE.HYUNDAI_CAN_MAIN_STEER  # the flag alone does not turn it on there
