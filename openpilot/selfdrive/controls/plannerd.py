@@ -23,6 +23,7 @@ from openpilot.kovapilot.config.personality_weights import received_personality
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
 from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
+from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
@@ -65,7 +66,10 @@ def main():
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters'],
                            poll='modelV2')
   delay = CP.longitudinalActuatorDelay
-  longitudinal_supported = CP.openpilotLongitudinalControl and not CP.dashcamOnly
+  # KOVA kova_teslalongimpl_1210 (janpoo 12/10 22:38:30 'B'): not on a car whose openpilot longitudinal runs the stock planner only (Tesla, stock_plan.py):
+  # no profiles, speed caps, curve or turn slowdown, launch or lane change speed there
+  # KOVA kova_teslalongimpl_1210: 테슬라 콤마 종방향은 우리 덧붙임 0(프로필·상한·커브·회전 감속·출발·차로 변경 속도)
+  longitudinal_supported = longitudinal_addons(CP)
   profiles = read_profiles(params) if longitudinal_supported else {}
   # KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): what the saved settings say (the road limit kind on
   # while the road speed limit sync is 2); the road limit runtime runs the profile of the driving personality, worked out every
