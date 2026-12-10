@@ -152,7 +152,10 @@ def test_tailscale_accepts_the_paired_owner(tmp_path):
   assert hmac.digest(access.owner_secret, READ_TOKEN_CONTEXT, "sha256").hex() == phone
 
 
-def test_paired_phone_gets_owner_actions_over_wifi(tmp_path, monkeypatch):
+def test_paired_phone_gets_owner_actions_over_wifi(tmp_path, monkeypatch, capsys):
+  from openpilot.kovapilot.gateway import owner_registry
+
+  monkeypatch.setattr(owner_registry, "DEVICE_PACKAGES", tmp_path / "python")
   access, context = _local_access(tmp_path)
   access.address = ipaddress.IPv4Interface("127.0.0.1/32")
   monkeypatch.setattr(lan, "PRIVATE_NETWORKS", (access.address.network,))
@@ -223,18 +226,28 @@ def test_paired_phone_gets_owner_actions_over_wifi(tmp_path, monkeypatch):
           assert response.status == 202
         assert reboots == [True]
 
-        # Pairing again on the device replaces the owner; the old phone is refused.
+        # Record the first phone before enrolling a second independent owner.
+        owner_registry.main(["list"])
+        [first_row] = capsys.readouterr().out.splitlines()
+        first_id = first_row.split("\t", 1)[0]
         await asyncio.sleep(3.1)
         pairing.new_code = lambda: "222222"
         async with client.post("/v1/owner/pair") as response:
           assert response.status == 200
         async with client.post("/v1/owner/confirm", json={"code": "222222"}) as response:
+          assert response.status == 200
           new_token = (await response.json())["token"]
         assert new_token != token
+        second_owner = {"Authorization": f"Bearer {new_token}"}
+        for headers in (owner, second_owner):
+          status, body = await health(headers)
+          assert (status, body["owner"]) == (200, True)
+
+        owner_registry.main(["revoke", first_id])
         status, _ = await health(owner)
         assert status == 401
-        status, body = await health({"Authorization": f"Bearer {new_token}"})
-        assert body["owner"] is True
+        status, body = await health(second_owner)
+        assert (status, body["owner"]) == (200, True)
 
     finally:
       await runner.cleanup()
