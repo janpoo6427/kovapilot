@@ -38,10 +38,10 @@ AUTO_CRUISE_KEY = "engagement.auto_cruise"
 # KOVA kova_ldwvib_1209 (janpoo 12/09 08:08): the lane departure haptic flag, chosen once per session (card). KOVA: 차선 이탈 진동
 LANE_DEPARTURE_HAPTIC_KEY = "engagement.lane_departure_haptic"
 # the settings card applies through CarParams flags once per session (card.py, before pandad sets the panda safety)
-# KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the driver's turn signal hold by ADRV_0x1ea, its panda flag
-# chosen once per session (card). KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지(다음 시동부터).
-ADRV_BLINKER_HOLD_KEY = "steering.driver_blinker_adrv_hold"
-SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY, LANE_DEPARTURE_HAPTIC_KEY, ADRV_BLINKER_HOLD_KEY)
+# KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가'): the labs switch steering.driver_blinker_adrv_hold (kova_adrvhold2_1209)
+# is retired - card asks the 0x1EA hold with the automatic turn signal running 2 (no session key of its own).
+# KOVA kova_adrvonly2_1210: 실험실 0x1EA 유지 스위치 은퇴 — 세션 키에서 뺌(자동 방향지시등 실제 값 2 로 card 가 정함).
+SESSION_KEYS = (ALWAYS_ON_KEY, STOCK_HANDS_OFF_CLEAR_KEY, AUTO_BLINKER_KEY, LANE_DEPARTURE_HAPTIC_KEY)
 
 
 @dataclass(frozen=True)
@@ -62,7 +62,6 @@ def _session_flags(cp) -> SessionFlags:
   from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
   from openpilot.kovapilot.vehicle.stock_hda_road import stock_hands_off_clear_available
   from openpilot.kovapilot.lateral.lane_departure_haptic import lane_departure_haptic_available  # KOVA kova_ldwvib_1209
-  from openpilot.kovapilot.vehicle.auto_blinker import ADRV_HOLD_FLAG, adrv_blinker_hold_supported  # KOVA kova_adrvhold2_1209
   from opendbc.car.kova_flags import KovaFlags, kova_flags  # KOVA kova_adrvonly2_1210: CarParams.kovaFlags
 
   experience = int(cp.alternativeExperience)
@@ -73,7 +72,6 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HANDS_OFF_CLEAR_KEY: stock_hands_off_clear_available(cp),
     AUTO_BLINKER_KEY: blinker_session_supported(cp),
     LANE_DEPARTURE_HAPTIC_KEY: lane_departure_haptic_available(cp),  # KOVA kova_ldwvib_1209
-    ADRV_BLINKER_HOLD_KEY: adrv_blinker_hold_supported(cp),  # KOVA kova_adrvhold2_1209
   }
   flag = {
     # KOVA kova_lfabtn_1208 (janpoo 12/08 18:03 A): the LFA-only car has the flag with the setting off (the LFA button), the
@@ -83,9 +81,6 @@ def _session_flags(cp) -> SessionFlags:
     STOCK_HANDS_OFF_CLEAR_KEY: bool(experience & AE.STOCK_HANDS_OFF_CLEAR),
     AUTO_BLINKER_KEY: blinker,
     LANE_DEPARTURE_HAPTIC_KEY: bool(experience & AE.LANE_DEPARTURE_HAPTIC),  # KOVA kova_ldwvib_1209
-    # KOVA kova_adrvhold2_1209: the panda flag on the Hyundai CAN FD safety config. KOVA: 판다 설정값 비트 4096
-    ADRV_BLINKER_HOLD_KEY: bool(configs) and str(configs[-1].safetyModel) == "hyundaiCanfd" and
-                           bool(configs[-1].safetyParam & ADRV_HOLD_FLAG),
   }
   # bridges/auto_engage_runtime.py AutoEngageRuntime: openpilot longitudinal engages, or the stock automatic cruise (the same
   # function as the condition autoCruiseCapable, config/setting_conditions.py)

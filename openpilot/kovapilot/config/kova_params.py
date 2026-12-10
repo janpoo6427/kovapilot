@@ -42,6 +42,11 @@ STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
 # value (the janpoo comma has 2) is not read and is dropped at the next write, the settings import skips it.
 # KOVA kova_frontcell_1209: 은퇴 — 차선 카메라 뺌, 저장값(장푸님 차 2)은 안 읽고 다음 쓰기에서 지움.
 LANE_CAMERA_RETIRED_KEY = "steering.lane_camera_nav_edge"
+# KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가'): retired - the driver's turn signal hold goes by the camera 0x1EA on
+# every car whose start fingerprint shows it (no switch), elsewhere it does not run; a saved value is not read and is dropped at
+# the next write, the settings import skips it.
+# KOVA kova_adrvonly2_1210: 은퇴 — 0x1EA 가 보인 차는 늘 0x1EA 로 유지(스위치 없음), 아닌 차는 유지 안 함. 저장값은 안 읽고 다음 쓰기에서 지움.
+ADRV_BLINKER_HOLD_RETIRED_KEY = "steering.driver_blinker_adrv_hold"
 # kova_limitsync_1203 (janpoo 12/03 20:18): the road speed limit sync (card). KOVA kova_limitlower_1208 (janpoo 12/08 20:11:50,
 # 20:16:59 '1. A 2. A'): now 0 off / 1 on = lower only under a new key; the old key (0 off, 1 raise only, 2 raise and lower)
 # moves to it (RENAMED_KEYS: 2 on, 1 and 0 off).
@@ -82,6 +87,7 @@ RENAMED_KEYS = {
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
                           STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
                           LANE_CAMERA_RETIRED_KEY,  # KOVA kova_frontcell_1209
+                          ADRV_BLINKER_HOLD_RETIRED_KEY,  # KOVA kova_adrvonly2_1210
                           *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # kova_settingsfix_1204 (janpoo 12/04 11:15, 13:47, 13:54): kova_params.json is the one definition of every setting. A setting

@@ -55,7 +55,8 @@ class CarFacts:
   # KOVA kova_ldwvib_1209 (janpoo 12/09 07:29·08:08 '1. A 2. 30 3. A'): laneDepartureHaptic (engagement.lane_departure_haptic).
   # KOVA kova_ldwvib_1209: 차선 이탈 진동 차 조건.
   lane_departure_haptic: bool | None = None
-  # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): adrvBlinkerHold (steering.driver_blinker_adrv_hold).
+  # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): adrvBlinkerHold. KOVA kova_adrvonly2_1210 ('가' 2): the one-touch
+  # hold, ① and the automatic turn signal 2 need it (the labs switch retired).
   # KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 차 조건.
   adrv_blinker_hold: bool | None = None
 
@@ -108,6 +109,7 @@ def lane_departure_haptic_capable(cp) -> bool:
 
 # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the car takes the driver's turn signal hold by the camera
 # ADRV_0x1ea (a car whose turn signal openpilot lights with Hyundai CAN FD angle steering and camera SCC, card apply_adrv_blinker_hold).
+# KOVA kova_adrvonly2_1210 ('가' 1): and whose start fingerprint showed the camera ADRV_0x1ea (kovaFlags CANFD_ADRV_HOLD_FP).
 # KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 지원 차 — 판단은 이 한 곳.
 def adrv_blinker_hold_capable(cp) -> bool:
   from openpilot.kovapilot.vehicle.auto_blinker import adrv_blinker_hold_supported

@@ -68,11 +68,14 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 
 AUTO_BLINKER_KEY = "steering.auto_blinker"
-# KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): labs '운전자 깜빡이 유지를 0x1EA로' (off by default):
-# with it on the driver's turn signal openpilot keeps ('hold' and its 'lane') is lit as leftHold / rightHold (the car holds it
-# by the camera ADRV_0x1ea byte 3 bits 5-6 where card set the panda flag, opendbc spas_blinker.py), 'turn' stays SPAS.
-# KOVA kova_adrvhold2_1209: 실험실 '운전자 깜빡이 유지를 0x1EA로'(기본 끔) — 켜면 'hold'·'lane' 은 유지 값으로, 'turn' 은 그대로.
-ADRV_HOLD_KEY = "steering.driver_blinker_adrv_hold"
+# KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가') 3: the driver's turn signal openpilot keeps ('hold' and its 'lane') is
+# lit as leftHold / rightHold on a session whose panda flag CANFD_ADRV_BLINK_HOLD card set (the car holds it by the camera
+# ADRV_0x1ea byte 3 bits 5-6, opendbc spas_blinker.py), 'turn' stays SPAS. No switch any more (the labs switch
+# steering.driver_blinker_adrv_hold of kova_adrvhold2_1209 is retired): card sets the flag where the car takes it
+# (vehicle/auto_blinker.py adrv_blinker_hold_supported: the start fingerprint showed the camera 0x1EA) with the automatic turn
+# signal running 2; elsewhere 'hold' and 'lane' do not run (the one-touch hold unsupported, the automatic turn signal runs 1).
+# KOVA kova_adrvonly2_1210: 0x1EA 유지 세션(판다 비트 4096)이면 'hold'·'lane' 은 유지 값, 'turn' 은 SPAS — 실험실 스위치 은퇴.
+ADRV_HOLD_FLAG = HyundaiSafetyFlags.CANFD_ADRV_BLINK_HOLD.value
 MODE_OFF, MODE_TURN, MODE_LANE = 0, 1, 2
 MODE_DEFAULT = MODE_OFF
 LEFT, RIGHT = "left", "right"
@@ -145,28 +148,29 @@ def read_auto_blinker(params) -> int:
     return MODE_DEFAULT
 
 
-def read_driver_blinker_adrv_hold(params) -> int:
-  """KOVA kova_adrvhold2_1209: the saved steering.driver_blinker_adrv_hold (0 off, 1 on). Never raises: off then."""
-  try:
-    from openpilot.kovapilot.config.kova_params_cache import kova_values
-    value = kova_values(params)[ADRV_HOLD_KEY]
-    return value if type(value) is int and value in (0, 1) else 0
-  except Exception:
-    return 0
+def nav_blinker_adrv_hold_session(CP) -> bool:
+  """KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가') 3: this vehicle session holds the driver's turn signal by the camera
+  ADRV_0x1ea: card set the panda flag CANFD_ADRV_BLINK_HOLD with the turn signal flag at this start (vehicle/auto_blinker.py).
+  KOVA kova_adrvonly2_1210: 이 시동에 card 가 판다 비트 4096 을 세웠나(0x1EA 유지 세션)."""
+  if not nav_blinker_session_output(CP):
+    return False
+  configs = list(getattr(CP, "safetyConfigs", ()))
+  return bool(configs[-1].safetyParam & ADRV_HOLD_FLAG)
 
 
-def driver_blinker_adrv_hold_on(params) -> bool:
-  """KOVA kova_adrvhold2_1209: the switch runs by its setting dependencies (the labs switch, the automatic turn signal 2), the
-  one judgement of the definition (config/setting_conditions.py setting_effective); the car takes it only where card sets the
-  panda flag (vehicle/auto_blinker.py apply_adrv_blinker_hold) and the car controller sees a fresh camera ADRV_0x1ea, SPAS
-  otherwise. Never raises: off then. KOVA kova_adrvhold2_1209: 설정 조건(실험실·자동 방향지시등 2)으로 켬 판단, 차 조건은 card·차 쪽."""
+def read_auto_blinker_running(params, CP) -> int:
+  """KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가') 2·(f): the automatic turn signal the car runs with this start's
+  CarParams, by the one judgement of the definition (config/setting_conditions.py car_effective): 2 needs the lane change
+  'On steering input' or 'Automatic' and the driver turn signal hold by 0x1EA (condition adrvBlinkerHold), else 1. Never
+  raises: then the saved value, at most 1. KOVA kova_adrvonly2_1210: 차가 실제로 도는 값(저장 2 라도 0x1EA 없는 차는 1)."""
   try:
     from openpilot.kovapilot.config.kova_params import bundled_setting
     from openpilot.kovapilot.config.kova_params_cache import kova_values
-    from openpilot.kovapilot.config.setting_conditions import setting_effective
-    return setting_effective(bundled_setting(ADRV_HOLD_KEY), kova_values(params)) == 1
+    from openpilot.kovapilot.config.setting_conditions import car_effective
+    value = car_effective(bundled_setting(AUTO_BLINKER_KEY), kova_values(params), CP, params)
+    return value if type(value) is int and value in (MODE_OFF, MODE_TURN, MODE_LANE) else MODE_DEFAULT
   except Exception:
-    return False
+    return min(read_auto_blinker(params), MODE_TURN)
 
 
 @dataclass(frozen=True)
@@ -290,14 +294,14 @@ class NavBlinker:
     self.session_output = nav_blinker_session_output(CP)
     self.standstill_ms = max(float(getattr(CP, "minSteerSpeed", 0.0)), STANDSTILL_MS)  # controlsd standstill
     self.params = params
+    self.CP = CP  # KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가'): the running value is judged with this start's CarParams
     self.fixed = mode
-    self.mode = mode if mode is not None else (read_auto_blinker(params) if params is not None else MODE_DEFAULT)
+    self.mode = mode if mode is not None else (read_auto_blinker_running(params, CP) if params is not None else MODE_DEFAULT)
     self.poll_frame = 0
-    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): adrv_hold fixes the labs switch (tests, replays: 1 on)
-    # KOVA kova_adrvhold2_1209: 0x1EA 유지 스위치(고정값은 시험·재생, 아니면 1초마다 읽음).
+    # KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가') 3: this session holds the driver's turn signal by 0x1EA (the panda
+    # flag card set at the start); adrv_hold fixes it (tests, replays: 1 on). KOVA kova_adrvonly2_1210: 이 시동 0x1EA 유지(판다 비트).
     self.adrv_fixed = adrv_hold
-    self.adrv_hold_on = (adrv_hold == 1) if adrv_hold is not None else (driver_blinker_adrv_hold_on(params) if params is not None
-                                                                        else False)
+    self.adrv_hold_on = (adrv_hold == 1) if adrv_hold is not None else nav_blinker_adrv_hold_session(CP)
     self.odo = 0.0  # m of wheel distance since start
     self.side: str | None = None  # the side lit now
     self.reason = ""  # 'turn' or 'lane' while lit
@@ -318,7 +322,7 @@ class NavBlinker:
     self.done_side: str | None = None  # the last guide point lit (or stopped): not again
     self.done_point = 0.0
     self.lane_stopped = False  # the driver stopped the turn signal of this lane change
-    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): with the labs switch, the side whose lane change
+    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): on a 0x1EA hold session, the side whose lane change
     # hold goes on after the driver's same stalk stopped 'lane' (to the end of that lane change; None: none)
     # KOVA kova_adrvhold2_1209: 스위치 켬 — 같은 쪽 레버로 'lane' 이 멈춘 뒤에도 그 차선 변경 끝까지 유지하는 쪽.
     self.adrv_lane_side: str | None = None
@@ -332,9 +336,7 @@ class NavBlinker:
     self.poll_frame += 1
     if self.poll_frame >= SETTING_POLL_FRAMES:
       self.poll_frame = 0
-      self.mode = read_auto_blinker(self.params)
-      if self.adrv_fixed is None:  # KOVA kova_adrvhold2_1209: the labs switch applies at once (off at once, on with the flag)
-        self.adrv_hold_on = driver_blinker_adrv_hold_on(self.params)
+      self.mode = read_auto_blinker_running(self.params, self.CP)  # KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가'): the value the car runs
 
   # ---- the lamp seen by DesireHelper and AutoLaneChange
   def hold_dir(self):
@@ -423,13 +425,13 @@ class NavBlinker:
       lamp = CS.leftBlinker if self.mask_side == LEFT else CS.rightBlinker
       if self.mask_frames * DT_MDL >= MASK_TAIL_S or (not lamp and self.mask_frames * DT_MDL >= 1.0):
         self.mask_side, self.mask_frames, self.driver_took = None, 0, False
-    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): with the labs switch the driver's turn signal openpilot
+    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): on a 0x1EA hold session (kova_adrvonly2_1210: no switch) the driver's turn signal openpilot
     # keeps (the one-touch hold and its lane change) is the hold value; the navigation turn signal ('turn') as before.
     # KOVA kova_adrvhold2_1209: 스위치 켬이면 'hold'·'lane' 은 유지 값(차가 0x1EA 로), 'turn' 은 그대로.
     if side is not None and self.adrv_hold_on and reason in ("hold", "lane"):
       self.adrv_lane_side = None
       return TurnSignal.leftHold if side == LEFT else TurnSignal.rightHold
-    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): with the labs switch the driver's same stalk during
+    # KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): on a 0x1EA hold session the driver's same stalk during
     # openpilot's lane change ('lane' lit in the frame before, stopped now by that stalk alone) keeps the hold to the end of that
     # lane change (laneChangeStarting, as 'lane' would have); the other stalk, its lamp, a cancel, leaving Drive, steering off or
     # an unknown stalk end it. Only the value sent: DesireHelper and AutoLaneChange see the same as with the switch off.
@@ -441,7 +443,7 @@ class NavBlinker:
 
   def _adrv_lane(self, CS, prev, side, lane_blocked: str, cancelled: bool, lane_change_state, lane_change_direction) -> str | None:
     """KOVA kova_adrvhold2_1209 (janpoo 12/10 00:58 '동작을 다시 정리하자'): the side of the lane change hold the driver's same
-    stalk does not end (labs switch only), None otherwise; it starts in the frame 'lane' stops by that stalk alone."""
+    stalk does not end (a 0x1EA hold session only), None otherwise; it starts in the frame 'lane' stops by that stalk alone."""
     keep = self.adrv_lane_side
     if not self.adrv_hold_on or side is not None:
       self.adrv_lane_side = None

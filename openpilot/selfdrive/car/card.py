@@ -34,7 +34,7 @@ from openpilot.kovapilot.engagement.park_cancel_hold import DASHCAM_MODE_PARAM
 from openpilot.kovapilot.vehicle.stock_auto_cruise import apply_stock_auto_cruise
 from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_auto_blinker_mode
 from openpilot.kovapilot.vehicle.auto_blinker import apply_adrv_blinker_hold  # KOVA kova_adrvhold2_1209
-from openpilot.kovapilot.navigation.nav_blinker import driver_blinker_adrv_hold_on  # KOVA kova_adrvhold2_1209
+from openpilot.kovapilot.vehicle.auto_blinker import read_adrv_blinker_hold  # KOVA kova_adrvonly2_1210
 from openpilot.kovapilot.vehicle.radar_scc_check import RadarSccCheck, radar_scc_check_supported, read_radar_scc_moved
 
 from opendbc.car import DT_CTRL, structs
@@ -211,10 +211,11 @@ class Car:
     apply_steer_stock_info(self.CP, True)
     # automatic turn signal (steering.auto_blinker) panda flag, also chosen once per session
     apply_auto_blinker(self.CP, read_auto_blinker_mode(self.params))
-    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the driver's turn signal hold by the camera ADRV_0x1ea
-    # (labs steering.driver_blinker_adrv_hold), also chosen once per session and only with the turn signal flag above.
-    # KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 비트(실험실 스위치 켬 ∧ 위 깜빡이 비트 ∧ 지원 차, 시동마다 한 번 — 다음 시동부터).
-    apply_adrv_blinker_hold(self.CP, driver_blinker_adrv_hold_on(self.params))
+    # KOVA kova_adrvhold2_1209 (janpoo 12/09 23:24 ㉠A·㉡A·㉢A): the driver's turn signal hold by the camera ADRV_0x1ea, also
+    # chosen once per session and only with the turn signal flag above. KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가') 3:
+    # no switch - asked with the automatic turn signal running 2 on this car (the start fingerprint showed the camera 0x1EA).
+    # KOVA kova_adrvonly2_1210: 운전자 깜빡이 0x1EA 유지 비트(자동 방향지시등 실제 값 2 ∧ 위 깜빡이 비트 ∧ 지원 차, 시동마다 한 번 — 다음 시동부터).
+    apply_adrv_blinker_hold(self.CP, read_adrv_blinker_hold(self.params, self.CP))
     # KOVA kova_sorentolongimpl_1207: the radar rewiring check of this start, on the cars it is for (decision 1 A)
     self.radar_scc_check = RadarSccCheck(self.CP, self.params) if radar_scc_check_supported(self.CP) else None
 
