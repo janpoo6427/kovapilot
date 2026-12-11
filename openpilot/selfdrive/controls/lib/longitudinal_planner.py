@@ -17,12 +17,16 @@ from openpilot.kovapilot.longitudinal.free_accel import FreeRoadRaise, hold_reas
 # KOVA: 앞차 따라 출발에 모델 후보와 나머지 후보를 따로 넘김
 from openpilot.kovapilot.longitudinal.launch_profile import LeadGoInputs
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
+from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only  # KOVA kova_teslalongimpl_1210: 테슬라는 순정 계획기만
+from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 쪽은 콤마 종방향 차 전부
+from openpilot.kovapilot.longitudinal.limit_display import LimitDisplay  # KOVA kova_limithudimpl_1211: 제한 동안 콤마 화면 목표·까닭
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, get_T_FOLLOW
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_jerk_factor  # KOVA kova_teslalongimpl_1210: 순정 MPC 무게
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (A_CHANGE_COST, A_EGO_COST, DANGER_ZONE_COST, J_EGO_COST,
                                                                            LIMIT_COST, V_EGO_COST, X_EGO_COST, X_EGO_OBSTACLE_COST)
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop, smooth_value
@@ -111,6 +115,20 @@ class LongitudinalPlanner:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): longitudinalPlan.kovaLeadGo of the last update
     # KOVA: 앞차 떠남 칸(0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중)
     self.kova_lead_go = 0
+    # KOVA kova_teslalongimpl_1210 (janpoo 12/10 22:38:30 'B'): the stock planner only (Tesla, kovapilot/longitudinal/stock_plan.py): the stock MPC
+    # weights and cruise limits, no speed caps, stopped lead brake (E1), free road raise or early approach
+    # KOVA kova_teslalongimpl_1210: 순정 계획기만(테슬라) — 순정 MPC 무게·크루즈 한도, 상한·E1·빈 길 가속·먼 앞차 일찍 줄임 0
+    self.kova_stock_plan = stock_plan_only(CP)
+    # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 08:15:59 '5. 현대 기아에서 현재 적용되는 모든 감속 목표를 적용해 주세요',
+    # 08:28:36, 09:13:08 '2.A' 감속 쪽만): the slowing down side - the speed caps, the driving personality slowing down
+    # limit, the stopped lead brake (E1), the early approach - runs on every car with openpilot longitudinal
+    # (stock_plan.decel_targets, Tesla too); on Tesla the stock MPC weight, the stock acceleration limit and no free road raise
+    # stay. Every other car: False, as kova_stock_plan.
+    # KOVA: 감속 쪽(상한·성향 감속 한도·E1·먼 앞차)은 콤마 종방향 차 전부 — 테슬라도 MPC 무게·가속 한도 순정·빈 길 가속 0 은 그대로.
+    self.kova_stock_decel = self.kova_stock_plan and not decel_targets(CP)
+    # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.', 09:13:08 '3. A'): the comma screen limit display (B and its reason),
+    # worked out from the plan once it is made; no plan value reads it. KOVA: 제한 동안 콤마 화면 목표·까닭(계획 값 손 0).
+    self.kova_limit_display = LimitDisplay(CP, dt)
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -171,6 +189,8 @@ class LongitudinalPlanner:
     # kova_launchaccelpush2_1205, janpoo 12/05 18:40 '2.B'), as the turn cruise limits below. KOVA: 회전 안·회전 뒤 풀릴 때까지는 지금 무게.
     if leaving_turn:
       jerk_factor = turn_mpc_jerk_factor(personality)
+    elif self.kova_stock_plan:  # KOVA kova_teslalongimpl_1210: long_mpc.set_weights 의 순정 값
+      jerk_factor = get_jerk_factor(personality)
     else:
       jerk_factor = mpc_jerk_factor(personality)
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
@@ -193,7 +213,9 @@ class LongitudinalPlanner:
     # (selfdrived: with openpilot engaged) and brakes at ACCEL_MIN below (kovapilot/longitudinal/stopped_scc_lead.py). The MPC
     # warning is unchanged; leadTwo never starts it (janpoo 12/06 13:29:52 2 A).
     # KOVA: SCC 앞차(첫째) 2 m 앞에 서는 데 2.5 m/s² 넘게 필요하면 같은 충돌 경고 + 아래 -3.5 후보.
-    stopped_lead_brake = self.stopped_lead_brake.update(sm['radarState'].leadOne, v_ego, sm['carState'].standstill)
+    # KOVA kova_teslalongimpl_1210: not with the stock planner only (E1 0). KOVA: 순정 계획기만이면 E1 0
+    # KOVA kova_tesladecelimpl_1211: with openpilot longitudinal on Tesla too (kova_stock_decel). KOVA: 콤마 종방향이면 테슬라도 E1
+    stopped_lead_brake = not self.kova_stock_decel and self.stopped_lead_brake.update(sm['radarState'].leadOne, v_ego, sm['carState'].standstill)
     self.fcw = self.fcw or stopped_lead_brake
     if self.fcw:
       cloudlog.info("FCW triggered")
@@ -222,8 +244,12 @@ class LongitudinalPlanner:
     # before selfdriveState is received. A forced deceleration (forceDecel: v_cruise 0) keeps A_CRUISE_MIN and ACCEL_MAX.
     # The cruise jerk limits below in get_cruise_accel are unchanged, so a level changed while driving is followed within them.
     # KOVA: 설정 속도에 맞추는 크루즈 후보의 감속·가속 한도가 주행 성향을 따른다(2칸·못 받음·강제 감속은 지금과 같음).
-    if sm['controlsState'].forceDecel:
+    if sm['controlsState'].forceDecel or self.kova_stock_decel:  # KOVA kova_teslalongimpl_1210: 순정 계획기만이면 순정 한도
       a_cruise_min, a_cruise_max = A_CRUISE_MIN, ACCEL_MAX
+    elif self.kova_stock_plan:
+      # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '2.A' 감속 쪽만): the slowing down limit of the driving personality and
+      # the stock acceleration limit (Tesla). KOVA: 감속 한도만 주행 성향(1칸 0.8·2칸 0.5·3칸 0.4·4칸 0.3 m/s²), 가속 한도는 순정 ACCEL_MAX.
+      a_cruise_min, a_cruise_max = cruise_accel_limits(received_personality(sm), v_ego)[0], ACCEL_MAX
     elif leaving_turn:
       # KOVA kova_launchaccelpush_1205 (janpoo 12/05 17:00 '2.B'): in a turn and after it until the launch state is done (see
       # leaving_turn above), the cruise limits of before (personality_weights.TURN_CRUISE_ACCEL_LIMITS), as the turn limits themselves.
@@ -238,8 +264,11 @@ class LongitudinalPlanner:
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
+    # KOVA kova_teslalongimpl_1210: no speed caps and free road raise with the stock planner only. KOVA: 순정 계획기만이면 상한·빈 길 가속 0
+    # KOVA kova_tesladecelimpl_1211: the speed caps with openpilot longitudinal on Tesla too (the free road raise below stays off
+    # there). KOVA: 상한은 콤마 종방향이면 테슬라도(빈 길 가속은 아래에서 테슬라 0 그대로).
     caps_enabled = (self.CP.openpilotLongitudinalControl and not self.CP.dashcamOnly and not reset_state and
-                    not sm['controlsState'].forceDecel)
+                    not sm['controlsState'].forceDecel and not self.kova_stock_decel)
     # KOVA: a curve or navigation turn cap still being applied stays here after its input stops counting, to be released below
     releasing = self.a_speed_cap is not None and (self.speed_cap_releasing or self.speed_cap_source in SLOW_RELEASE_SOURCES)
     if caps_enabled and (camera_eligible or curve_eligible or road_limit_eligible or bump_eligible or nav_turn_eligible or
@@ -320,12 +349,16 @@ class LongitudinalPlanner:
     reasons = hold_reasons(a_e2e=output_a_target_e2e, should_stop_e2e=output_should_stop_e2e, model=sm['modelV2'],
                            radar_state=sm['radarState'], capped=capped, turn_ahead_m=turn_ahead_m, v_ego=v_ego,
                            standstill=sm['carState'].standstill)
-    a_e2e_raised = self.free_raise.update(enabled=caps_enabled, reasons=reasons, a_e2e=output_a_target_e2e, v_ego=v_ego,
+    # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '2.A'): the free road raise (the acceleration side) stays off on Tesla.
+    # KOVA: 빈 길 가속(가속 쪽)은 테슬라 0 그대로.
+    a_e2e_raised = self.free_raise.update(enabled=caps_enabled and not self.kova_stock_plan, reasons=reasons, a_e2e=output_a_target_e2e, v_ego=v_ego,
                                           v_cruise=v_cruise, personality=personality, nav_known=nav_known)
     if a_e2e_raised != output_a_target_e2e:
       candidates[2] = (a_e2e_raised, LongitudinalPlanSource.e2e, output_should_stop_e2e)
 
-    approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel
+    # KOVA kova_teslalongimpl_1210: no early approach with the stock planner only. KOVA: 순정 계획기만이면 먼 앞차 일찍 줄임 0
+    # KOVA kova_tesladecelimpl_1211: with openpilot longitudinal on Tesla too (kova_stock_decel). KOVA: 콤마 종방향이면 테슬라도 먼 앞차
+    approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel and not self.kova_stock_decel
     a_approach = self.update_approach(sm['radarState'], v_ego, personality, a_prev, approach_enabled,
                                       min(c[0] for c in candidates))
     if a_approach is not None:
@@ -367,6 +400,10 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+    # KOVA kova_limithudimpl_1211: the speed cap followed this frame and the set speed, for the comma screen only
+    self.kova_limit_display.update(sm, followed=self.speed_cap_followed, source=self.speed_cap_source, recovery=self.speed_cap_recovery,
+                                   v_cruise=v_cruise, caps={"camera": camera_speed_cap, "curve": curve_speed_cap, "bump": bump_speed_cap,
+                                                            "road_limit": road_limit_speed_cap, "nav_turn": nav_turn_speed_cap})
 
   def update_lane_change_raise(self, v_ego, a_e2e):
     """KOVA lane change speed, a higher target (LaneChangeSpeedPlan.floor): lift only the model candidate towards it, at
@@ -429,6 +466,8 @@ class LongitudinalPlanner:
     longitudinalPlan.fcw = self.fcw
     longitudinalPlan.kovaStoppedLeadBrake = bool(self.stopped_lead_braking)
     longitudinalPlan.kovaLeadGo = int(self.kova_lead_go)  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): 앞차 떠남 칸
+    # KOVA kova_limithudimpl_1211: 제한 동안 콤마 화면 목표·까닭(현대·기아 도로 제한의 kovaRoadLimitSync 는 처음 낼 때부터 받음)
+    longitudinalPlan.kovaLimitTargetKph, longitudinalPlan.kovaLimitReason = self.kova_limit_display.publish()
 
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)

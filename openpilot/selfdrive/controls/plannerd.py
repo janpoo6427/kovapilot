@@ -23,6 +23,9 @@ from openpilot.kovapilot.config.personality_weights import received_personality
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
 from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
+from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
+from openpilot.kovapilot.longitudinal.stock_plan import road_limit_cap_allowed  # KOVA kova_teslanavlimitimpl_1211: 도로 제한 상한 모든 차 0
+from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 목표는 콤마 종방향 차 전부
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
@@ -65,8 +68,17 @@ def main():
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters'],
                            poll='modelV2')
   delay = CP.longitudinalActuatorDelay
-  longitudinal_supported = CP.openpilotLongitudinalControl and not CP.dashcamOnly
-  profiles = read_profiles(params) if longitudinal_supported else {}
+  # KOVA kova_teslalongimpl_1210 (janpoo 12/10 22:38:30 'B'): not on a car whose openpilot longitudinal runs the stock planner only (Tesla, stock_plan.py):
+  # no profiles, speed caps, curve or turn slowdown, launch or lane change speed there
+  # KOVA kova_teslalongimpl_1210: 테슬라 콤마 종방향은 우리 덧붙임 0(프로필·상한·커브·회전 감속·출발·차로 변경 속도)
+  longitudinal_supported = longitudinal_addons(CP)
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 08:15:59 '5. 현대 기아에서 현재 적용되는 모든 감속 목표를 적용해 주세요',
+  # 08:28:36, 09:13:08 '2.A'): the deceleration targets - the speed camera, section and speed bump profiles and caps, the curve
+  # and the navigation turn slowdown - on every car with openpilot longitudinal (stock_plan.decel_targets, Tesla too); the
+  # launch, the lane change speed and the road limit follow keep longitudinal_supported.
+  # KOVA: 감속 목표(카메라·구간·방지턱·커브·회전)는 콤마 종방향 차 전부(테슬라 포함), 출발·차로 변경 속도·도로 제한 따름은 옛 판단 그대로.
+  decel_supported = decel_targets(CP)
+  profiles = read_profiles(params) if decel_supported else {}
   # KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): what the saved settings say (the road limit kind on
   # while the road speed limit sync is 2); the road limit runtime runs the profile of the driving personality, worked out every
   # frame from selfdriveState (camera_runtime.road_limit_switch, no Params read) and taken as a new saved profile is.
@@ -93,16 +105,20 @@ def main():
   # with the sync off or raise only, after the driver changed the set speed under that limit, or on a car without the sync,
   # its runtime gets no cruise speed. It stays eligible, so a cap it was giving is released at the cruise jerk limit.
   # KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다(0·1·운전자가 바꾼 제한·동기화 없는 차는 안 씀).
-  road_limit_follow = RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) else None
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36 '도로제한에서는 3초 뒤 부드럽게 ... 모든 차량을 통일하자'): on no car
+  # (stock_plan.road_limit_cap_allowed) - a car slows to the limit through its cruise target 3 s after the limit held (card).
+  # KOVA: 도로 제한 1.2 m/s² 상한은 모든 차 0 — 3초 잡은 뒤 크루즈 목표로 천천히.
+  road_limit_follow = (RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) and road_limit_cap_allowed(CP)
+                       else None)
   speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
   # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
   # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)
-  live_profiles = LiveProfiles(params, profiles) if longitudinal_supported else None
+  live_profiles = LiveProfiles(params, profiles) if decel_supported else None
   if live_profiles is not None:
     _report_profiles(profiles, start)
   pending_profiles: dict[str, int] = {}
-  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if longitudinal_supported else None
-  curve_supported = longitudinal_supported and isfinite(delay) and delay >= 0.0
+  camera_events = messaging.sub_sock(CAMERA_EVENT_SERVICE) if decel_supported else None
+  curve_supported = decel_supported and isfinite(delay) and delay >= 0.0
   curve_preference = CurveSlowdownPreference(params) if curve_supported else None
   curve = None
   _report_curve_setting(False, curve_supported)

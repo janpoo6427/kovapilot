@@ -11,6 +11,7 @@ from openpilot.kovapilot.config.longitudinal_personality import FOUR_GAP_LEVELS,
   get_longitudinal_personality
 from openpilot.kovapilot.display.brightness import DEFAULT_SETTINGS as DEFAULT_DISPLAY_BRIGHTNESS, load_display_brightness, onroad_brightness
 from openpilot.kovapilot.display.screen_mode import DEFAULT_SCREEN_MODE, load_screen_mode
+from openpilot.kovapilot.display.navigation_off import navigation_enabled  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.lib.prime_state import PrimeState
@@ -100,7 +101,9 @@ class UIState:
     self.initial_cruise_speed: int = self.params.get("InitialCruiseSpeedKph", return_default=True)
     self.is_release = self.params.get_bool("IsReleaseBranch")
     self.always_on_dm: bool = self.params.get_bool("AlwaysOnDM")
-    self.navigation_enabled: bool = self.params.get_bool("NavigationEnabled")
+    # KOVA kova_navoff_1211 (janpoo 12/11 14:31:13 '그냥 콤마에서 길안내를 꺼두자. 지우진 말고 쓰지 않게.'): route guidance follows
+    # the KOVA switch (off: false also with NavigationEnabled 1). KOVA: 길 안내는 KOVA 스위치를 따름(꺼 둠 — NavigationEnabled 1 이어도 거짓).
+    self.navigation_enabled: bool = navigation_enabled(self.params)
     self.nav_destination_set: bool = self.params.get("NavDestination") is not None
     self.chestnut_present: bool = False
     self.chestnut_compiled: bool = chestnut_compiled()
@@ -285,7 +288,7 @@ class UIState:
     self.personality_levels_param = FOUR_GAP_LEVELS if four else GAP_LEVELS
     self.display_brightness = load_display_brightness(self.params)
     self.screen_mode = load_screen_mode(self.params)
-    self.navigation_enabled = self.params.get_bool("NavigationEnabled")
+    self.navigation_enabled = navigation_enabled(self.params)  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
     self.nav_destination_set = self.params.get("NavDestination") is not None
     self.chestnut_active = self.params.get("ChestnutActive")
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")

@@ -12,7 +12,8 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CruiseAcceleratorSyncBridge
-from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, read_road_limit_sync, road_limit_sync_supported
+from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, read_road_limit_sync
+from openpilot.kovapilot.longitudinal.stock_plan import ROAD_LIMIT_NONE, road_limit_path  # KOVA kova_teslanavlimitimpl_1211
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
 from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
@@ -256,7 +257,11 @@ class Car:
     self.resume_set_speed = ResumeSetSpeed()
     # KOVA kova_limitsync_1203: the set speed follows the road speed limit (kovaNavigation from navcamd, read without
     # waiting); only where KOVA owns the set speed. The setting is read with the others every 0.1 s, so it applies at once.
-    self.road_limit_sync = RoadLimitSyncBridge(self.v_cruise_helper) if road_limit_sync_supported(self.CP) else None
+    # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36, 09:13:08): also where the car keeps the set speed and openpilot
+    # longitudinal runs (Tesla TACC): the comma target only (stock_plan.road_limit_path). KOVA: 테슬라도 — 목표만, TACC 그대로.
+    limit_path = road_limit_path(self.CP)
+    self.road_limit_sync = (RoadLimitSyncBridge(self.v_cruise_helper, path=limit_path)
+                            if limit_path != ROAD_LIMIT_NONE else None)
     # read every 0.1 s by params_thread: the catalog and the saved values again only when their files changed (kova_cpu50_1202)
     self.kova_params = CachedKovaValues(self.params)
     self._read_cruise_sync_settings(starting=True)
@@ -331,6 +336,10 @@ class Car:
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.planner_v_cruise_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
+    # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36, 09:13:08 '1. B'): where the car keeps the set speed (Tesla TACC),
+    # the road limit target only in the planner's cruise speed and the comma screen. KOVA: 테슬라 = 계획기·콤마 화면만 목표.
+    if self.road_limit_sync is not None:
+      self.road_limit_sync.apply_target(CS)
 
     return CS, RD
 

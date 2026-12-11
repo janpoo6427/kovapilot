@@ -34,6 +34,29 @@ OLD_TITLE = {"ko": "차선 변경 시도 대기시 원터치 방향지시등 유
 # sha256 of the canonical JSON (sort_keys, ensure_ascii=False, separators (",", ":")) of
 # `git show 4b091e360:openpilot/kovapilot/config/kova_params.json` (kova_lcsub_1210, worker 12/10 16:3x)
 OLD_CATALOG_SHA256 = "0381229124ac056902c28134d7730a8d2c1622d075445ef74bf2dd569e7e75e7"
+# KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): the road limit sync dependency and text of 4b091e360. KOVA: 옛 조건·글
+OLD_ROAD_LIMIT_SYNC_DEPENDENCY = {"condition": "openpilotCruiseSpeedOwner", "title": {"ko": "KOVA 크루즈 설정속도 제어", "en": "KOVA cruise set speed control"}}
+OLD_ROAD_LIMIT_SYNC_DESCRIPTION = {"ko": "".join((
+  "켜면 크루즈가 켜져 달리는 동안 설정 속도가 도로 제한 속도보다 높고 같은 제한이 3초 이어지면 설정 속도를 그 제한 속도로 내립니다(예: ",
+  "설정 80, 제한 50 → 50). 설정 속도를 올리지는 않습니다(제한보다 낮으면 그대로). 크루즈 버튼이나 크루즈 악셀 동기화로 설정 속도를 ",
+  "바꾸면(제한보다 높게 올려도) 그 제한이 이어지는 동안은 그대로 둡니다. 브레이크 뒤 다시 켜져도 그대로이고, 다른 제한이 3초 이어지면 ",
+  "다시 봅니다. 제한 정보가 끊기면 설정 속도는 그대로입니다. 더 낮은 제한을 받으면 바로 줄이기 시작해 최대 1.2 m/s²로 그 제한까지 줄이고, ",
+  "줄이는 동안 제한이 오르거나 끝나면 설정 속도까지 다시 빨라지는 가속은 차 간격 칸(주행 성향)을 따릅니다(1칸 0.8, 2칸 0.55, 3·4칸 0.35 ",
+  "m/s²). 제한으로 내린 뒤에는 제한이 올라도 설정 속도는 그대로이고, 올리는 것은 운전자(크루즈 버튼, 크루즈 악셀 동기화)입니다. 지금 ",
+  "제한속도는 연결된 내비 앱(TMAP), 없으면 순정 내비에서 받습니다. 끄면 도로 제한 속도를 따르지 않고 운전자가 정한 설정 속도(크루즈 버튼, ",
+  "크루즈 악셀 동기화)대로 갑니다. 바로 적용됩니다(주행 중 차 간격 칸을 바꾸면 지금 줄이고 있는 제한이 끝난 뒤부터).",
+  )), "en": "".join((
+  "When on, while cruise drives the car and the set speed is above the road speed limit, the set speed is lowered to that limit once the ",
+  "same limit has lasted 3 s (for example set 80, limit 50 -> 50). It never raises the set speed (under the limit it stays). After you ",
+  "change the set speed with the cruise buttons or the cruise accelerator sync (also above the limit), it is left alone while that limit ",
+  "lasts, also when cruise engages again after braking; a different limit that lasts 3 s is looked at again. When the limit is lost, the ",
+  "set speed stays. On a lower limit the car starts slowing down at once, at up to 1.2 m/s², to that limit; when the limit rises or ends ",
+  "during that slowdown it speeds up again to the set speed at the rate of the distance button level (driving personality): level 1 0.8, ",
+  "level 2 0.55, levels 3 and 4 0.35 m/s². Once lowered, the set speed stays when the limit rises; raising it is up to you (cruise ",
+  "buttons, cruise accelerator sync). The current limit comes from the connected navigation app (TMAP), else the stock navigation. Off: ",
+  "the car does not follow the road speed limit and keeps the set speed you chose (cruise buttons, cruise accelerator sync). Applies at ",
+  "once (a new distance button level while driving: after the limit that slows the car now).",
+  ))}
 CAR_CONDITIONS = ("blindSpotMonitor", "blinkerOutput", "adrvBlinkerHold")
 STATES = (sc.MET, sc.UNMET, sc.PENDING_RESTART, sc.UNSUPPORTED, sc.UNKNOWN)
 VALUES = [dict(zip((LANE, BLINKER, HOLD, LABS, TAP), v, strict=True)) for v in itertools.product((0, 1, 2), (0, 1, 2), (0, 1), (0, 1), (0, 1))]
@@ -49,7 +72,8 @@ def _by_key(catalog):
   return {setting["key"]: setting for setting in catalog["settings"]}
 
 
-def old_catalog():
+# KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): undo_road_limit_sync: also undo this change (for the hash). KOVA: 해시 볼 때 되돌림
+def old_catalog(undo_road_limit_sync=False):
   """The 4b091e360 catalog: today's with the hold back in its place (order 121, the automatic turn signal 2 before the lane change 2)
   and its old title (also in the labs switch's dependency on it); OLD_CATALOG_SHA256 holds it to those bytes."""
   old = deepcopy(RAW)
@@ -61,6 +85,12 @@ def old_catalog():
   for dependency in by_key[TAP]["dependencies"]:
     if dependency.get("setting") == HOLD:
       dependency["title"] = {"ko": OLD_TITLE["ko"] + " '켬'", "en": OLD_TITLE["en"] + " 'On'"}
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): also undo this road limit sync change. KOVA: 도로 제한 바뀜도 되돌림
+  if undo_road_limit_sync:
+    old["conditions"] = [condition for condition in old["conditions"] if condition["id"] != "roadLimitSyncCapable"]
+    sync = by_key["navigation.road_speed_limit_lower"]
+    sync["dependencies"][1] = deepcopy(OLD_ROAD_LIMIT_SYNC_DEPENDENCY)
+    sync["description"] = deepcopy(OLD_ROAD_LIMIT_SYNC_DESCRIPTION)
   return old
 
 
@@ -69,7 +99,8 @@ SUBSET = (LANE, SPEED, BLINKER, HOLD, LABS, TAP)  # what the hold and the labs s
 
 
 def test_0_the_old_catalog_is_4b091e360():
-  assert _sha(OLD) == OLD_CATALOG_SHA256
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): the same 4b091e360 hash with the road limit sync change undone too. KOVA: 같은 해시
+  assert _sha(old_catalog(undo_road_limit_sync=True)) == OLD_CATALOG_SHA256
   assert _sha(RAW) != OLD_CATALOG_SHA256
   assert RAW == CATALOG  # the bundled catalog is the file as it is
 

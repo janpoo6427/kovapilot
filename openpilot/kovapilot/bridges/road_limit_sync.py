@@ -11,15 +11,22 @@ KOVA: card이 동기화 상태를 매 걸음 kovaRoadLimitSync로 보내고, pla
 KOVA kova_limitlower_1208 (janpoo 12/08 20:11, 20:16): the setting is 0 off / 1 on = lower only (config/kova_params.py
 ROAD_LIMIT_SYNC_KEY); an engagement no longer ends the driver's choice, so card's engaging and start are not used here.
 KOVA kova_limitlower_1208: 설정은 끔·켬(내리기만), 다시 켜도 운전자 바꿈은 그대로라 card 가 주는 engaging·start 는 안 씀.
+KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36, 09:13:08): the bridge runs the one calculation (RoadLimitTarget) on the
+way to its car (stock_plan.road_limit_path): the set speed number (as before, and back up to the driver's number on a higher
+limit), or on a car that keeps the set speed (Tesla TACC) the comma target only - card puts it in carState.vCruise and
+vCruiseCluster (apply_target), the TACC number stays. KOVA: 숫자 길 / 목표만 길(테슬라: 계획기·콤마 화면만, TACC 그대로).
 """
 from capnp import KjException
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CRUISE_BUTTONS, stopped_or_braking
 from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_SYNC_KEY, KovaParamsError
+from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed  # KOVA kova_teslanavlimitimpl_1211
 from openpilot.kovapilot.longitudinal.resume_set_speed import Start
-from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON, RoadLimitSync
+from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON, SET_EPS_KPH, RoadLimitSync, RoadLimitTarget
+from openpilot.kovapilot.longitudinal.stock_plan import ROAD_LIMIT_SET_SPEED, ROAD_LIMIT_TARGET  # KOVA kova_teslanavlimitimpl_1211
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
 
 NAVIGATION_SERVICE = "kovaNavigation"
@@ -47,9 +54,14 @@ def road_limit_sync_supported(CP) -> bool:
 
 
 class RoadLimitSyncBridge:
-  def __init__(self, cruise: VCruiseHelper, *, subscribe: bool = True):
+  def __init__(self, cruise: VCruiseHelper, *, subscribe: bool = True, path: int = ROAD_LIMIT_SET_SPEED):
     self.cruise = cruise
     self.policy = RoadLimitSync()
+    # KOVA kova_teslanavlimitimpl_1211: the way to this car (stock_plan.road_limit_path), the one calculation and the comma target
+    # of this step on the target path (apply_target). KOVA: 차로 가는 길·한 계산·이 걸음 콤마 목표(테슬라).
+    self.path = path
+    self.target = RoadLimitTarget()
+    self.target_kph: float | None = None
     self.sock = messaging.sub_sock(NAVIGATION_SERVICE, conflate=True) if subscribe else None
     self.limit_kph = 0.0
     self.limit_ns: int | None = None  # logMonoTime of the last kovaNavigation
@@ -85,7 +97,9 @@ class RoadLimitSyncBridge:
     if mode != ON:
       if self.on_prev:
         self.policy = RoadLimitSync()
+        self.target = RoadLimitTarget()  # KOVA kova_teslanavlimitimpl_1211
       self.on_prev = False
+      self.target_kph = None
       return None
     self.on_prev = True
     self._poll()
@@ -94,14 +108,35 @@ class RoadLimitSyncBridge:
     driving = engaged and bool(inputs_valid) and not stopped_or_braking(CS) and not CS.accFaulted
     buttons = bool(held_buttons) or any(button.type.raw in CRUISE_BUTTONS for button in CS.buttonEvents)
     limit_kph = self.limit(now_ns)
+    speed_kph = cluster_speed(CS) * CV.MS_TO_KPH  # KOVA kova_teslanavlimitimpl_1211: the back up reach
     # KOVA kova_limitlower_1208 (janpoo 12/08 20:11): no new engagement (the driver's choice stays) and no speed (no raise bound)
     # KOVA: 다시 켬·지금 속도는 안 넘김 — 운전자 바꿈은 그 제한 동안 그대로, 올림 없음
-    target = self.policy.update(now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric, engaged=engaged,
-                                driving=driving, buttons=buttons, set_kph=set_kph)
+    # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36, 09:13:08 '1. B'): the one calculation; the target path keeps the
+    # comma target for apply_target and never writes the TACC number. KOVA: 한 계산 — 테슬라는 TACC 숫자 손 0.
+    if self.path == ROAD_LIMIT_TARGET:
+      comma = self.target.target(self.policy, now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric,
+                                 engaged=engaged, driving=driving, buttons=buttons, set_kph=set_kph, speed_kph=speed_kph)
+      changed = (comma is None) != (self.target_kph is None) or (
+        comma is not None and self.target_kph is not None and abs(comma - self.target_kph) > SET_EPS_KPH)
+      if changed:
+        cloudlog.event("road_limit_target", mode=mode, set_kph=float(set_kph), target_kph=float(comma or 0.0),
+                       limit_kph=float(limit_kph or 0.0))
+      self.target_kph = comma
+      return None
+    target = self.target.set_speed(self.policy, now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric,
+                                   engaged=engaged, driving=driving, buttons=buttons, set_kph=set_kph, speed_kph=speed_kph)
     if target is not None:
       self.cruise.v_cruise_kph = self.cruise.v_cruise_cluster_kph = target
       cloudlog.event("road_limit_sync", mode=mode, set_kph=float(set_kph), target_kph=float(target), limit_kph=float(limit_kph))
     return target
+
+  def apply_target(self, CS) -> None:
+    """KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:15:59 '4. 제한 기간 동안 화면에 B로 표시', 08:28:36, 09:13:08): after card
+    set carState.vCruise and vCruiseCluster - on the target path the comma target of this step, if any, is the planner's
+    cruise speed and the comma screen's set speed (the planner's speed is the lower of TACC and the target); the TACC number
+    (cruiseState) stays. KOVA: 테슬라 = 계획기 vCruise·콤마 화면 vCruiseCluster 만 목표, TACC 숫자 손 0."""
+    if self.target_kph is not None:
+      CS.vCruise = CS.vCruiseCluster = float(self.target_kph)
 
   def message(self, mode: int):
     """kovaRoadLimitSync after update() on this step (kova_speedfix_1204): the setting as card runs it, the last valid limit

@@ -311,10 +311,23 @@ class AugmentedRoadView(CameraView):
                                                alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
 
     rl.begin_scissor_mode(int(self._content_rect.x), int(self._content_rect.y), int(self._content_rect.width), int(self._content_rect.height))
+    # KOVA kova_limithudfix_1211 (janpoo 12/11 12:24:48, 12:33:49 '... 원래 위치에 보여도 괜찮어', 12:34:29, 12:52:45): the driving
+    # page's top left (set speed, limit display) by its own code at its place first, neither under an alert. The clock hides only while
+    # its ink overlaps theirs (placed as under an alert, so it comes back where it was); route guidance goes below them, its whole area
+    # again without them. KOVA: 운전 화면 왼쪽 위(설정 속도·제한 표시)를 그 코드 그대로 같은 자리에 먼저(알림 밑 아님) — 글자가 겹칠
+    # 때만 시계 숨김(같은 자리로 돌아옴), 길 안내는 그 밑으로 줄어 그림, 없으면 원래 크기.
+    self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
+    top = self._hud_renderer.render_clock_top(self._content_rect)
     if alert_to_render is not None:
       self._clock_view.hide_under_alert(self._content_rect)
     elif show_navigation:
-      self._clock_route_view.render(self._content_rect)
+      area = self._content_rect
+      if top:  # 8 px under their ink: the route view keeps its 16 px margin inside the area
+        bottom = max(box.y + box.height for box in top) - 8
+        area = rl.Rectangle(area.x, bottom, area.width, area.y + area.height - bottom)
+      self._clock_route_view.render(area)
+    elif top:
+      self._clock_view.render_clear_of(self._content_rect, top)
     else:
       self._clock_view.render(self._content_rect)
     self._alert_renderer.render(self._content_rect)

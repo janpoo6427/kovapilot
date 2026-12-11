@@ -27,6 +27,8 @@ IONIQ9 = "HYUNDAI_IONIQ_9"
 DASHCAM_FACTS = {
   "openpilotLongitudinalApplied": "unsupported",
   "openpilotCruiseSpeedOwner": "unknown",
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): + roadLimitSyncCapable (= openpilotCruiseSpeedOwner here). KOVA: 새 조건 칸
+  "roadLimitSyncCapable": "unknown",
   "stockCruiseSpeedOwner": "unknown",
   "acceleratorDisengagementOff": "met",
   "independentLateralControl": "unsupported",

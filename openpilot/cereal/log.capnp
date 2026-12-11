@@ -1337,6 +1337,12 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   # not go, the alert only, 2 following the lead off without the model candidate (also while it comes back over 0.5 s); selfdrived
   # alerts once as it changes to 1 or 2. KOVA: 0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중(되돌림 포함).
   kovaLeadGo @42 :UInt8;
+  # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.제한 기간 동안 화면에 B로 표시', 09:13:08 '3. A'): while a deceleration
+  # target or the road speed limit holds the comma target under the set speed (kovapilot/longitudinal/limit_display.py): that
+  # target, whole km/h (0 none), and its reason: 0 none, 1 speed camera, 2 section, 3 speed bump, 4 road limit, 5 curve,
+  # 6 navigation turn. Only the comma screen reads them (kovapilot/display/limit_hud.py). KOVA: 제한 동안 콤마 화면 목표·까닭.
+  kovaLimitTargetKph @43 :UInt8;
+  kovaLimitReason @44 :UInt8;
 
 
   solverExecutionTime @35 :Float32;

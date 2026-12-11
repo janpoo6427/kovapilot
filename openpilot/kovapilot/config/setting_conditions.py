@@ -59,6 +59,9 @@ class CarFacts:
   # hold, ① and the automatic turn signal 2 need it (the labs switch retired).
   # KOVA kova_adrvhold2_1209: 운전자 깜빡이 0x1EA 유지 차 조건.
   adrv_blinker_hold: bool | None = None
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 09:13:08): the road speed limit sync takes the comma target only on this car once
+  # openpilot longitudinal runs (the car keeps the set speed, stock_plan.road_limit_path). KOVA: 테슬라 = 목표만 길.
+  road_limit_target: bool | None = None
 
 
 def _guarded(predicate, cp) -> bool | None:
@@ -116,6 +119,13 @@ def adrv_blinker_hold_capable(cp) -> bool:
   return adrv_blinker_hold_supported(cp)  # card apply_adrv_blinker_hold
 
 
+# KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36, 09:13:08): a car whose openpilot longitudinal takes the road speed limit as
+# the comma target only (Tesla TACC keeps the set speed; card stock_plan.road_limit_path). KOVA: 도로 제한 목표만 길 차(테슬라).
+def road_limit_target_capable(cp) -> bool:
+  from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only
+  return stock_plan_only(cp)  # card road_limit_path (ROAD_LIMIT_TARGET with openpilot longitudinal and PCM cruise)
+
+
 def openpilot_auto_engage_capable(cp) -> bool:
   """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
   kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
@@ -147,7 +157,8 @@ def car_facts(cp) -> CarFacts:
                   radar=_guarded(radar_tracks, cp),
                   hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
                   lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp),  # KOVA kova_ldwvib_1209
-                  adrv_blinker_hold=_guarded(adrv_blinker_hold_capable, cp))  # KOVA kova_adrvhold2_1209
+                  adrv_blinker_hold=_guarded(adrv_blinker_hold_capable, cp),  # KOVA kova_adrvhold2_1209
+                  road_limit_target=_guarded(road_limit_target_capable, cp))  # KOVA kova_teslanavlimitimpl_1211
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -184,6 +195,10 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     stock_speed_owner = MET
   else:
     openpilot_speed_owner, stock_speed_owner = MET, UNSUPPORTED
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 09:13:08): the road speed limit sync as openpilotCruiseSpeedOwner, but on a car that
+  # takes the comma target only (Tesla) the openpilot longitudinal state. KOVA: 현대 = 옛 값 그대로, 테슬라 = 콤마 종방향 켬이면 됨.
+  road_limit_sync = (longitudinal if pcm_cruise and facts is not None and facts.road_limit_target
+                     else openpilot_speed_owner)
 
   def fact(name):
     return _condition(getattr(facts, name) if facts is not None else None)
@@ -191,6 +206,7 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
   return {
     LONGITUDINAL: longitudinal,
     "openpilotCruiseSpeedOwner": openpilot_speed_owner,
+    "roadLimitSyncCapable": road_limit_sync,  # KOVA kova_teslanavlimitimpl_1211. KOVA: 도로 제한 동기화(테슬라 콤마 종방향도)
     "stockCruiseSpeedOwner": stock_speed_owner,
     "acceleratorDisengagementOff": UNMET if disengage_on_accelerator else MET,
     "independentLateralControl": fact("independent_lateral"),
