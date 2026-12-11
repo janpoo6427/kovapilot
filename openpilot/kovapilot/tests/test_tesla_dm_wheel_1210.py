@@ -3,9 +3,10 @@ monitoring off and on with the right scroll wheel on the Tesla Model Y HW4.5 (Ge
 reports the wheel press as cancel press and release events only in Park at standstill; the existing parked three-cancel gesture
 (engagement/dm_session_disable.py, as dmonitoringd feeds it) turns monitoring off with three presses within 3 s and back on with
 three more. Two presses, presses spread over more than 4 s, and presses in D, R or N do nothing. In Park the cancel events change
-neither the selfdrived state nor its alerts (comma is not engaged there), and the other cancel readers do not run on this car.
+neither the selfdrived state nor its alerts (comma is not engaged there), and the other cancel readers do not run on this car (the
+5 s dashcam hold does since kova_tesladashcamimpl_1211, on every car).
 KOVA kova_tesladm_1210: 테슬라 HW4.5 — P 에서 오른쪽 휠 3번(3초 안) = DM 끔, 또 3번 = 켬 · 2번·4초 넘김·D/R/N = 0 · P 에서 상태·알림 바뀜 0 ·
-다른 cancel 읽는 곳(대시캠 5초·자동 인게이지·항시 조향·내비 깜빡이·제한속도) 이 차에선 안 돎."""
+다른 cancel 읽는 곳(자동 인게이지·항시 조향·내비 깜빡이·제한속도) 이 차에선 안 돎 — 대시캠 5초는 12/11 부터 모든 차에서 돎."""
 from opendbc.car.structs import car
 from opendbc.car.tesla.tests.test_tesla_hw45_dm_button_1210 import D, N, P, PRESSED, R, RELEASED, Wheel
 from openpilot.kovapilot.bridges.always_lateral_runtime import NOT_LATERAL_EVENTS
@@ -167,8 +168,9 @@ def test_other_cancel_readers_do_not_run_on_this_car():
                                                   buttons=tuple((str(be.type), be.pressed) for be in cs.buttonEvents))))
     return sum(out)
 
-  # the cancel held 5 s in Park (dashcam mode) is Hyundai/Kia/Genesis only: the same carStates would switch it there
-  assert held(CP.brand) == 0
+  # the cancel held 5 s in Park (dashcam mode): since kova_tesladashcamimpl_1211 this car counts it like Hyundai, from the same carStates
+  # KOVA kova_tesladashcamimpl_1211 (janpoo 12/11 12:55:01 '2.A'): 0 -> 1, the right wheel held 5 s in Park switches the dashcam mode (테슬라도 1)
+  assert held(CP.brand) == 1
   assert held("hyundai") == 1
   # automatic engagement (openpilot longitudinal or the Hyundai stock automatic cruise), navigation turn signal, road speed limit
   # sync: not on this car; always-on lateral leaves buttonCancel out of its fault events

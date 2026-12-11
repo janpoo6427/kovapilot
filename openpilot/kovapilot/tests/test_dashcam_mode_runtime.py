@@ -173,8 +173,10 @@ def test_not_outside_park_or_with_cruise_or_bad_can(monkeypatch, fields):
 
 @pytest.mark.parametrize("brand", ["gm", "honda", "toyota", "tesla", "mock"])
 def test_hyundai_kia_genesis_only(monkeypatch, brand):
+  """Every brand (12/11 14:33:09, was Hyundai/Kia/Genesis only) saves like Hyundai. 모든 브랜드(12/11, 전에는 현대·기아·제네시스만)."""
   sd = selfdrived_step(monkeypatch, brand=brand)
-  assert drive(sd, 15.0, {4.0: PRESS}) == []
+  # KOVA kova_tesladashcamimpl_1211 (janpoo 12/11 14:33:09 '모든 차량'): every brand saves like Hyundai (모든 브랜드 = 현대처럼 저장)
+  assert drive(sd, 15.0, {4.0: PRESS}) == [9.0]
 
 
 def test_not_while_comma_is_engaged(monkeypatch):

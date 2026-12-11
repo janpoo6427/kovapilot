@@ -2,7 +2,7 @@
 다음 시동 때에도 계속 유지"): cancel held 5 s in Park switches the dashcam mode. The count itself
 (engagement/park_cancel_hold.py) and what is saved after it.
 
-KOVA: P에서 취소 5초 판단 시험 — 5.0초에 한 번·4.9초 안 됨·조건이 빠지면 처음부터·운전자 감시 3번 누름과 안 섞임·현대·기아만.
+KOVA: P에서 취소 5초 판단 시험 — 5.0초에 한 번·4.9초 안 됨·조건이 빠지면 처음부터·운전자 감시 3번 누름과 안 섞임·모든 브랜드(12/11, 전에는 현대·기아만).
 """
 import pytest
 
@@ -11,7 +11,7 @@ from openpilot.kovapilot.config.driver_monitoring import DRIVER_MONITORING_CONFI
 from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.dm_session_disable import DriverMonitoringSessionGesture, SessionDisableContext
 from openpilot.kovapilot.engagement.park_cancel_hold import (CANCEL_ECHO_SECONDS, DASHCAM_MODE_PARAM, HOLD_SECONDS,
-                                                             INPUT_FRESHNESS_SECONDS, QUIET_SECONDS, SUPPORTED_BRANDS,
+                                                             INPUT_FRESHNESS_SECONDS, QUIET_SECONDS,
                                                              ParkCancelHold, ParkCancelHoldInputs, dashcam_mode_after_hold)
 
 PRESS = (("cancel", True),)
@@ -54,7 +54,9 @@ def drive(hold, end, events=None, start=0.0, conditions=None, stale=(), requests
 def test_constants_follow_the_driver_monitoring_gesture():
   assert DASHCAM_MODE_PARAM == "KovaDashcamMode"
   assert HOLD_SECONDS == 5.0
-  assert SUPPORTED_BRANDS == ("hyundai",)
+  # KOVA kova_tesladashcamimpl_1211 (janpoo 12/11 14:33:09 '모든 차량'): no brand list (was == ("hyundai",)), every brand allowed
+  assert all(ParkCancelHoldInputs(now=0.1, event_time=0.0, can_valid=True, parked=True, cruise_engaged=False, brand=brand).allowed()
+             for brand in ("hyundai", "tesla", "gm", "honda", "toyota", "mock", ""))
   # the same windows as the parked three-cancel gesture (config/driver_monitoring.py)
   assert QUIET_SECONDS == DRIVER_MONITORING_CONFIG.cancel_window_seconds == 3.0
   assert INPUT_FRESHNESS_SECONDS == DRIVER_MONITORING_CONFIG.input_freshness_seconds
@@ -84,7 +86,8 @@ def test_ten_seconds_held_fires_once_and_a_new_press_counts_again():
   {"brand": "gm"}, {"brand": "honda"}, {"brand": "toyota"}, {"brand": "tesla"}, {"brand": "mock"}, {"brand": ""},
 ])
 def test_not_without_every_condition(condition):
-  assert drive(ParkCancelHold(), 15.0, {4.0: PRESS}, conditions=condition) == []
+  # KOVA kova_tesladashcamimpl_1211 (janpoo 12/11 14:33:09 '모든 차량'): every brand counts like Hyundai (모든 브랜드 = 현대처럼 셈)
+  assert drive(ParkCancelHold(), 15.0, {4.0: PRESS}, conditions=condition) == ([9.0] if "brand" in condition else [])
 
 
 @pytest.mark.parametrize(("state", "expected"), [
@@ -111,7 +114,8 @@ def test_park_condition_of_the_car(state, expected):
 ])
 def test_a_missing_condition_starts_it_over(leave):
   # still held after it: no new press, no count
-  assert drive(ParkCancelHold(), 15.0, {4.0: PRESS}, conditions=leave) == []
+  # KOVA kova_tesladashcamimpl_1211 (janpoo 12/11 14:33:09 '모든 차량'): another brand is no missing condition, the count goes on
+  assert drive(ParkCancelHold(), 15.0, {4.0: PRESS}, conditions=leave) == ([9.0] if "brand" in leave else [])
   # a new press 3 s after the conditions are back counts from that press
   assert drive(ParkCancelHold(), 20.0, {4.0: PRESS, 7.0: RELEASE, 10.0: PRESS}, conditions=leave) == [15.0]
 
