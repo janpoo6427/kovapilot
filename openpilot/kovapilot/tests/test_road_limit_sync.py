@@ -159,7 +159,8 @@ def test_catalog_item_next_to_the_road_speed_limit_profile():
   assert camera["order"] < sync["order"] < settings[SPEED_BUMP_PROFILE_KEY]["order"]
   assert sync["applyPolicy"] == "immediate"  # card reads it every 0.1 s
   # kova_settingsfix_1204: verifiedCameraInput (met whenever the car was known) is gone from the definition
-  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner"]
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): also a Tesla with openpilot longitudinal (was openpilotCruiseSpeedOwner). KOVA: 테슬라도
+  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "roadLimitSyncCapable"]
 
 
 def test_setting_defaults_off_and_saves_while_driving():
