@@ -8,6 +8,7 @@ from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.kovapilot.bridges.cloud_upload import comma_connect_enabled, route_upload_enabled
 from openpilot.kovapilot.config.driver_monitoring import monitoring_enabled
 from openpilot.kovapilot.gateway.runtime import runtime_ready
+from openpilot.kovapilot.display.navigation_off import navigation_enabled  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
@@ -71,7 +72,9 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started and params.get_bool("NavigationEnabled")
+  # KOVA kova_navoff_1211 (janpoo 12/11 14:31:13 '그냥 콤마에서 길안내를 꺼두자. 지우진 말고 쓰지 않게.'): navd and mapsd
+  # follow the KOVA switch (off: never started, no map tiles fetched). KOVA: navd·mapsd 는 KOVA 스위치를 따름(꺼 둠 — 안 띄움, 지도 받기 0).
+  return started and navigation_enabled(params)
 
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
