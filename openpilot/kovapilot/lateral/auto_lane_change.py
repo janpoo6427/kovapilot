@@ -252,6 +252,19 @@ other car (the field is false there): nothing changes there.
 KOVA: 테슬라 핸들 쉼 중 차선 변경 — ① 같은 쪽 힘으로 쉼 = 그대로 이어 감(코드 0) ② 반대쪽 힘으로 쉼 오름·쉼 중 반대쪽 steeringPressed
 0.2초 넘게 = 예전 해제처럼 차선 변경 끝(되돌아가기 없음·그 깜빡이로 다시 안 함, 껐다 켜면 다시) ③ 쉼 동안 시작 차단(밀기·자동), 끝나면 허용 ·
 다른 차 0.
+
+The hold (KOVA kova_teslasoftovimpl_1211 4차, janpoo 12/11 20:09:26 'A', 글 1580904340313481348): after (2) openpilot does not
+take the wheel back until the model ends that lane change too - it decides the end itself (DesireHelper gives the desire
+only while laneChangeStarting) and could still steer into the side lane the driver gave up. end_with_steer_hold() is that end
+with the hold (stopped() and steer_hold, one function for every such end); modeld publishes it (modelV2.meta.kovaSteerHold),
+controlsd passes it in CarControl.kovaSteerHold with latActive, and the Tesla car controller steers as in the pause
+(DAS_steeringControl NONE, carState.kovaSteerPause true: the alert's 3 s and (3) see it). latActive stays true, so that turn
+signal still starts no new lane change. It ends on the first of: the model lane change probability below STEER_HOLD_END_PROB
+once LANE_CHANGE_START_TIME has passed since the start (the model end DesireHelper uses), LANE_CHANGE_TIME_MAX since the
+start, openpilot steering off (carControl.latActive false: disengaged, lateral paused, a fault). Then the pause rule takes the
+wheel back as before (at once with the slow start when the driver has let go for 1.0 s already). Never on other cars.
+KOVA 4차: ② 뒤 붙듦 — 모델 차선 변경 확률 < 0.02(시작 뒤 0.5초 지나서)·시작 뒤 10초·콤마 조향 끝 가운데 먼저 오는 때까지 다시 안 잡음,
+그동안 쉼과 같은 조향 0·kovaSteerPause 참 · 다른 차 0.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -265,6 +278,7 @@ from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DEL
 from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import is_scc_track, without_scc_points
 from openpilot.kovapilot.navigation.nav_blinker import comma_lamp, nav_blinker_session_output, nav_edge, nav_lane
+from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_START_TIME, LANE_CHANGE_TIME_MAX  # KOVA kova_teslasoftovimpl_1211 4차
 
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 MODE_OFF, MODE_NUDGE, MODE_AUTO = 0, 1, 2
@@ -398,6 +412,7 @@ OPPOSITE_STEER_TIME = 0.5  # s
 # change in progress for more than this many seconds in a row (model frames: from the 5th, 0.2 s after the first) ends it.
 # KOVA: 쉼 중 반대쪽 steeringPressed 가 이만큼 넘게 이어지면 차선 변경 끝(모델 장 5번째부터)
 PAUSE_OPPOSITE_STEER_TIME = 0.2  # s
+STEER_HOLD_END_PROB = 0.02  # KOVA kova_teslasoftovimpl_1211 4차: the model end of DesireHelper (lane_change_prob below it)
 
 # kova_lcfix_1206 steering.lane_change_one_touch_hold (module docstring; janpoo 2026-12-06 lcclear, plan 3/3 11:39, decisions
 # 3 B and 4 A with no answer, kova_lcclear2_1206 RESULT2 8-3 A: on at once after the one-touch). Received rlogs (RESULT2 6
@@ -1370,6 +1385,12 @@ class AutoLaneChange:
     self.pause_rose = False
     self.pause_torque = 0.0
     self.pause_push_frames = [0, 0]
+    # KOVA kova_teslasoftovimpl_1211 4차 (janpoo 12/11 20:09:26 'A'): the hold after (2), the time since that lane change started,
+    # why the last one ended (replays, tests)
+    # KOVA 4차: 붙듦·그 차선 변경 시작부터 시간·마지막 붙듦이 끝난 까닭
+    self.steer_hold = False
+    self.steer_hold_time = 0.0
+    self.steer_hold_end = ""
 
   # ---- inputs
   def poll_setting(self, lane_change_off: bool) -> None:
@@ -1465,6 +1486,9 @@ class AutoLaneChange:
       self.pause_torque = float(CS.steeringTorque)
     for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
       self.pause_push_frames[side] = self.pause_push_frames[side] + 1 if (paused and CS.steeringPressed and pushes) else 0
+    # KOVA kova_teslasoftovimpl_1211 4차: the hold after (2) ends here (carControl read only while it lasts). KOVA 4차: 붙듦 풀림 셈
+    if self.steer_hold:
+      self.update_steer_hold(bool(sm["carControl"].latActive), lane_change_prob)
 
     if self.active_dir != LaneChangeDirection.none:
       self.track_crossing(model)
@@ -1697,6 +1721,33 @@ class AutoLaneChange:
     against = 1 if direction == LaneChangeDirection.left else 0
     return bool((self.pause_rose and towards * self.pause_torque < 0.0) or
                 self.pause_push_frames[against] > round(PAUSE_OPPOSITE_STEER_TIME / DT_MDL))
+
+  def end_with_steer_hold(self, since_start: float) -> None:
+    """KOVA kova_teslasoftovimpl_1211 4차 (janpoo 12/11 20:09:26 'A', 글 1580904340313481348): DesireHelper ended the lane change
+    in progress for the driver (2): stopped() as before, and openpilot does not take the wheel back until the model ends it too
+    (steer_hold, see update_steer_hold). since_start: the time since that lane change started (DesireHelper.lane_change_timer).
+    KOVA 4차: 끝냄 → 붙듦(함수 하나, 다른 끝냄도 이것을 부름)."""
+    self.stopped()
+    self.steer_hold = True
+    self.steer_hold_time = float(since_start)
+    self.steer_hold_end = ""
+
+  def update_steer_hold(self, lateral_active: bool, lane_change_prob: float) -> None:
+    """KOVA kova_teslasoftovimpl_1211 4차: once per model frame while the hold lasts (update). It ends on the first of: openpilot
+    steering off (carControl.latActive false), the model lane change probability below STEER_HOLD_END_PROB once
+    LANE_CHANGE_START_TIME has passed since the start (DesireHelper's model end), LANE_CHANGE_TIME_MAX since the start.
+    KOVA 4차: 붙듦 풀림 = 콤마 조향 끝 · 모델 확률 < 0.02(시작 뒤 0.5초 지나서) · 시작 뒤 10초."""
+    self.steer_hold_time += DT_MDL
+    if not lateral_active:
+      why = "steering_off"
+    elif lane_change_prob < STEER_HOLD_END_PROB and self.steer_hold_time >= LANE_CHANGE_START_TIME:
+      why = "model_end"
+    elif self.steer_hold_time > LANE_CHANGE_TIME_MAX:
+      why = "time_max"
+    else:
+      return
+    self.steer_hold = False
+    self.steer_hold_end = why
 
   def lane_change_blocked(self, lane_change_state, direction) -> bool:
     """For modelV2.meta.kovaLaneChangeBlocked (the stock laneChangeBlocked alert) after DesireHelper.update()."""

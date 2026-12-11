@@ -1212,6 +1212,11 @@ struct ModelDataV2 {
     # KOVA steering.lane_camera_nav_edge (kovapilot/vision/lane_camera.py rule R, kova_laneguardfix_1203): the automatic
     # lane change met the navigation outermost-lane block of the blinker side this frame while rule R held there
     kovaLaneCameraRelease @17 :KovaLaneCameraRelease;
+    # KOVA kova_teslasoftovimpl_1211 4차 (janpoo 12/11 20:09:26 'A', 글 1580904340313481348): openpilot does not take the wheel back
+    # after the driver ended a lane change against it during the Tesla steering pause, until the model ends that lane change
+    # (kovapilot AutoLaneChange.steer_hold); controlsd passes it in CarControl.kovaSteerHold. False on every other car.
+    # KOVA kova_teslasoftovimpl_1211 4차: 붙듦(② 뒤 모델이 차선 변경을 끝낼 때까지 다시 안 잡음) — 다른 차는 늘 거짓.
+    kovaSteerHold @18 :Bool;
 
 
     deprecated :group {
