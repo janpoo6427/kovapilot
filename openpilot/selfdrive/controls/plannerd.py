@@ -24,6 +24,7 @@ from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOV
 from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
+from openpilot.kovapilot.longitudinal.stock_plan import road_limit_cap_allowed  # KOVA kova_teslanavlimitimpl_1211: 도로 제한 상한 모든 차 0
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
@@ -97,7 +98,11 @@ def main():
   # with the sync off or raise only, after the driver changed the set speed under that limit, or on a car without the sync,
   # its runtime gets no cruise speed. It stays eligible, so a cap it was giving is released at the cruise jerk limit.
   # KOVA: 도로 제한 상한은 동기화 2가 그 제한을 따를 때만 쓴다(0·1·운전자가 바꾼 제한·동기화 없는 차는 안 씀).
-  road_limit_follow = RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) else None
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 08:28:36 '도로제한에서는 3초 뒤 부드럽게 ... 모든 차량을 통일하자'): on no car
+  # (stock_plan.road_limit_cap_allowed) - a car slows to the limit through its cruise target 3 s after the limit held (card).
+  # KOVA: 도로 제한 1.2 m/s² 상한은 모든 차 0 — 3초 잡은 뒤 크루즈 목표로 천천히.
+  road_limit_follow = (RoadLimitFollow() if longitudinal_supported and road_limit_sync_supported(CP) and road_limit_cap_allowed(CP)
+                       else None)
   speed_runtimes = [runtime for runtime in (camera, road_limit, bump) if runtime is not None]
   # KOVA kova_settingsapply_1203 B: the profiles also change while driving (LiveProfiles: a stat a second, a read only
   # when the saved settings changed); a kind takes its new profile once it does not limit the speed (profile_switches)

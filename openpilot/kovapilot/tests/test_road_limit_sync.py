@@ -228,7 +228,8 @@ def test_raise_and_lower_follows_the_limit_both_ways(monkeypatch):
   drive.limit = 100
   drive.run(2.9, speed_kph=80.0)
   assert drive.set_kph == 80.0
-  assert drive.run(0.4, speed_kph=80.0).vCruiseCluster == 80.0  # KOVA kova_limitlower_1208: a higher limit raises nothing (was 100)
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 09:13:08 '4.응'): a higher limit held 3 s -> back to the set speed 100 (was 80). KOVA: 100 까지 다시
+  assert drive.run(0.4, speed_kph=80.0).vCruiseCluster == 100.0
 
 
 def test_raise_and_lower_lowers_110_to_100_and_keeps_the_driver_choice(monkeypatch):

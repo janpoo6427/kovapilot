@@ -370,18 +370,22 @@ def test_the_definition_is_an_off_on_switch():
   assert sync["title"] == {"ko": "도로 제한 속도 동기화", "en": "Road speed limit sync"}
   assert sync["statusTitle"] == {"ko": "제한 속도 동기화", "en": "Speed limit sync"}
   assert sync["readers"] == ["openpilot.kovapilot.bridges.road_limit_sync", "openpilot.kovapilot.bridges.camera_runtime"]
-  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner"]
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 09:13:08 '4.응'): also a Tesla with openpilot longitudinal (was openpilotCruiseSpeedOwner). KOVA: 테슬라도
+  assert [d["condition"] for d in sync["dependencies"]] == ["openpilotLongitudinalApplied", "roadLimitSyncCapable"]
   assert (sync["groupId"], sync["bundleId"], sync["order"]) == ("cruise", "navigation.speed_limits", 121)
   assert (sync["risk"], sync["applyPolicy"], sync["savePolicy"], sync["access"]) == ("control", "immediate", "anytime", "readWrite")
   ko, en = sync["description"]["ko"], sync["description"]["en"]
+  # KOVA kova_teslanavlimitimpl_1211 (janpoo 09:13:08 '4.응'): the new text (was 1.2 m/s², levels 0.8/0.55/0.35, no raise). KOVA: 새 설명 글
   for text in ("같은 제한이 3초 이어지면 설정 속도를 그 제한 속도로 내립니다", "설정 속도를 올리지는 않습니다",
                "그 제한이 이어지는 동안은 그대로 둡니다", "브레이크 뒤 다시 켜져도 그대로", "다른 제한이 3초 이어지면 다시 봅니다",
-               "제한 정보가 끊기면 설정 속도는 그대로", "최대 1.2 m/s²", "1칸 0.8, 2칸 0.55, 3·4칸 0.35 m/s²", "바로 적용됩니다"):
+               "제한 정보가 끊기면 설정 속도는 그대로", "더 높은 제한이 3초 이어지면 운전자가 정한 설정 속도까지 다시 올리고",
+               "3초 잡은 뒤 천천히", "TACC 숫자는 그대로", "바로 적용됩니다"):
     assert text in ko, text
   for text in ("the set speed is lowered to that limit once the same limit has lasted 3 s", "It never raises the set speed",
                "it is left alone while that limit lasts, also when cruise engages again after braking",
                "a different limit that lasts 3 s is looked at again", "When the limit is lost, the set speed stays",
-               "at up to 1.2 m/s²", "level 1 0.8, level 2 0.55, levels 3 and 4 0.35 m/s²", "Applies at once"):
+               "When a higher limit then lasts 3 s it goes back up to the set speed you chose", "3 s after the limit holds, gently",
+               "the TACC number on the car screen stays", "Applies at once"):
     assert text in en, text
   assert "올리기만" not in ko and "Raise only" not in en and "올리고 내리기" not in ko and "Raise and lower" not in en
   # the numbers of the text are the code's
