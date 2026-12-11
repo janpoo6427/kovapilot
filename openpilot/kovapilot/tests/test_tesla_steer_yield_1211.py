@@ -119,7 +119,9 @@ def test_not_at_2_9_s_nor_at_3_0_s_but_over_3_0_s():
     shown.append(steer_yield_alert(frames))
   assert not any(shown[:290])  # 2.9 s
   assert not shown[299]  # 3.00 s
-  assert shown[300] and shown[301]  # more than 3.0 s
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown over 3.0 s -> not shown (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+  assert not shown[300] and not shown[301]  # more than 3.0 s
 
 
 @pytest.mark.parametrize("pressed", [False, True])
@@ -128,14 +130,18 @@ def test_shown_after_3_s_engaged_without_sound(pressed):
   first = run.steps(300, True, pressed=pressed)
   assert all(row[0] != YIELD for row in first)
   rows = run.steps(200, True, pressed=pressed)
-  assert all(row == (YIELD, TEXT, AudibleAlert.none) for row in rows)
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned (YIELD, TEXT, no sound) -> no text, no sound (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸·소리 0(글 끔 — 누르는 동안은 순정 빈 덮어쓰기 자리)
+  assert all(row == ("steerOverride/overrideLateral" if pressed else "", "", AudibleAlert.none) for row in rows)
 
 
 def test_shown_with_always_on_steering_alone():
   # openpilot not engaged (state disabled: permanent alerts only), comma steering by always-on lateral (carControl.latActive)
   run = AlertRun(engaged=False)
   run.steps(300, True)
-  assert run.step(True) == (YIELD, TEXT, AudibleAlert.none)
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned (YIELD, TEXT, no sound) -> nothing shown, no sound (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸·소리 0(글 끔)
+  assert run.step(True) == ("", "", AudibleAlert.none)
   assert run.sd.state_machine.state == State.disabled
 
 
@@ -146,7 +152,9 @@ def test_driver_pressing_again_keeps_it():
   for _ in range(5):
     run.steps(3, True, pressed=False)
     rows = run.steps(40, True, pressed=True)
-    assert all(row[0] == YIELD for row in rows)
+    # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown -> not shown (the alert is off)
+    # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+    assert all(row[0] != YIELD for row in rows)
 
 
 def test_without_the_filter_a_new_press_would_hide_it(monkeypatch):
@@ -173,7 +181,9 @@ def test_filter_leaves_every_other_list_as_it_is():
 def test_gone_as_the_pause_or_the_steering_ends(end):
   run = AlertRun()
   run.steps(400, True)
-  assert run.step(True)[0] == YIELD
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown -> not shown (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+  assert run.step(True)[0] != YIELD
   paused, lat = (False, True) if end == "pause" else (True, False)
   after = run.steps(3, paused, lat_active=lat)
   # the alert manager keeps any alert one step (10 ms) after its last frame
@@ -181,7 +191,9 @@ def test_gone_as_the_pause_or_the_steering_ends(end):
   # and it counts 3 s again from the next pause
   rows = run.steps(300, True)
   assert all(row[0] != YIELD for row in rows)
-  assert run.step(True)[0] == YIELD
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown -> not shown (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+  assert run.step(True)[0] != YIELD
 
 
 @pytest.mark.parametrize("name,expected", [(EN.laneChange, "laneChange/warning"), (EN.preLaneChangeLeft, "preLaneChangeLeft/warning"),
@@ -192,7 +204,9 @@ def test_lane_change_alerts_win(name, expected):
   run.steps(301, True, pressed=True)
   rows = run.steps(50, True, pressed=True, extra=(name,))
   assert all(row[0] == expected for row in rows[1:])
-  assert run.steps(5, True, pressed=True)[-1][0] == YIELD
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown again after the lane change alert -> not shown (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+  assert run.steps(5, True, pressed=True)[-1][0] != YIELD
 
 
 def test_every_other_alert_stays_on_top():

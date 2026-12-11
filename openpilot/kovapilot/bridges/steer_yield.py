@@ -19,6 +19,7 @@ KOVA kova_teslasoftovimpl_1211: 핸들 쉼(테슬라 HW4.5)이 콤마 조향 중
 가장 낮은 순위 — 차선 변경 안내·사각지대·차선 변경 차단 경고·다른 모든 알림이 위). 쉼이 끝나거나(다시 잡음) 조향이 끝나면(해제) 그 걸음에
 사라짐. 해제·소프트 해제·소리·켜짐 상태 바뀜 0. 다른 차는 늘 거짓 = 그대로. 설정 칸 0. 이 글이 있는 동안 같은 순위의 빈 덮어쓰기 자리
 (steerOverride·gasPressedOverride: 글·소리 0)는 알림 목록에서만 뺌 — 운전자가 다시 누를 때 새 빈 자리가 이 글을 가리지 않게.
+KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): 꺼 둠(STEER_YIELD_ALERT_SHOWN) — 핸들을 잡고 운전하는 경우가 많아 안 보여 줌.
 """
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.selfdrived.events import AlertSize, AudibleAlert, Priority, VisualAlert
@@ -26,6 +27,9 @@ from openpilot.selfdrive.selfdrived.events import AlertSize, AudibleAlert, Prior
 STEER_YIELD_ALERT_TIME = 3.0  # s of the pause with comma steering on
 STEER_YIELD_ALERT_FRAMES = round(STEER_YIELD_ALERT_TIME / DT_CTRL)  # 300 steps: shown from the 301st (more than 3.0 s)
 STEER_YIELD_EVENT = "kovaSteerYield"
+# KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A', 글 1580911468432457910): 핸들을 잡고 운전하는 경우가 많아 안 보여 줌 —
+# False 면 steer_yield_alert 가 늘 거짓(이벤트·글 0). 쉼·다시 잡기·붙듦·차선 변경·소리·상태 기계는 그대로. True 면 3.0초 넘음 규칙대로 뜸.
+STEER_YIELD_ALERT_SHOWN = False
 
 
 def steer_yield_frames(frames: int, paused: bool, lat_active: bool) -> int:
@@ -35,7 +39,7 @@ def steer_yield_frames(frames: int, paused: bool, lat_active: bool) -> int:
 
 def steer_yield_alert(frames: int) -> bool:
   """kovaSteerYield this step: the pause has lasted more than STEER_YIELD_ALERT_TIME with comma steering on."""
-  return frames > STEER_YIELD_ALERT_FRAMES
+  return STEER_YIELD_ALERT_SHOWN and frames > STEER_YIELD_ALERT_FRAMES  # KOVA 5차: 끄면 늘 거짓
 
 
 def _empty_placeholder(alert) -> bool:

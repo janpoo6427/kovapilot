@@ -203,7 +203,9 @@ def test_the_alert_keeps_its_3_s_through_the_hold():
   steps = t.steps[first:]
   assert all(p for p, _ in steps)
   shown = [s for _, s in steps]
-  assert not any(shown[:300]) and all(shown[300:])  # more than 3.0 s of the pause and the hold
+  # KOVA kova_teslasoftovimpl_1211 5차 (janpoo 12/11 20:37:45 'A'): pinned shown over 3.0 s of the pause and the hold -> not shown (the alert is off)
+  # KOVA kova_teslasoftovimpl_1211 5차: 기대값 안 뜸(글 끔)
+  assert not any(shown[:300]) and not any(shown[300:])  # more than 3.0 s of the pause and the hold
   t.lane_change_prob = 0.01
   t.frames(2)
   assert not t.steps[-1][1] and not t.steps[-1][0]
