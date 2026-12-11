@@ -7,9 +7,14 @@
 - Our longitudinal additions do not run on Tesla (kovapilot/longitudinal/stock_plan.py): navcamd and plannerd take no profiles,
   speed caps, curve or turn slowdown (one helper, longitudinal_addons); the planner runs the stock MPC weight and cruise limits, no
   speed caps, stopped lead brake, early approach or free road raise. The same inputs with a Hyundai CarParams run them as before.
+  KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '2.A', '4.응'): the slowing down side now runs on Tesla too
+  (stock_plan.decel_targets): navcamd and plannerd take the profiles, speed caps, curve and turn slowdown, and the planner the
+  personality slowing down limit, the stopped lead brake and the early approach as with Hyundai; the stock MPC weight and no free
+  road raise stay.
 KOVA kova_teslalongimpl_1210: 테슬라 HW4.5 콤마 종방향 콤마 쪽 — 설정 칸 보임·다음 시동 적용(release 가지 0) · 순정 오토스티어로 달리는 TACC =
 콤마 안 켜짐('Invalid LKAS setting')·TACC 끔(13) · 우리 덧붙임(프로필·상한·커브·회전 감속·성향 한도·MPC 무게·E1·먼 앞차·빈 길 가속) 테슬라 0,
-같은 입력 현대 CP 는 지금처럼 돎."""
+같은 입력 현대 CP 는 지금처럼 돎.
+KOVA kova_tesladecelimpl_1211: 감속 쪽(프로필·상한·커브·회전 감속·성향 감속 한도·E1·먼 앞차)은 이제 테슬라도 — MPC 무게 순정·빈 길 가속 0 은 그대로."""
 import inspect
 
 import pytest
@@ -84,7 +89,8 @@ def test_additions_off_on_tesla_only():
     assert not longitudinal_addons(car.CarParams.new_message(brand=brand, openpilotLongitudinalControl=True, dashcamOnly=True))
     assert not longitudinal_addons(car.CarParams.new_message(brand=brand))
   # navcamd (profiles {}, no live profiles) and plannerd (every speed runtime, curve and turn slowdown, launch, lane change speed)
-  assert inspect.getsource(navcamd.main).count("if longitudinal_addons(CP) else") == 2
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): navcamd reads the profiles with decel_targets twice. KOVA: navcamd 는 새 판단 2번
+  assert inspect.getsource(navcamd.main).count("if decel_targets(CP) else") == 2
   assert "longitudinal_supported = longitudinal_addons(CP)" in inspect.getsource(plannerd.main)
 
 
@@ -120,8 +126,10 @@ CAMERA_CAP = {"camera_speed_cap": 15.0, "camera_eligible": True, "curve_speed_ca
 
 def test_planner_no_speed_caps_on_tesla():
   tesla, tesla_plain = run_planner("tesla", **CAMERA_CAP), run_planner("tesla")
-  assert all(row["cap"] is None and row["source"] is None for row in tesla)
-  assert [row["a"] for row in tesla] == [row["a"] for row in tesla_plain]
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): Tesla follows the caps as Hyundai. KOVA: 테슬라도 현대와 같은 상한
+  assert [row["source"] for row in tesla] == [row["source"] for row in run_planner("hyundai", **CAMERA_CAP)]
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): the caps change the Tesla output. KOVA: 상한이 테슬라 출력을 바꿈
+  assert [row["a"] for row in tesla] != [row["a"] for row in tesla_plain]
   hyundai = run_planner("hyundai", **CAMERA_CAP)
   assert any(row["source"] is not None for row in hyundai)  # the same inputs: our caps as before
 
@@ -130,7 +138,8 @@ def test_planner_stock_cruise_limits_on_tesla():
   # aggressive: our cruise limit slows down at up to 0.8 m/s^2, the stock A_CRUISE_MIN 0.5
   tesla = run_planner("tesla", personality=P.aggressive, v_cruise_kph=36.0)
   hyundai = run_planner("hyundai", personality=P.aggressive, v_cruise_kph=36.0)
-  assert min(row["cruise"] for row in tesla) == pytest.approx(A_CRUISE_MIN, abs=1e-6)
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): the personality slowing down limit as Hyundai. KOVA: 테슬라도 성향 감속 한도(현대와 같음)
+  assert min(row["cruise"] for row in tesla) == pytest.approx(min(row["cruise"] for row in hyundai), abs=1e-6)
   assert min(row["cruise"] for row in hyundai) < A_CRUISE_MIN - 0.2
 
 
@@ -148,9 +157,11 @@ def test_planner_no_stopped_lead_brake_or_early_approach_on_tesla():
   stopped = log.RadarState.LeadData(dRel=60.0, vLead=0.0, vLeadK=0.0, aLeadK=0.0, present=True, radar=True, radarTrackId=SCC_TRACK_ID,
                                     modelProb=1.0)
   slower = log.RadarState.LeadData(dRel=150.0, vLead=15.0, vLeadK=15.0, aLeadK=0.0, present=True, radar=True, modelProb=1.0)
-  assert not any(row["e1"] for row in run_planner("tesla", frames=10, lead=stopped))
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): the same SCC lead input brakes on Tesla too. KOVA: 같은 SCC 앞차 입력이면 테슬라도 E1
+  assert any(row["e1"] for row in run_planner("tesla", frames=10, lead=stopped))
   assert any(row["e1"] for row in run_planner("hyundai", frames=10, lead=stopped))
-  assert all(row["approach"] is None for row in run_planner("tesla", lead=slower))
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '4.응'): the early approach on Tesla too. KOVA: 테슬라도 먼 앞차 일찍 줄임
+  assert any(row["approach"] is not None for row in run_planner("tesla", lead=slower))
   assert any(row["approach"] is not None for row in run_planner("hyundai", lead=slower))
 
 

@@ -24,7 +24,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.camera_runtime import (CAMERA_BATCH_LIMIT, CAMERA_EVENT_SERVICE, CAMERA_KIND, ROAD_LIMIT_KIND,
                                                       LiveProfiles, ProvidedProfiles, read_profiles)
 from openpilot.kovapilot.config.kova_params_cache import param_stamp
-from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
+from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 목표는 콤마 종방향 차 전부(테슬라 포함)
 from openpilot.kovapilot.navigation.kova_navi_udp import (APP_TIMEOUT_NS, DISCOVERY_PORT, NAVI_PORT, MAX_PACKET_BYTES,
                                                          SDI_TIMEOUT_NS, KovaNaviApp, EventTracker, advertisement, lan_peer)
 from openpilot.kovapilot.navigation.kova_navi_v2 import Snapshot, V2Receiver, received_within
@@ -417,12 +417,16 @@ def main():
   # published on every drive.
   # KOVA kova_teslalongimpl_1210 (janpoo 12/10 22:38:30 'B'): none on a car whose openpilot longitudinal runs the stock planner only (Tesla, stock_plan.py)
   # KOVA kova_teslalongimpl_1210: 테슬라 콤마 종방향은 프로필 0(우리 덧붙임 안 붙임)
-  profiles = read_profiles(params) if longitudinal_addons(CP) else {}
+  # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 08:15:59 '5. 현대 기아에서 현재 적용되는 모든 감속 목표를 적용해 주세요',
+  # 08:28:36, 09:13:08 '2.A'): the deceleration target profiles on every car with openpilot longitudinal, Tesla too
+  # (stock_plan.decel_targets).
+  # KOVA: 감속 목표 프로필은 콤마 종방향 차 전부(테슬라도 앱의 카메라·구간·방지턱 사건을 보냄).
+  profiles = read_profiles(params) if decel_targets(CP) else {}
   profile = max(profiles.values(), default=0)
   # KOVA kova_settingsapply_1203 B: a profile turned on while driving gets its inputs from then on. kova_settingsapply2_1203
   # (마) (janpoo 2026-12-03 23:53): one turned off keeps them until plannerd runs that kind no more (its point and the way
   # back up are finished, camera_runtime.profile_switches), then they stop
-  live_profiles = LiveProfiles(params, profiles) if longitudinal_addons(CP) else None
+  live_profiles = LiveProfiles(params, profiles) if decel_targets(CP) else None
   provided = ProvidedProfiles(profiles, start) if live_profiles is not None else None
 
   # The stock navigation CAN gives camera warnings and the road limit, no speed bumps. It is read on every drive
