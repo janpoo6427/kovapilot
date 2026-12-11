@@ -272,7 +272,7 @@ def drawn(draw, state):
 
 @pytest.mark.parametrize("draw", ["draw_big", "draw_mici"])
 def test_both_screens_draw_the_fields(draw):
-  assert drawn(draw, ui(30, ld.CAMERA)) == ["box", "30", "CAMERA"]
+  assert drawn(draw, ui(30, ld.CAMERA)) == ["box"] * (draw == "draw_big") + ["30", "CAMERA"]  # comma four: no box (janpoo 12/11 12:24:48)
   assert "50" in drawn(draw, ui(80, ld.ROAD_LIMIT, metric=False)) and "LIMIT" in drawn(draw, ui(80, ld.ROAD_LIMIT))
   for state in (ui(0, ld.NONE), ui(30, ld.NONE), ui(0, ld.CAMERA), ui(30, ld.CAMERA, started=False), ui(30, 9)):
     assert drawn(draw, state) == []

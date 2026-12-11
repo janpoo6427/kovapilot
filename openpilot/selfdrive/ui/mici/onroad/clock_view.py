@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import raylib_nb as rl
 
+from openpilot.kovapilot.display.limit_hud import CAPS_HEIGHT, CAPS_TOP, ink
 from openpilot.kovapilot.display.screen_mode import INVALID_DATE_TEXT, WEEKDAYS, ClockPlace, LocalClock, clock_text
 from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
 from openpilot.system.ui.widgets import Widget
@@ -126,8 +127,11 @@ class ClockView(Widget):
 
   def _render(self, rect: rl.Rectangle):
     self._update_text()
+    self._draw(rect, self._update_place(rect))
+
+  def _draw(self, rect: rl.Rectangle, offset: tuple[int, int]) -> None:
     block_w, _ = self.block_size
-    offset_x, offset_y = self._update_place(rect)
+    offset_x, offset_y = offset
     left = round(rect.x) + offset_x
     top = round(rect.y) + offset_y
     time_x = left + round((block_w - self._time_width) / 2)
@@ -146,3 +150,18 @@ class ClockView(Widget):
     as in a drawn frame, so hiding is not appearing anew. The clock comes back where it was when the alert is gone, or where
     a 10 minute move that fell due meanwhile took it."""
     self._update_place(rect)
+
+  def render_clear_of(self, rect: rl.Rectangle, boxes: list[rl.Rectangle]) -> bool:
+    """KOVA kova_limithudfix_1211 (janpoo 12/11 12:33:49 '시계 위에 그려도 시계 대신에 ... 원래 위치에 보여도 괜찮어'): a frame the onroad
+    page draws its set speed or limit display (boxes: their ink). Placed as in any frame and drawn unless the ink from the time's top
+    to the date's baseline overlaps one of boxes; then nothing is drawn, as under an alert, and the clock comes back where it was.
+    KOVA: 설정 속도·제한 글자와 겹치면 알림 때처럼 숨김(같은 자리로 돌아옴), 안 겹치면 그림."""
+    offset = self._update_place(rect)
+    (block_w, block_h), left, top = self.block_size, round(rect.x) + offset[0], round(rect.y) + offset[1]
+    time_top = ink(left, top, block_w, TIME_FONT_SIZE).y
+    clock = rl.Rectangle(left, time_top, block_w, top + block_h - (1 - CAPS_TOP - CAPS_HEIGHT) * DATE_FONT_SIZE * FONT_SCALE - time_top)
+    if any(rl.check_collision_recs(clock, box) for box in boxes):
+      return False
+    self._update_text()
+    self._draw(rect, offset)
+    return True

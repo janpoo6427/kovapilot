@@ -10,7 +10,7 @@ from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA
 from openpilot.selfdrive.ui.mici.onroad.status import STATUS_FADE_RC, lerp_color, status_fade
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
-from openpilot.kovapilot.display.limit_hud import LimitHud  # KOVA kova_limithudimpl_1211: 제한 동안 설정 속도 옆 목표·까닭
+from openpilot.kovapilot.display.limit_hud import LimitHud, ink  # KOVA kova_limithudimpl_1211: 제한 동안 설정 속도 옆 목표·까닭 · kova_limithudfix_1211
 from openpilot.system.ui.lib.application import gui_app, FontWeight, ASSETS_DIR
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -195,12 +195,27 @@ class HudRenderer(Widget):
     if self.is_cruise_set:
       self._draw_set_speed(rect)
     # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.', 09:13:08 '3. A'): the comma target and its reason right of the set speed
-    # while a deceleration target or the road limit holds it, also while the set speed number is hidden; not under an alert.
-    # KOVA: 제한 동안 설정 속도 옆에 목표·까닭(설정 숫자가 숨어도 · 알림 밑은 아님, 설정 숫자 손 0).
+    # while a deceleration target or the road limit holds it, the set speed shown with it (kova_limithudfix_1211, _draw_set_speed);
+    # not under an alert. KOVA: 제한 동안 설정 속도 옆에 목표·까닭(설정 속도도 같이 보임 — kova_limithudfix_1211 · 알림 밑은 아님).
     if self._can_draw_top_icons:
       self._kova_limit.draw_mici(rect, ui_state)
 
     self._draw_model_source(rect)
+
+  # KOVA kova_limithudfix_1211 (janpoo 12/11 12:33:49 '... 원래 위치에 보여도 괜찮어', 12:34:29 '굳이 새로 만들지 않고 같이 속도 표시
+  # 코드를 같이 써도 된다는 뜻이야'): the clock page calls this page's own top left drawing as _render does — _update_state,
+  # _draw_set_speed and the limit display (same place, size and times). Returns their ink: the clock hides under it, route guidance
+  # goes below it. KOVA: 시계 화면이 운전 화면 왼쪽 위 그리기를 그대로 부름(같은 자리·크기·때) — 그린 글자 자리(잉크)를 줌.
+  def render_clock_top(self, rect: rl.Rectangle) -> list[rl.Rectangle]:
+    self._update_state()
+    boxes = []
+    if self.is_cruise_set:
+      self._draw_set_speed(rect)
+      if self._set_speed_alpha >= 1e-2:  # the number and MAX where _draw_set_speed puts them
+        text = str(round(self.set_speed * (1.0 if ui_state.is_metric else KM_TO_MILE)))
+        boxes = [ink(rect.x + 17, rect.y - 4, measure_text_cached(self._font_display, text, FONT_SIZES.set_speed).x, FONT_SIZES.set_speed),
+                 ink(rect.x + 25, rect.y + 109, measure_text_cached(self._font_semi_bold, tr("MAX"), FONT_SIZES.max_speed).x, FONT_SIZES.max_speed)]
+    return boxes + (self._kova_limit.draw_mici(rect, ui_state) if self._can_draw_top_icons else [])
 
   def render_steering_wheel(self, rect: rl.Rectangle) -> None:
     """Draw the steering wheel centered at the bottom of rect, after render() has updated state."""
@@ -267,7 +282,11 @@ class HudRenderer(Widget):
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     """Draw the MAX speed indicator box."""
-    alpha = self._set_speed_alpha_filter.update(0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE and self._can_draw_top_icons)
+    # KOVA kova_limithudfix_1211 (janpoo 12/11 12:52:45 '제한 속도가 보일 때 크루즈 속도도 같이 표시해줘'): also while the limit display
+    # shows (LimitHud.shown, its 2 s tail included), not only 2.5 s after a change; when that ends it fades out as before.
+    # KOVA: 제한 표시가 보이는 동안(끝나고 2초 포함)에도 설정 속도 보임 — 꺼지면 전처럼(바뀐 뒤 2.5초·알파 필터) 사라짐.
+    shown = 0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE or self._kova_limit.shown(ui_state) is not None
+    alpha = self._set_speed_alpha_filter.update(shown and self._can_draw_top_icons)
     alpha = self._set_speed_alpha = alpha * (1 - status_fade.weight(UIStatus.DISENGAGED))
     if alpha < 1e-2:
       return

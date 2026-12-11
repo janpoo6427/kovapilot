@@ -80,11 +80,14 @@ def layout(rect: rl.Rectangle) -> Layout:
   icons = tuple(rl.Rectangle(right - (3 - i) * ROW_HEIGHT - (2 - i) * ICON_GAP, row, ROW_HEIGHT, ROW_HEIGHT) for i in range(3))
   eta = rl.Rectangle(left, row, icons[0].x - ICON_GAP - left, ROW_HEIGHT)
   main = row - ROW_GAP - top  # the height above the row
-  arrow_w, arrow_h = round(ARROW_BOX[2] * ARROW_SCALE), round(ARROW_BOX[3] * ARROW_SCALE)
+  # KOVA kova_limithudfix_1211: in a lower area (below the set speed and limit display on the clock page) the arrow and the waiting
+  # icon shrink to the height above the row. KOVA: 낮은 칸(설정 속도·제한 표시 밑)에선 화살표·기다림 아이콘을 줄 위 높이로 줄임.
+  scale = min(ARROW_SCALE, main / ARROW_BOX[3])
+  arrow_w, arrow_h = round(ARROW_BOX[2] * scale), round(ARROW_BOX[3] * scale)
   arrow = rl.Rectangle(left, top + (main - arrow_h) // 2, arrow_w, arrow_h)
   distance = rl.Rectangle(left + arrow_w + ARROW_GAP, top, right - left - arrow_w - ARROW_GAP, main)
-  waiting = rl.Rectangle(round(rect.x + (rect.width - WAITING_ICON_SIZE) / 2), top + (main - WAITING_ICON_SIZE) // 2,
-                         WAITING_ICON_SIZE, WAITING_ICON_SIZE)
+  waiting_size = min(WAITING_ICON_SIZE, main)
+  waiting = rl.Rectangle(round(rect.x + (rect.width - waiting_size) / 2), top + (main - waiting_size) // 2, waiting_size, waiting_size)
   return Layout(arrow, distance, eta, icons, waiting)
 
 
@@ -198,12 +201,14 @@ class ClockRouteView(Widget):
       draw(icon, accent if ok else muted)
 
   def _draw_arrow(self, box: rl.Rectangle, modifier: str, color: rl.Color) -> None:
-    x, y = box.x - ARROW_BOX[0] * ARROW_SCALE, box.y - ARROW_BOX[1] * ARROW_SCALE
-    _polyline(maneuver_arrow(modifier), ARROW_SCALE, x, y, ARROW_STROKE * ARROW_SCALE, color)
+    scale = box.height / ARROW_BOX[3]  # KOVA kova_limithudfix_1211: ARROW_SCALE, less in a lower area (layout)
+    x, y = box.x - ARROW_BOX[0] * scale, box.y - ARROW_BOX[1] * scale
+    _polyline(maneuver_arrow(modifier), scale, x, y, ARROW_STROKE * scale, color)
 
   def _draw_distance(self, box: rl.Rectangle, text: str) -> None:
     number, _, unit = text.rpartition(" ")
-    size = self.distance_size(text, box.width)
+    # KOVA kova_limithudfix_1211: the digits no taller than the box either (a lower area), not under DISTANCE_MIN_FONT_SIZE as before
+    size = min(self.distance_size(text, box.width), max(DISTANCE_MIN_FONT_SIZE, int(box.height / (CAP_HEIGHT * FONT_SCALE))))
     scale = size / DISTANCE_FONT_SIZE
     line = size * FONT_SCALE
     baseline = box.y + box.height / 2 + CAP_HEIGHT * line / 2  # the digits centered in the box
