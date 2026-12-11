@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA
 from openpilot.selfdrive.ui.mici.onroad.status import STATUS_FADE_RC, lerp_color, status_fade
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
+from openpilot.kovapilot.display.limit_hud import LimitHud  # KOVA kova_limithudimpl_1211: 제한 동안 설정 속도 옆 목표·까닭
 from openpilot.system.ui.lib.application import gui_app, FontWeight, ASSETS_DIR
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -141,6 +142,7 @@ class HudRenderer(Widget):
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._set_speed_alpha = 0.0
     self._chestnut_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._kova_limit = LimitHud()  # KOVA kova_limithudimpl_1211
 
   def set_wheel_critical_icon(self, critical: bool):
     """Set the wheel icon to critical or normal state."""
@@ -192,6 +194,11 @@ class HudRenderer(Widget):
 
     if self.is_cruise_set:
       self._draw_set_speed(rect)
+    # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.', 09:13:08 '3. A'): the comma target and its reason right of the set speed
+    # while a deceleration target or the road limit holds it, also while the set speed number is hidden; not under an alert.
+    # KOVA: 제한 동안 설정 속도 옆에 목표·까닭(설정 숫자가 숨어도 · 알림 밑은 아님, 설정 숫자 손 0).
+    if self._can_draw_top_icons:
+      self._kova_limit.draw_mici(rect, ui_state)
 
     self._draw_model_source(rect)
 

@@ -19,6 +19,7 @@ from openpilot.kovapilot.longitudinal.launch_profile import LeadGoInputs
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only  # KOVA kova_teslalongimpl_1210: 테슬라는 순정 계획기만
 from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 쪽은 콤마 종방향 차 전부
+from openpilot.kovapilot.longitudinal.limit_display import LimitDisplay  # KOVA kova_limithudimpl_1211: 제한 동안 콤마 화면 목표·까닭
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -125,6 +126,9 @@ class LongitudinalPlanner:
     # stay. Every other car: False, as kova_stock_plan.
     # KOVA: 감속 쪽(상한·성향 감속 한도·E1·먼 앞차)은 콤마 종방향 차 전부 — 테슬라도 MPC 무게·가속 한도 순정·빈 길 가속 0 은 그대로.
     self.kova_stock_decel = self.kova_stock_plan and not decel_targets(CP)
+    # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.', 09:13:08 '3. A'): the comma screen limit display (B and its reason),
+    # worked out from the plan once it is made; no plan value reads it. KOVA: 제한 동안 콤마 화면 목표·까닭(계획 값 손 0).
+    self.kova_limit_display = LimitDisplay(CP, dt)
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -396,6 +400,10 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+    # KOVA kova_limithudimpl_1211: the speed cap followed this frame and the set speed, for the comma screen only
+    self.kova_limit_display.update(sm, followed=self.speed_cap_followed, source=self.speed_cap_source, recovery=self.speed_cap_recovery,
+                                   v_cruise=v_cruise, caps={"camera": camera_speed_cap, "curve": curve_speed_cap, "bump": bump_speed_cap,
+                                                            "road_limit": road_limit_speed_cap, "nav_turn": nav_turn_speed_cap})
 
   def update_lane_change_raise(self, v_ego, a_e2e):
     """KOVA lane change speed, a higher target (LaneChangeSpeedPlan.floor): lift only the model candidate towards it, at
@@ -458,6 +466,8 @@ class LongitudinalPlanner:
     longitudinalPlan.fcw = self.fcw
     longitudinalPlan.kovaStoppedLeadBrake = bool(self.stopped_lead_braking)
     longitudinalPlan.kovaLeadGo = int(self.kova_lead_go)  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): 앞차 떠남 칸
+    # KOVA kova_limithudimpl_1211: 제한 동안 콤마 화면 목표·까닭(현대·기아 도로 제한의 kovaRoadLimitSync 는 처음 낼 때부터 받음)
+    longitudinalPlan.kovaLimitTargetKph, longitudinalPlan.kovaLimitReason = self.kova_limit_display.publish()
 
     longitudinalPlan.aTarget = float(self.output_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)

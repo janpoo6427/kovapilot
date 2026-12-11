@@ -2,6 +2,7 @@ import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.kovapilot.display.limit_hud import LimitHud  # KOVA kova_limithudimpl_1211: 제한 동안 설정 속도 옆 목표·까닭
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -62,6 +63,7 @@ class HudRenderer(Widget):
     self._font_semi_bold: rl.Font = gui_app.font(FontWeight.SEMI_BOLD)
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
+    self._kova_limit = LimitHud()  # KOVA kova_limithudimpl_1211
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -101,6 +103,9 @@ class HudRenderer(Widget):
 
     if self.is_cruise_available:
       self._draw_set_speed(rect)
+      # KOVA kova_limithudimpl_1211 (janpoo 12/11 08:15:59 '4.', 09:13:08 '3. A'): the comma target and its reason in a box right of
+      # the set speed while a deceleration target or the road limit holds it. KOVA: 제한 동안 설정 속도 옆에 목표·까닭(설정 숫자 손 0).
+      self._kova_limit.draw_big(rect, ui_state)
 
     self._draw_current_speed(rect)
 
