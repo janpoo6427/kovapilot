@@ -118,7 +118,12 @@ def main() -> None:
 
   owner_pairing = None
   if not PC and lan is not None and lan[0].token_digest is None:
-    owner_pairing = OwnerPairing(lan[0], is_offroad, partial(show_pairing_code, device_state_params))
+    from openpilot.cereal.messaging import SubMaster
+    from openpilot.kovapilot.gateway.pairing_stop import SERVICES, PairingStop
+    pairing_stop = PairingStop(is_offroad, SubMaster(list(SERVICES)))
+    # Invalidate a leftover device alert after an unclean Gateway restart.
+    show_pairing_code(device_state_params, None)
+    owner_pairing = OwnerPairing(lan[0], pairing_stop, partial(show_pairing_code, device_state_params, local_deadline=True))
   # this start's CarParams, read once per start (gateway/apply_states.py): when a saved value takes effect, the dependency
   # conditions and the openpilot longitudinal capability all take them from there (kova_settingsapply2_1203 (바))
   session_car_params = SessionCarParams(lambda: device_state_params.get("CarParams"))
@@ -147,6 +152,10 @@ def main() -> None:
     # KovaLink's lab access key (kova_labkey_1204): the same condition as the VPN registration below
     lab_access=LabAccess(Params(), parked_or_offroad),
   )
+  if owner_pairing is not None:
+    from openpilot.kovapilot.gateway.app import PAIR_STATE_KEY, watch_pairing
+    app.cleanup_ctx.append(partial(watch_pairing, pairing=owner_pairing, state=pairing_stop))
+    app[PAIR_STATE_KEY] = pairing_stop
   if not PC and lan is not None:
     tailscale_directory = choose_directory(provisioned.parent / "tailscale", DEVICE_PACKAGES.parent.parent / "tailscale")
     tailscale = Tailscale(tailscale_directory, lan[0], parked_or_offroad, telemetry, vpn_device_info,

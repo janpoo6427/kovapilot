@@ -10,25 +10,28 @@ import time
 from collections.abc import Callable
 
 from openpilot.kovapilot.gateway.lan import LanAccess
+from openpilot.kovapilot.gateway.pairing_stop import OFFROAD_ALERT
 
 
 CODE_SECONDS = 120
 MAX_ATTEMPTS = 5
 MIN_START_INTERVAL = 3.0
-OFFROAD_ALERT = "Offroad_KovaLinkPairing"
 ALERT_TEXT = "KovaLink pairing code: %1. Enter it in the KovaLink app within 2 minutes."
 
 
-def show_pairing_code(params, code: str | None) -> None:
+def show_pairing_code(params, code: str | None, *, local_deadline=False) -> None:
   """Show the code as an offroad alert on the comma screen, or take it down."""
   if code is None:
     params.remove(OFFROAD_ALERT)
   else:
-    params.put(OFFROAD_ALERT, {"text": ALERT_TEXT, "severity": 0, "extra": code}, block=True)
+    alert = {"text": ALERT_TEXT, "severity": 0, "extra": code}
+    if local_deadline:
+      alert["deadlineNs"] = time.monotonic_ns() + CODE_SECONDS * 1_000_000_000
+    params.put(OFFROAD_ALERT, alert, block=True)
 
 
 class PairingBlocked(Exception):
-  """Pairing needs the automatic Wi-Fi mode with the vehicle off."""
+  """Pairing needs the automatic Wi-Fi mode while safely stopped or offroad."""
 
 
 class PairingBusy(Exception):
@@ -48,12 +51,12 @@ class PairingCodeInvalid(Exception):
 class OwnerPairing:
   """One live code at a time. The code only appears on the comma screen."""
 
-  def __init__(self, access: LanAccess, offroad: Callable[[], bool], show_code: Callable[[str | None], None], *,
+  def __init__(self, access: LanAccess, allowed: Callable[[], bool], show_code: Callable[[str | None], None], *,
                clock: Callable[[], float] = time.monotonic, new_code: Callable[[], str] | None = None,
                new_token: Callable[[], str] | None = None):
     self.lock = threading.RLock()
     self.access = access
-    self.offroad = offroad
+    self.allowed = allowed
     self.show_code = show_code
     self.clock = clock
     self.new_code = new_code or (lambda: f"{secrets.randbelow(10 ** 6):06d}")
@@ -75,9 +78,13 @@ class OwnerPairing:
       except OSError:
         pass  # The alert clears on the next manager start.
 
+  def cancel(self):
+    with self.lock:
+      self._clear()
+
   def expire(self) -> None:
     with self.lock:
-      if self.code is not None and self.clock() >= self.expires:
+      if self.code is not None and (self.clock() >= self.expires or not self.allowed()):
         self._clear()
 
   def start(self) -> int:
@@ -85,7 +92,8 @@ class OwnerPairing:
       return self._start()
 
   def _start(self) -> int:
-    if not self.available or not self.offroad():
+    if not self.available or not self.allowed():
+      self._clear()
       raise PairingBlocked
     now = self.clock()
     if now - self.started < MIN_START_INTERVAL:
@@ -106,7 +114,8 @@ class OwnerPairing:
       return self._confirm(code, previous)
 
   def _confirm(self, code: str, previous: bytes | None) -> str:
-    if not self.available or not self.offroad():
+    if not self.available or not self.allowed():
+      self._clear()
       raise PairingBlocked
     self.expire()
     if self.code is None:

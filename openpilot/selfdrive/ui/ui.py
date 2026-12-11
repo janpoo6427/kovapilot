@@ -125,6 +125,10 @@ def main():
   else:
     MiciMainLayout()
 
+  # KOVA: physical owner code on both device sizes, only at a verified stop.
+  from openpilot.kovapilot.gateway.pairing_display import PairingDisplay
+  from openpilot.system.ui.lib.application import RECORD
+  pairing_display = PairingDisplay()
   scheduling = OnroadScheduling(COMMA_HARDWARE)
   pm = messaging.PubMaster(['uiDebug'])
   for should_render, frame_time, cpu_time in gui_app.render():
@@ -135,6 +139,8 @@ def main():
     scheduling.update(ui_state.started, extra_start, starting=not ui_state.received_since_started("modelV2"))
 
     if should_render:
+      # KOVA: the phone never receives this display-only code.
+      pairing_display.render(ui_state, time.monotonic_ns(), RECORD)
       # reaffine after power save offlines our core
       if COMMA_HARDWARE and os.sched_getaffinity(0) != cores:
         try:

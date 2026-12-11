@@ -35,9 +35,9 @@ Use a network whose members you trust.
 ### Owner phone
 
 Git apply, device restart and Tailscale need the owner phone. On automatic
-Wi-Fi, register it from KovaLink with the vehicle off: **장치 연결 → 소유자로
+Wi-Fi, register it from KovaLink offroad or while fully stopped in Park or Drive with the brake held and assistance disengaged: **장치 연결 → 소유자로
 등록** asks the comma for a code (`POST /v1/owner/pair`). The comma shows a
-six-digit code as an offroad alert for two minutes. Typing it in KovaLink
+six-digit code locally (offroad alert or ignition-on display) for up to two minutes. Starting to move, enabling assistance or losing the required vehicle signals invalidates the challenge. Typing it in KovaLink
 (`POST /v1/owner/confirm`) returns a new owner token once. The Gateway keeps
 only its SHA-256 in `owner.sha256` next to the automatic TLS identity.
 

@@ -33,6 +33,7 @@ from openpilot.kovapilot.gateway.lab_access import LabAccess, LabAccessBlocked, 
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
+from openpilot.kovapilot.gateway.pairing_stop import PairingStop
 from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
 from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, evaluate_dependencies
 from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY
@@ -59,6 +60,7 @@ GIT_KEY = web.AppKey("git", GitRepository)
 GIT_LOCK_KEY = web.AppKey("git_lock", asyncio.Lock)
 NATIVE_LONGITUDINAL = web.AppKey("native_longitudinal", NativeLongitudinal)
 RESTART_KEY = web.AppKey("restart", DeviceRestart)
+PAIR_STATE_KEY = web.AppKey("pair_state", PairingStop)
 OWNER_PAIRING_KEY = web.AppKey("owner_pairing", OwnerPairing)
 VEHICLE_INFO_KEY = web.AppKey("vehicle_info", Callable[[], dict])
 AUTO_UPDATE_KEY = web.AppKey("auto_update", AutoUpdate)
@@ -210,7 +212,9 @@ async def health(request: web.Request) -> web.Response:
     pairing = request.app.get(OWNER_PAIRING_KEY)
     body.update(owner=_is_owner(request), ownerRegistered=access.owner_secret is not None,
                 ownerPairing=not tailnet and pairing is not None and pairing.available)
-  return web.json_response(body)
+    if body["ownerPairing"] and PAIR_STATE_KEY in request.app:
+      body["ownerPairingAllowed"] = request.app[PAIR_STATE_KEY]()
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
 async def get_kova_params(request: web.Request) -> web.Response:
@@ -425,14 +429,52 @@ def _pairing(request) -> OwnerPairing | None:
   return pairing if request.secure and pairing is not None and pairing.available else None
 
 
+def _observe_pairing(request, pairing):
+  state = request.app.get(PAIR_STATE_KEY)
+  if state is not None:
+    try:
+      state.refresh()
+    except Exception:
+      state.until = -1
+      pairing.cancel()
+    pairing.expire()
+
+
+async def watch_pairing(app, *, pairing, state):
+  async def monitor():
+    previous = None
+    while True:
+      now = asyncio.get_running_loop().time()
+      try:
+        # A missed observation window cannot establish continuous standstill.
+        if previous is not None and now - previous > 0.5:
+          pairing.cancel()
+        previous = now
+        state.refresh()
+        pairing.expire()
+      except Exception:
+        state.until = -1
+        pairing.cancel()
+      await asyncio.sleep(0.1)
+  task = asyncio.create_task(monitor())
+  try:
+    yield
+  finally:
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+      await task
+    pairing.cancel()
+
+
 async def owner_pair(request):
   pairing = _pairing(request)
   if pairing is None:
     return _error(404, "owner_pairing_unavailable", "owner pairing needs automatic Wi-Fi access")
+  _observe_pairing(request, pairing)
   try:
     seconds = await asyncio.to_thread(pairing.start)
   except PairingBlocked:
-    return _error(409, "owner_pairing_offroad", "turn the vehicle off to pair a phone")
+    return _error(409, "owner_pairing_not_stopped", "stop in Park or Drive with the brake held and disengage assistance")
   except PairingBusy:
     return _error(429, "owner_pairing_busy", "a pairing code was just requested")
   except OSError:
@@ -452,6 +494,7 @@ async def owner_confirm(request):
   if not isinstance(body, dict) or set(body) != {"code"} or not isinstance(body["code"], str) or \
      re.fullmatch(r"[0-9]{6}", body["code"]) is None:
     return _error(400, "invalid_request", "expected a six digit code")
+  _observe_pairing(request, pairing)
   try:
     auth = request.headers.getall("Authorization", [])
     previous = pairing.access.match_owner(auth) if auth else None
@@ -459,7 +502,7 @@ async def owner_confirm(request):
       return _error(401, "authentication_required", "the owner token is not valid for this device")
     token = await asyncio.to_thread(pairing.confirm, body["code"], previous)
   except PairingBlocked:
-    return _error(409, "owner_pairing_offroad", "turn the vehicle off to pair a phone")
+    return _error(409, "owner_pairing_not_stopped", "stop in Park or Drive with the brake held and disengage assistance")
   except PairingExpired:
     return _error(410, "owner_pairing_expired", "request a new code on the device")
   except PairingCodeInvalid as exc:
