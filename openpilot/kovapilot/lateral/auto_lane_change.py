@@ -235,6 +235,23 @@ the blind-spot input of DesireHelper), it reports as radar_tracks_wait so the sc
 and the lane change speed does not slow for a car only the cell sees. An empty cell, a status other than 1, untrusted
 cells, cars without the cells and cars whose radar is not used are as before.
 KOVA: 순정 옆앞 칸(옆 차로 앞차)도 레이더 측전방 간격과 같은 기준으로 시작만 기다림 — 칸 믿을 때만, 경고·취소·감속 0.
+
+The steering pause (KOVA kova_teslasoftovimpl_1211, janpoo 12/11 18:44:20, 글 1580882925530914840): on the Tesla Model Y HW4.5 a hard
+steering override pauses openpilot steering instead of disengaging (carState.kovaSteerPause, opendbc car/tesla/carstate.py);
+carControl.latActive stays true, so DesireHelper goes on through it, where before the disengage ended a lane change
+(lateral_active false). On this car a lane change is the turn signal and the nudge only (no blind-spot monitor read: not
+judged, no automatic start, nothing watched after the start). (1) A pause from steering toward the lane change in progress
+(laneChangeStarting) keeps it going: nothing to do, the model finishes it once openpilot steers again (or follows the new lane
+if the car is over). (2) A pause from steering against it - the torque of the model frame the pause starts in is against the
+lane change side - or the driver steering against it (steeringPressed that way) for more than PAUSE_OPPOSITE_STEER_TIME in a
+row during the pause ends it as the old disengage did (DesireHelper off and stopped(): no return to the original lane on
+this car, the model follows its lane), and that turn signal starts no new one until it goes off and on (prev_one_blinker,
+as after a cancel). (3) While the pause lasts no lane change starts, by the nudge or automatically (steer_paused); after it
+the nudge starts one again. The cluster availability (hud/lane_display.lane_change_available) follows (3). False on every
+other car (the field is false there): nothing changes there.
+KOVA: 테슬라 핸들 쉼 중 차선 변경 — ① 같은 쪽 힘으로 쉼 = 그대로 이어 감(코드 0) ② 반대쪽 힘으로 쉼 오름·쉼 중 반대쪽 steeringPressed
+0.2초 넘게 = 예전 해제처럼 차선 변경 끝(되돌아가기 없음·그 깜빡이로 다시 안 함, 껐다 켜면 다시) ③ 쉼 동안 시작 차단(밀기·자동), 끝나면 허용 ·
+다른 차 0.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -377,6 +394,10 @@ CROSSED_PAST = 0.3
 # KOVA: 차선 변경 중 반대 토크는 300 이상이 0.5초 이어져야 취소(시작 전 막음은 그대로).
 OPPOSITE_STEER_TORQUE = 300
 OPPOSITE_STEER_TIME = 0.5  # s
+# KOVA kova_teslasoftovimpl_1211 (janpoo 12/11 18:44:20): during the steering pause (module docstring) steeringPressed against the lane
+# change in progress for more than this many seconds in a row (model frames: from the 5th, 0.2 s after the first) ends it.
+# KOVA: 쉼 중 반대쪽 steeringPressed 가 이만큼 넘게 이어지면 차선 변경 끝(모델 장 5번째부터)
+PAUSE_OPPOSITE_STEER_TIME = 0.2  # s
 
 # kova_lcfix_1206 steering.lane_change_one_touch_hold (module docstring; janpoo 2026-12-06 lcclear, plan 3/3 11:39, decisions
 # 3 B and 4 A with no answer, kova_lcclear2_1206 RESULT2 8-3 A: on at once after the one-touch). Received rlogs (RESULT2 6
@@ -1342,6 +1363,13 @@ class AutoLaneChange:
     self.tap_now = False  # a cancel press started this model frame
     self.tap_side = -1  # its side: 0 left, 1 right
     self.tap_end = ""  # why the last block ended (replays, tests)
+    # KOVA kova_teslasoftovimpl_1211 (janpoo 12/11 18:44:20): carState.kovaSteerPause this model frame, it started this frame, the torque then,
+    # model frames in a row of steeringPressed toward each side during it (0 left, 1 right)
+    # KOVA: 쉼·이 장에 쉼 오름·그때 비틀림·쉼 중 쪽마다 민 장 수
+    self.steer_paused = False
+    self.pause_rose = False
+    self.pause_torque = 0.0
+    self.pause_push_frames = [0, 0]
 
   # ---- inputs
   def poll_setting(self, lane_change_off: bool) -> None:
@@ -1428,6 +1456,15 @@ class AutoLaneChange:
     hard = self.active_dir != LaneChangeDirection.none and self.opposite_steer(self.active_dir) and \
       abs(CS.steeringTorque) >= OPPOSITE_STEER_TORQUE
     self.opposite_frames = self.opposite_frames + 1 if hard else 0
+    # KOVA kova_teslasoftovimpl_1211: the steering pause (false on other cars, old logs and stand-ins without the field)
+    # KOVA: 핸들 쉼(다른 차·옛 기록·칸 없는 시험 대역은 거짓)
+    paused = bool(getattr(CS, "kovaSteerPause", False))
+    self.pause_rose = paused and not self.steer_paused
+    self.steer_paused = paused
+    if self.pause_rose:
+      self.pause_torque = float(CS.steeringTorque)
+    for side, pushes in ((0, CS.steeringTorque > 0), (1, CS.steeringTorque < 0)):  # left torque is positive
+      self.pause_push_frames[side] = self.pause_push_frames[side] + 1 if (paused and CS.steeringPressed and pushes) else 0
 
     if self.active_dir != LaneChangeDirection.none:
       self.track_crossing(model)
@@ -1619,6 +1656,10 @@ class AutoLaneChange:
 
   def nudge_allowed(self, direction) -> bool:
     """The nudge: in 1 and 2 the same side-lane check as the automatic start; stock without a blind-spot monitor."""
+    # KOVA kova_teslasoftovimpl_1211 (3): no start while openpilot steering pauses for the driver (Tesla). KOVA: ③ 쉼 동안 밀기 시작 차단
+    if self.steer_paused:
+      self.reason = "steer_pause"
+      return False
     if not self.judged():
       return True
     self.reason = self.side_reason(direction)
@@ -1645,6 +1686,18 @@ class AutoLaneChange:
     """The stock rear cell on that side holds a near or closing car: blocks the start like a blind-spot warning."""
     return direction != LaneChangeDirection.none and self.rear_cells.occupied[_side(direction)]
 
+  def steer_pause_cancel(self, direction) -> bool:
+    """KOVA kova_teslasoftovimpl_1211 (2), DesireHelper during laneChangeStarting: the steering pause started this model frame from torque
+    against this lane change, or during it the driver steers against it (steeringPressed that way) for more than
+    PAUSE_OPPOSITE_STEER_TIME in a row. Always false without the pause (every other car).
+    KOVA: ② 반대쪽 힘으로 쉼 오름 또는 쉼 중 반대쪽 steeringPressed 0.2초 넘게 = 차선 변경 끝."""
+    if not self.steer_paused or direction not in (LaneChangeDirection.left, LaneChangeDirection.right):
+      return False
+    towards = 1.0 if direction == LaneChangeDirection.left else -1.0  # left torque is positive
+    against = 1 if direction == LaneChangeDirection.left else 0
+    return bool((self.pause_rose and towards * self.pause_torque < 0.0) or
+                self.pause_push_frames[against] > round(PAUSE_OPPOSITE_STEER_TIME / DT_MDL))
+
   def lane_change_blocked(self, lane_change_state, direction) -> bool:
     """For modelV2.meta.kovaLaneChangeBlocked (the stock laneChangeBlocked alert) after DesireHelper.update()."""
     return lane_change_state == LaneChangeState.preLaneChange and (self.radar_occupied(direction) or
@@ -1668,6 +1721,9 @@ class AutoLaneChange:
       return "off"
     if not self.engaged:
       return "not_engaged"
+    if self.steer_paused:
+      # KOVA kova_teslasoftovimpl_1211 (3): no automatic start while openpilot steering pauses for the driver. KOVA: ③ 쉼 동안 자동 시작 차단
+      return "steer_pause"
     if direction == LaneChangeDirection.none or direction != self.blinker_dir:
       return "no_blinker"
     if self.used or self.blinker_crossed:

@@ -89,6 +89,15 @@ class DesireHelper:
           self.lane_change_direction = LaneChangeDirection.none
           self.lane_change_timer = 0.0
           alc.begin_return()
+        # KOVA kova_teslasoftovimpl_1211 (janpoo 12/11 18:44:20): the driver steers against the lane change while openpilot steering
+        # pauses for the driver (Tesla, AutoLaneChange.steer_pause_cancel): off as the old disengage did (stopped(), no return to
+        # the original lane on that car); that turn signal starts no new one until it goes off and on (prev_one_blinker)
+        # KOVA: 쉼 중 반대쪽 힘 = 예전 해제처럼 차선 변경 끝(되돌아가기 없음, 깜빡이 껐다 켜야 다시) · 다른 차는 늘 거짓
+        elif alc is not None and alc.steer_pause_cancel(self.lane_change_direction):
+          self.lane_change_state = LaneChangeState.off
+          self.lane_change_direction = LaneChangeDirection.none
+          self.lane_change_timer = 0.0
+          alc.stopped()
         elif lane_change_prob < 0.02 and self.lane_change_timer >= LANE_CHANGE_START_TIME:
           self.lane_change_timer = 0.0
           if alc is not None:

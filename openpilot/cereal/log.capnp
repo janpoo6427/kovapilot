@@ -141,6 +141,9 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     # (longitudinalPlan.kovaLeadGo 1: the alert only, 2: following it off). KOVA: 앞차 출발 알림·앞차 따라 출발 알림.
     kovaLeadDeparted @113;
     kovaLeadGo @114;
+    # KOVA kova_teslasoftovimpl_1211 (janpoo 12/11 18:44:20 '3.A'): openpilot steering paused for the driver more than 3 s (Tesla HW4.5, carState.kovaSteerPause,
+    # kovapilot/bridges/steer_yield.py). KOVA: 핸들 양보 중 알림(쉼 3초 넘음).
+    kovaSteerYield @115;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
