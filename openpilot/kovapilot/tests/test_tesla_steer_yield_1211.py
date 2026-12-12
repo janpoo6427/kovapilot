@@ -319,10 +319,16 @@ class TeslaLane:
 
 
 def test_tesla_lane_change_is_the_nudge_only():
+  # KOVA kova_teslasettingsimpl_1212 2부b (janpoo 12/12 16:12:31 '1.A', 글 1581207106931920937): HW4.5 'Automatic' (2) is judged, the signal alone starts it
+  # KOVA kova_teslasettingsimpl_1212 2부b (janpoo 12/12 16:12:31 '1.A', 글 1581207106931920937): HW4.5 '자동' = judged·깜빡이만으로 자동 시작(이름은 그대로)
   t = TeslaLane(mode=MODE_AUTO)
-  assert not t.alc.supported and not t.alc.judged() and not t.alc.enabled
+  assert not t.alc.supported and t.alc.tesla_bsm and t.alc.judged() and t.alc.enabled
   t.blinker("right")
-  assert t.seconds(3.0)[-1][0] == LCS.preLaneChange  # no automatic start
+  rows = t.seconds(3.0)
+  start = next(i for i, r in enumerate(rows) if r[0] == LCS.laneChangeStarting)
+  assert (start + 1) * DT_MDL == pytest.approx(2.5)  # no nudge: once this stand-in's blind spot has been clear for 3.0 s
+  assert all(r[0] == LCS.preLaneChange for r in rows[:start])
+  assert rows[start][:3] == (LCS.laneChangeStarting, LCD.right, log.Desire.laneChangeRight) and t.alc.active_auto
 
 
 def test_same_side_pause_keeps_the_lane_change():

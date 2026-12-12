@@ -278,6 +278,12 @@ frames, track_crossing alone comes late). 'On steering input' (1) and Off (0) ar
 DesireHelper at the nudge, nothing watched), and so are the pause rules (1)-(3) and the hold.
 KOVA 2부: 테슬라 HW4.5 — 사각지대 신호 살아 있음(blindspotFresh)으로 '자동'(2)에서만 현대 길 그대로(자동 시작·차단·선 넘기 전 취소+원래 차로로),
 반대 핸들 = 1.0 Nm 이상 모델 장 6(쉼·붙듦 중 셈 0), '선 넘기 전' = track_crossing 전 ∧ 그쪽 선 0.5 m 넘게 남음 · '조향 개입 시'·'끔'·쉼 규칙 그대로.
+The Tesla gate for the assist and every return as well (KOVA kova_teslasettingsimpl_1212 2부b, janpoo 12/12 16:12:31 '1.A 2.B',
+글 1581207106931920937): once the car centre has come within TESLA_NEAR_LINE of the target-side line (tesla_near) the curve assist
+ramps out as after crossing (assist_curvature), and a lane change DesireHelper drops (stopped(): steering paused or off, cruise off,
+LANE_CHANGE_TIME_MAX, (2) of the pause rule) starts no return to the original lane: it just ends (no desire, the model keeps its lane).
+The cancels used the gate already (abort_reason). Other cars: tesla_near is never set, nothing changes.
+KOVA 2부b: 테슬라 — 0.5 m 문이 닫힌 뒤엔 커브 보탬도 0 으로 빠지고(넘은 뒤처럼) DesireHelper 가 떨어뜨려도(쉼 ②·해제·10초) 원래 차로로 안 돌아감.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -1924,7 +1930,9 @@ class AutoLaneChange:
     """DesireHelper dropped the lane change (lateral control paused or off, time limit): an automatic lane change
     that has not crossed goes back to the original lane once lateral control runs again (one started by the nudge
     does not)."""
-    if self.active_dir != LaneChangeDirection.none and not self.crossed and self.active_auto:
+    # KOVA kova_teslasettingsimpl_1212 2부b (janpoo 12/12 16:12:31 '2.B'): on the Tesla only while the near-line gate is open
+    # KOVA 2부b: 테슬라는 선 0.5 m 문이 열려 있을 때만 원래 차로로
+    if self.active_dir != LaneChangeDirection.none and not self.crossed and not self.tesla_near and self.active_auto:
       self.begin_return()
     self.finished()
     self.assist_out = 0.0  # lateral control paused or off: nothing to ramp out
@@ -2275,8 +2283,10 @@ class AutoLaneChange:
     way; it changes by ASSIST_RATE_DEG_S at most, in and out (after the crossing it ramps out)."""
     target = 0.0
     direction = self.active_dir
+    # KOVA kova_teslasettingsimpl_1212 2부b (janpoo 12/12 16:12:31 '2.B'): on the Tesla not once the near-line gate has closed either
+    # KOVA 2부b: 테슬라는 선 0.5 m 문이 닫힌 뒤에도 목표 0(넘은 뒤처럼 빠져나감)
     if (lane_change_state == LaneChangeState.laneChangeStarting and direction != LaneChangeDirection.none and
-        not self.crossed and not self.returning and self.CS is not None and model is not None):
+        not self.crossed and not self.tesla_near and not self.returning and self.CS is not None and model is not None):
       target = lane_change_assist(model, direction, v_ego, float(model.action.desiredCurvature))
       if target != 0.0 and (self.opposite_steer(direction) or
                             any(report.available and report.occupied for report in self.reports(direction))):
