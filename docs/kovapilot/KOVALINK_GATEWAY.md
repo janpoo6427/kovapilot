@@ -346,6 +346,7 @@ uv run --no-project --with pip python -m pip download --require-hashes \
 | `POST /v1/device/restart` | Ask manager to reboot the device, at any time |
 | `GET /v1/lab-access` | Owner token: lab access key state, SSH, host name and VPN address (read only) |
 | `POST /v1/lab-access/install` | Owner token, offroad or in Park: add kovapilot's lab access key to the comma's SSH keys and turn SSH on |
+| `POST /v1/lab-access/keys` | Owner token, offroad or in Park: append one validated custom SSH public key without replacing existing keys |
 
 Telemetry frames include `schemaVersion: 2`, `monotonicTimeNanos` and
 `speedMps`. The frame can also include gear, turn signals, brake status,
@@ -564,3 +565,37 @@ next start builds and checks whatever the folder holds against `previous`.
 
 Boot migrates old external Git LFS filter configuration to the included LFS
 client when the external command is missing.
+
+
+### Custom SSH public keys
+
+`GET /v1/lab-access` additionally advertises `customKeysSupported: true`. Older clients may ignore this additive field;
+clients must not infer support when it is absent. Bundled `/install` request/response and retirement behavior are unchanged.
+
+`POST /v1/lab-access/keys` accepts exactly `{"publicKey":"<one OpenSSH public-key line>"}` over the same owner-authenticated
+TLS Wi-Fi/VPN connection as `/install`, with the same offroad-or-stopped-in-Park/disengaged predicate. Plain loopback,
+unpaired/revoked tokens and browser origins remain denied. The application should send its normalized public-key line:
+no surrounding whitespace or trailing LF/CRLF, tabs, controls or bidi controls. The decoded JSON string must be at most
+8192 UTF-8 bytes. No private key, authorized_keys options, certificate, DSA or security-key type is accepted.
+`cryptography` (existing PyJWT[crypto] dependency) validates ED25519, RSA >=2048 bits and NIST ECDSA p256/p384/p521,
+including EC points and SSH wire structure. Noncanonical SSH wire encodings are rejected on input.
+
+Success is HTTP 200, `Cache-Control: no-store`, with the existing status fields. `key` describes the **requested custom
+key**, not the bundled key: `state: installed`, its comment and SHA256 fingerprint. `ssh` is
+`{enabled:true,willEnable:false,user:"comma"}`; `hostname`, `tailscale`, `canChange` remain as before.
+`customKeysSupported` is true and `changed` is `{added:<bool>,replaced:0,sshEnabled:<bool>}`.
+A matching unrestricted identity is a no-op for the keys file even with a different comment. Any matching identity with
+options is HTTP 409 `lab_access_key_conflict` (even if an unrestricted duplicate also exists); restrictions are never
+removed or bypassed. Existing semantic RSA/EC identities are compared canonically as well.
+
+Errors: HTTP 400 `invalid_json` / `invalid_public_key`; 401 `authentication_required`; 409 `lab_access_offroad` /
+`lab_access_key_conflict`; 503 `lab_access_unavailable` for unreadable/unwritable Params, readback mismatch or SSH not
+actually enabled. No submitted key or comment appears in error/log text; success audit logs contain the fingerprint only.
+A key save followed by SSH failure may leave the key installed: it is not rolled back, and a safe retry is idempotent.
+
+This route never reads bundled/retired files and never removes any existing bytes. It appends a separating newline only
+if needed, uses existing atomic Params writes and owner/mode preservation, verifies exact file readback before enabling
+SSH, and verifies the requested unrestricted identity and SSH again before success. Non-UTF8 existing files fail closed
+when an append is needed. Bundled/custom writes share the LabAccess lock; cancellation retains that lock until the
+worker finishes. As in the existing endpoint, the in-process lock does not make unrelated external Params writers
+participate in the read/modify/write transaction; no cross-process CAS guarantee is claimed.

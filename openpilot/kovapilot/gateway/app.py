@@ -29,7 +29,7 @@ from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_SETTING_K
 from openpilot.kovapilot.gateway.camera import camera_offer
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart, RestartBlocked
 from openpilot.kovapilot.gateway.git_maintenance import GitApplyBlocked, GitFetchError, GitMutationDisabled, GitPlanChanged, GitRepository
-from openpilot.kovapilot.gateway.lab_access import LabAccess, LabAccessBlocked, LabAccessUnavailable
+from openpilot.kovapilot.gateway.lab_access import LabAccess, LabAccessBlocked, LabAccessInvalidKey, LabAccessKeyConflict, LabAccessUnavailable
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, VIA_TAILNET
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
@@ -634,6 +634,30 @@ async def lab_access_install(request):
   return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
+
+async def lab_access_add_key(request):
+  lab = _lab_access(request)
+  if isinstance(lab, web.Response):
+    return lab
+  try:
+    payload = await request.json()
+  except (ValueError, UnicodeError):
+    return _error(400, "invalid_json", "request body must be valid JSON")
+  if not isinstance(payload, dict) or set(payload) != {"publicKey"}:
+    return _error(400, "invalid_public_key", "expected a JSON object containing only publicKey")
+  try:
+    body = await lab.add_key(payload["publicKey"], request.app.get(TAILSCALE_KEY))
+  except LabAccessInvalidKey as exc:
+    return _error(400, "invalid_public_key", str(exc))
+  except LabAccessKeyConflict as exc:
+    return _error(409, "lab_access_key_conflict", str(exc))
+  except LabAccessBlocked:
+    return _error(409, "lab_access_offroad", "turn the vehicle off or stop in Park with openpilot disengaged")
+  except LabAccessUnavailable as exc:
+    return _error(503, "lab_access_unavailable", str(exc))
+  return web.json_response(body, headers={"Cache-Control": "no-store"})
+
+
 def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, parked_provider: Callable[[], bool] | None = None,
                applied_cruise_provider: Callable[[], int | None] | None = None,
                applied_curve_provider: Callable[[], int | str | None] | None = None,
@@ -701,6 +725,7 @@ def create_app(store: KovaParamsStore, offroad_provider: OffroadProvider, *, par
   # KovaLink's lab access key (kova_labkey_1204): read, and add on the owner's request only
   app.router.add_get("/v1/lab-access", lab_access_status, allow_head=False)
   app.router.add_post("/v1/lab-access/install", lab_access_install)
+  app.router.add_post("/v1/lab-access/keys", lab_access_add_key)
   if models is not None:
     # eGPU model choice for the next ignition (kova_modelsel_impl_1202, gateway/models_api.py)
     from openpilot.kovapilot.gateway.models_api import attach as attach_models

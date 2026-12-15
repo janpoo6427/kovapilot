@@ -26,12 +26,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_ssh_public_key
+
 from openpilot.common.swaglog import cloudlog
 
 
 KEYS_PARAM = "GithubSshKeys"
 SSH_PARAM = "SshEnabled"
 SSH_USER = "comma"
+MAX_PUBLIC_KEY_BYTES = 8192
 CONFIG_DIRECTORY = Path(__file__).resolve().parents[1] / "config"
 KEY_FILE = CONFIG_DIRECTORY / "lab_access_key.pub"
 RETIRED_FILE = CONFIG_DIRECTORY / "lab_access_keys_retired.pub"
@@ -60,6 +65,14 @@ class LabAccessUnavailable(Exception):
 
 class LabAccessBlocked(Exception):
   """Not offroad and not stopped in Park with openpilot disengaged (HTTP 409)."""
+
+
+class LabAccessInvalidKey(ValueError):
+  """A custom public key is not one supported OpenSSH public-key line (HTTP 400)."""
+
+
+class LabAccessKeyConflict(Exception):
+  """The requested key already has authorized_keys options; never weaken those restrictions (HTTP 409)."""
 
 
 @dataclass(frozen=True)
@@ -242,6 +255,64 @@ def plan_install(content: bytes, keys: LabKeys) -> InstallPlan:
   return InstallPlan(new, not present, replaced)
 
 
+def validate_public_key(value: object) -> LabKeys:
+  """Parse with cryptography (already provided by PyJWT[crypto]); never include submitted text in errors.
+
+  Only bare public keys are accepted, not authorized_keys options, certificates or private keys. Canonical SSH wire
+  encoding prevents alternate RSA mpint / ECDSA point encodings from evading existing-key restriction checks.
+  """
+  invalid = "publicKey must be one OpenSSH ED25519, RSA (at least 2048 bits), or NIST ECDSA public key, at most 8192 UTF-8 bytes"
+  if not isinstance(value, str) or not value or len(value) > MAX_PUBLIC_KEY_BYTES:
+    raise LabAccessInvalidKey(invalid)
+  try:
+    line = value.encode("utf-8")
+  except UnicodeEncodeError:
+    raise LabAccessInvalidKey(invalid) from None
+  forbidden = "\x85\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+  if (len(line) > MAX_PUBLIC_KEY_BYTES or any(ord(c) < 32 or ord(c) == 127 or c in forbidden for c in value)
+      or line != line.strip(b" \t")):
+    raise LabAccessInvalidKey(invalid)
+  key = read_line(line)
+  if key is None or key.options or key.kind not in {b"ssh-ed25519", b"ssh-rsa", b"ecdsa-sha2-nistp256",
+                                                  b"ecdsa-sha2-nistp384", b"ecdsa-sha2-nistp521"}:
+    raise LabAccessInvalidKey(invalid)
+  try:
+    public = load_ssh_public_key(line)
+    valid = (isinstance(public, ed25519.Ed25519PublicKey)
+             or isinstance(public, rsa.RSAPublicKey) and public.key_size >= 2048
+             or isinstance(public, ec.EllipticCurvePublicKey) and isinstance(public.curve, (ec.SECP256R1, ec.SECP384R1, ec.SECP521R1)))
+    canonical = read_line(public.public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH))
+    if (not valid or canonical is None or canonical.identity != key.identity
+        or line.split()[1] != base64.b64encode(key.blob)):
+      raise ValueError
+  except (ValueError, TypeError, UnsupportedAlgorithm):
+    raise LabAccessInvalidKey(invalid) from None
+  return LabKeys(key, line, frozenset())
+
+
+def plan_custom_install(content: bytes, keys: LabKeys) -> InstallPlan:
+  """Append only. Even if an unrestricted duplicate exists, an options-bearing identity is a conflict."""
+  present = False
+  for line in split_lines(content):
+    key = read_line(line_text(line))
+    if key is None:
+      continue
+    # Compare semantic identities as well: OpenSSH accepts some noncanonical RSA / EC wire encodings.
+    identity = key.identity
+    try:
+      public = load_ssh_public_key(key.kind + b" " + base64.b64encode(key.blob))
+      canonical = read_line(public.public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH))
+      if canonical is not None:
+        identity = canonical.identity
+    except (ValueError, TypeError, UnsupportedAlgorithm):
+      pass
+    if identity == keys.current.identity:
+      if key.options:
+        raise LabAccessKeyConflict("the public key already has SSH restrictions; those restrictions were kept")
+      present = True
+  return InstallPlan(content, False, 0) if present else plan_install(content, keys)
+
+
 def keep_owner(path: Path, before: os.stat_result | None) -> None:
   """Params.put renames a new file into place (mkstemp: mode 0600, owned by this process). sshd reads the file as the
   comma user. Running as root, give it back its owner (a new file: the owner of the params folder); keep the old mode
@@ -259,7 +330,7 @@ def keep_owner(path: Path, before: os.stat_result | None) -> None:
 
 
 class LabAccess:
-  """GET /v1/lab-access and POST /v1/lab-access/install (gateway/app.py: owner token only).
+  """GET /v1/lab-access and POST /v1/lab-access/install or /keys (gateway/app.py: owner token only).
 
   [can_change] is the condition of the VPN registration ("offroad, or in Park and disengaged"), read on the event loop;
   [params] is a Params (GithubSshKeys and SshEnabled), used in a worker thread under one lock."""
@@ -350,19 +421,44 @@ class LabAccess:
       "canChange": can_change,
     }
 
+  async def _run_locked(self, function, *args):
+    """Keep the shared lock while an uncancellable Params worker finishes, even after repeated cancellations."""
+    operation = asyncio.create_task(asyncio.to_thread(function, *args))
+    cancelled = False
+    while True:
+      try:
+        result = await asyncio.shield(operation)
+        break
+      except asyncio.CancelledError:
+        cancelled = True
+        if operation.done():
+          break
+      except Exception:
+        if cancelled:
+          raise asyncio.CancelledError from None
+        raise
+    if cancelled:
+      # Retrieve a completed exception without disclosing backend/key data in an unhandled task warning.
+      if not operation.cancelled():
+        operation.exception()
+      raise asyncio.CancelledError
+    return result
+
   async def status(self, tailscale=None) -> dict:
     """Read only: no write in any case."""
     async with self.lock:
       can_change = bool(self.can_change())
       keys, content, _, ssh, hostname = await asyncio.to_thread(self._snapshot)
-    return self._document(keys, content, ssh, hostname, can_change, tailscale)
+    document = self._document(keys, content, ssh, hostname, can_change, tailscale)
+    document["customKeysSupported"] = True
+    return document
 
   async def install(self, tailscale=None) -> dict:
     async with self.lock:
       if not self.can_change():
         raise LabAccessBlocked
       try:
-        keys, content, ssh, hostname, plan, ssh_enabled = await asyncio.to_thread(self._install)
+        keys, content, ssh, hostname, plan, ssh_enabled = await self._run_locked(self._install)
       except LabAccessUnavailable as exc:
         cloudlog.warning(f"kova_lab_access_install failed: {exc}")
         raise
@@ -372,4 +468,42 @@ class LabAccess:
                    sshEnabled=ssh_enabled)
     document = self._document(keys, content, ssh, hostname, can_change, tailscale)
     document["changed"] = {"added": plan.added, "replaced": plan.replaced, "sshEnabled": ssh_enabled}
+    return document
+
+  def _add_key(self, keys: LabKeys) -> tuple[bytes, bool, str | None, InstallPlan, bool]:
+    # No bundled file reads or retirement: custom addition must never remove any existing line.
+    content, info = self._read()
+    ssh = bool(self.params.get_bool(SSH_PARAM))
+    plan = plan_custom_install(content, keys)
+    if plan.content != content:
+      self._write(plan.content, info)
+    # Verify the exact appended file and requested unrestricted identity BEFORE enabling SSH.
+    content, _ = self._read()
+    if content != plan.content or plan_custom_install(content, keys).added:
+      raise LabAccessUnavailable("the requested SSH key did not read back after saving")
+    if not ssh:
+      self._enable_ssh()
+    content, _ = self._read()
+    if content != plan.content or plan_custom_install(content, keys).added:
+      raise LabAccessUnavailable("the requested SSH key changed after saving")
+    if not self.params.get_bool(SSH_PARAM):
+      raise LabAccessUnavailable("SSH is not enabled after saving")
+    return content, True, self._hostname(), plan, not ssh
+
+  async def add_key(self, public_key: object, tailscale=None) -> dict:
+    async with self.lock:
+      if not self.can_change():
+        raise LabAccessBlocked
+      keys = validate_public_key(public_key)
+      try:
+        content, ssh, hostname, plan, ssh_enabled = await self._run_locked(self._add_key, keys)
+      except LabAccessUnavailable:
+        cloudlog.warning("kova_lab_access_add_key failed")
+        raise
+      can_change = bool(self.can_change())
+    cloudlog.event("kova_lab_access_add_key", fingerprint=keys.current.fingerprint, added=plan.added, sshEnabled=ssh_enabled)
+    document = self._document(keys, content, ssh, hostname, can_change, tailscale)
+    document["key"]["state"] = INSTALLED  # verified semantically, including equivalent existing wire encodings
+    document["customKeysSupported"] = True
+    document["changed"] = {"added": plan.added, "replaced": 0, "sshEnabled": ssh_enabled}
     return document

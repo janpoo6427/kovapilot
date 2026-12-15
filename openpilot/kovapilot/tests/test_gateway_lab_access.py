@@ -445,6 +445,7 @@ def test_status_reads_only_and_shows_the_three_states(tmp_path, monkeypatch):
       "hostname": HOSTNAME,
       "tailscale": None,
       "canChange": False,
+      "customKeysSupported": True,
     }
     assert raw(params) is None and ssh_file(params) is None, "GET writes nothing"
     for content, state in ((GITHUB, "missing"), (GITHUB + b"\n" + KEY_LINE + b"\n", "installed"),
