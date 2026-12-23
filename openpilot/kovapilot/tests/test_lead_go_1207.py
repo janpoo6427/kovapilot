@@ -161,7 +161,7 @@ def first(rows, cond):
 def test_the_scene_follows_the_lead_off_when_confirmed(level):
   rows = drive(level)
   base = drive(level, old_call=True)
-  k = first_confirmed_frame()
+  k = first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: following at the former evidence's 1.5 m (1.0 m/s from 1.80 m), 1.1 s sooner
   # before: standing with the model's stop all along (the log: 9.1 s until the driver)
   assert all(r["stop"] and r["a"] < 0.1 for r in base)
   # now: the model candidate is left out from the frame the lead leaving is confirmed (3.1 m, 1.27 m/s, then 0.25 s)
@@ -174,13 +174,13 @@ def test_the_scene_follows_the_lead_off_when_confirmed(level):
   frames_to_line = 0 if r.jerk is None else int(-(-(0.1 - 0.02) // (r.jerk * DT_MDL)))
   off = first(rows, lambda row: not row["stop"])
   # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (10 frames)
-  wait = r.stand_release_confirm_ns // DT_NS
+  wait = 0  # KOVA kova_jamfix_1223 (나): no standing release confirm while following (r.stand_release_confirm_ns, 0.5 s, before)
   assert k + wait <= off <= k + wait + frames_to_line + 1
   assert all(row["src"] != LongitudinalPlanSource.e2e for row in rows[k:])
   assert max(row["a"] for row in rows[k:]) <= r.accel_cap + 1e-6
   assert rows[-1]["a"] > 0.5 and not rows[-1]["stop"]
-  # the time [셈]: 3.5 s after the lead moved (3.04 m, 1.24 m/s), + 0.25 s (the log: 19:50:01.3 + about 2.5 s)
-  assert rows[k]["t"] == pytest.approx(T_DEP + 3.75, abs=0.001)
+  # the time [셈]: 2.4 s after the lead moved (1.80 m, 1.0 m/s), + 0.25 s (KOVA kova_jamfix_1223 A; at 3 m: 3.5 s, 3.04 m, 1.24 m/s)
+  assert rows[k]["t"] == pytest.approx(T_DEP + 2.65, abs=0.001)
 
 
 def test_red_light_alert_only():

@@ -86,9 +86,9 @@ def test_1_a_slow_lead_further_and_aside_is_followed_off(level):
   assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == K_WIDE
   assert all(s == NONE for s in states(rows)[:K_WIDE]) and all(s == FOLLOWING for s in states(rows)[K_WIDE:])
   assert all(r["stop"] and r["src"] == LongitudinalPlanSource.e2e for r in rows[:K_WIDE])
-  # the stand release first (0.5 s), then the brakes go on the others (the lead MPC, cruise)
+  # the stand release first (0 while following, KOVA kova_jamfix_1223 (나); 0.5 s before), then the brakes go on the others (the lead MPC, cruise)
   off = lg.first(rows, lambda r: not r["stop"])
-  assert off is not None and off >= K_WIDE + LAUNCH_PROFILE[level].stand_release_confirm_ns // DT_NS
+  assert off is not None and off >= K_WIDE + 0
   assert all(r["src"] != LongitudinalPlanSource.e2e for r in rows[K_WIDE:])
 
 
@@ -169,14 +169,14 @@ def test_4_after_the_start_another_number_ends_it_at_once(change):
 
 def test_5_the_former_scenes_start_in_the_same_frame():
   rows = lg.drive()
-  assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == lg.first_confirmed_frame()  # 000007ed: 13.3 m, 0.5 -> 1.27 m/s
+  assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == lg.first_confirmed_frame() - 22  # 000007ed: 13.3 m, 0.5 -> 1.27 m/s; KOVA kova_jamfix_1223 A: 1.5 m
   # 08:01 (log 0851 rlog 53, 18번): 5.7 m ahead, 0.2 -> 2.0 m/s, the path at 7-10 m/s
   lead, model, seconds = l1.scene(l1.SCENE_0801, 7296)
   rows = lg.drive(P.moreRelaxed, lead=lead, model=model, seconds=seconds)
   k_old = confirm_frame(lead, LEAD_GO_DEPARTURE_MPS, l1.SCENE_0801[0][0])
   assert k_old is not None and confirm_frame(lead, LEAD_GO_ALERT_DEPARTURE_MPS, l1.SCENE_0801[0][0]) == k_old
-  assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k_old
-  assert all(s == FOLLOWING for s in states(rows)[k_old:])
+  assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k_old - 20  # KOVA kova_jamfix_1223 A: 1.5 m at 1.21 m/s (7.2 m), 1.0 s sooner
+  assert all(s == FOLLOWING for s in states(rows)[k_old - 20:])
 
 
 # --- 6. the other candidates still stop the car ------------------------------------------------------------------------------
@@ -218,7 +218,7 @@ def test_6_the_profile_alone_on_the_alert_lead():
   rows = profile_rows(wide_seen)
   k = next(i for i, r in enumerate(rows) if r[2] == FOLLOWING)
   assert k == 125 and all(r[2] == FOLLOWING for r in rows[k:])
-  assert all(r[1] for r in rows[:k + 10])  # the stand release 0.5 s
+  assert all(r[1] for r in rows[:k + 0])  # the stand release (0 while following, KOVA kova_jamfix_1223 (나); 0.5 s before)
   # the others stop (MPC -0.8 m/s^2): their stop and deceleration
   stops = profile_rows(wide_seen, others=lambda i: (-0.8, True) if i >= 125 else (0.6, False))
   assert all(r[:2] == (-0.8, True) and r[2] == FOLLOWING for r in stops[125:])

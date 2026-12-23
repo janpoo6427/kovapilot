@@ -122,12 +122,12 @@ def test_07_following_the_lead_off_lets_go_half_a_second_later(level, monkeypatc
   new = lg.drive(level)
   monkeypatch.setitem(pw.LAUNCH_PROFILE, level, zeroed(level))
   base = lg.drive(level)
-  k = lg.first_confirmed_frame()
+  k = lg.first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: the former evidence's 1.5 m (1.0 m/s from 1.80 m)
   # kovaLeadGo departed / following and so the alerts in the same frames
   assert [r["lg"] for r in new] == [r["lg"] for r in base] and new[k]["lg"] == LeadGoState.following
   assert events(new) == events(base) and events(new)
   off_new, off_base = lg.first(new, lambda r: not r["stop"]), lg.first(base, lambda r: not r["stop"])
-  assert k <= off_base and off_new == off_base + WAIT
+  assert k <= off_base and off_new == off_base + 0  # KOVA kova_jamfix_1223 (나): no confirm while following (WAIT before)
   assert all(r["stop"] for r in new[:off_new]) and new[:k] == base[:k]
 
 
@@ -254,8 +254,8 @@ def test_15_level_1_following_the_lead_off_catches_up_too():
   one, two = lead_go_scene(P.aggressive), lead_go_scene(P.standard)
   k = next(i for i, r in enumerate(one) if r[2] == LeadGoState.following)
   assert k == next(i for i, r in enumerate(two) if r[2] == LeadGoState.following)
-  assert one[k:k + WAIT] == [(1.0, True, LeadGoState.following)] * WAIT  # the confirm: the others' target as it comes in
-  rel = k + WAIT
+  assert one[k:k + 0] == [(1.0, True, LeadGoState.following)] * 0  # the confirm (0 while following, KOVA kova_jamfix_1223 (나))
+  rel = k + 0
   assert one[rel][0] == pytest.approx(two[rel][0], abs=1e-9) and one[rel][1] == two[rel][1]
   up = next(i for i in range(rel, len(one)) if one[i][0] == 1.0)
   assert np.diff([one[k - 1][0]] + [r[0] for r in one[rel:up + 1]]).max() <= 0.1 + 1e-9

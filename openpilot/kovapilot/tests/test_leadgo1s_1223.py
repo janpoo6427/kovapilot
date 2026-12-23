@@ -127,7 +127,7 @@ GO = (0.6, False)
 def test_within_the_second_the_others_and_their_stop():
   base = profile_rows(lambda i: 6.2, lambda i: GO)
   k = next(i for i, r in enumerate(base) if r[2] == FOLLOWING)
-  assert k == 75  # 3.0 m beyond at 1.2 m/s (2.5 s after it left at frame 20), then 0.25 s
+  assert k == 50  # 1.5 m beyond at 1.2 m/s (1.25 s after it left at frame 20), then 0.25 s (KOVA kova_jamfix_1223 A; 3 m: 75)
   first = k + 8
   rows = profile_rows(lambda i: 2.0 if first <= i < first + LOST else 6.2, lambda i: GO)
   assert rows == base  # the others' 0.6 m/s^2 through the stand release as without the dip
@@ -224,7 +224,7 @@ def test_0800_goes_on_and_lets_go():
   ref = lg.drive(P.moreRelaxed, lead=lead, model=no_dip, seconds=seconds)
   k = next(j for j, r in enumerate(rows) if r["lg"] == FOLLOWING)
   dip = STAND_S + 0.1 * 31  # the 4.95 m/s row (08:00:24.10)
-  assert rows[k]["t"] < dip < rows[k]["t"] + 1.0  # following before the dip (08:00:23.70 in the log)
+  assert rows[k]["t"] < dip < rows[k]["t"] + 1.2  # following before the dip (08:00:23.70 in the log; KOVA kova_jamfix_1223 A: 1.15 s before it)
   assert all(r["lg"] == FOLLOWING for r in rows[k:])  # through the dip (08:00:24.10-24.6) to 08:00:26.9
   off = next(j for j, r in enumerate(rows) if j > k and not r["stop"])
   assert motion(rows) == motion(ref) and rows[off]["t"] < STAND_S + 0.1 * 59  # the stop goes off as without the dip

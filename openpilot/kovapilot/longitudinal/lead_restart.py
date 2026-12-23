@@ -11,6 +11,15 @@ MAX_STOPPED_LEAD_SPEED_MPS = 0.25
 # DEPARTURE_CONFIRM_NS, in its own LeadDeparture; MIN_DEPARTURE_M and MIN_DEPARTURE_MPS stay for the former use.
 LEAD_GO_DEPARTURE_M = 3.0
 LEAD_GO_DEPARTURE_MPS = 1.0
+# KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '1. B 2.A ... standard 3m', ① B): following the lead off (launch_profile.py,
+# LeadGoState.following) starts once the stopped lead went this far beyond where it stood - its speed, time, track number, side and
+# the model path 10 s ahead as they were; the 'lead departed' alert only keeps LEAD_GO_DEPARTURE_M (3 m), so a lead that goes 1.5 m
+# and stops again in a jam sounds no more often than before. The reason (kova_jamgo_1223 RESULT 3, log 00000853 12/23): the 3 m gate
+# took 1.46-2.16 s (1.86 s in the middle) of the 3.4 s from the lead leaving to our moving.
+# KOVA: 따라 출발(2)을 켜는 앞차 거리 문 3 m → 1.5 m(장푸님 12/23 20:17:07 '1. B') — 앞차가 선 자리에서 간 거리만, 속도·시간·번호·옆·
+# 모델 10초 뒤 속도 문은 그대로 · '앞차 출발' 알림만(1)은 3 m 그대로(1.5 m 가다 다시 서는 정체에서 소리 잦아짐 0). 까닭: 0853 3 m 문이
+# 떠남→움직임 3.4초 가운데 1.46~2.16초(가운데 1.86)를 먹음.
+LEAD_GO_FOLLOW_DEPARTURE_M = 1.5
 # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '2. A'): the 'lead departed' alert only (launch_profile LeadGoState.departed) also
 # counts a slower departure (LEAD_GO_DEPARTURE_M at this speed or more), sees the lead further and wider (launch_runtime, the alert
 # observation) and keeps its evidence over a new radar track number at or beyond the last one (LeadDeparture follow_farther: at most

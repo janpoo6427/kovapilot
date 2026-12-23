@@ -29,6 +29,8 @@ from openpilot.kovapilot.longitudinal.gap_scale import GapScale, gap_scale_car, 
 # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the candidates apart for following the lead off (launch.constrain)
 # KOVA: 앞차 따라 출발에 모델 후보와 나머지 후보를 따로 넘김
 from openpilot.kovapilot.longitudinal.launch_profile import LeadGoInputs
+# KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '2.A', 20:38:21): creeping closer to a stopped lead. KOVA: 서 있는 앞차 뒤 슬금 다가감
+from openpilot.kovapilot.longitudinal.stand_creep import StandCreep
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only  # KOVA kova_teslalongimpl_1210: 테슬라는 순정 계획기만
 from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 쪽은 콤마 종방향 차 전부
@@ -139,6 +141,10 @@ class PlannerAddon:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): longitudinalPlan.kovaLeadGo of the last update
     # KOVA: 앞차 떠남 칸(0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중)
     self.kova_lead_go = 0
+    # KOVA kova_jamfix_1223 ② (janpoo 12/23 20:17:07 '2.A', 20:38:21): creeping closer to a stopped lead (Hyundai / Kia CAN-FD with a
+    # radar only, stand_creep.py) and the model candidate it left out this frame (None: not creeping). KOVA: 다가감·빼 모델 후보
+    self.kova_stand_creep = StandCreep(CP, dt)
+    self.kova_creep_model = None
     # KOVA kova_teslalongimpl_1210 (janpoo 12/10 22:38:30 'B'): the stock planner only (Tesla, kovapilot/longitudinal/stock_plan.py): the stock MPC
     # weights and cruise limits, no speed caps, stopped lead brake (E1), free road raise or early approach
     # KOVA kova_teslalongimpl_1210: 순정 계획기만(테슬라) — 순정 MPC 무게·크루즈 한도, 상한·E1·빈 길 가속·먼 앞차 일찍 줄임 0
@@ -193,6 +199,17 @@ class PlannerAddon:
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
     self.mpc.set_cost_weights([X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST],
                               [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST])
+    # KOVA kova_jamfix_1223 ② (janpoo 12/23 20:17:07 '2.A', 20:38:21): the creep of this frame, before the MPC runs - creeping and the
+    # stop after it the MPC stops at the gap level's target (stand_creep.py). KOVA: 다가가기 판단(MPC 앞), 그 정차는 MPC 멈춤 = 단별 목표
+    creep = self.kova_stand_creep
+    if creep.enabled:
+      state = sm['carState']
+      creep.update(sm, allowed=launch_runs and launch._allowed(sm, now_ns, reset_state),
+                   standing=bool(state.standstill) and abs(state.vEgo) < 0.1, v_ego=state.vEgo, personality=personality,
+                   lead_go_state=self.kova_lead_go, restoring=self.kova_gap.restoring, a_prev=self.output_a_target,
+                   normal_stop_distance=self.kova_stop_distance, now_ns=now_ns)
+      if creep.stop_distance is not None:
+        self.mpc.kova_stop_distance = creep.stop_distance
     return launch_runs, leaving_turn
 
   def _kova_stopped_lead_fcw(self, sm, v_ego):
@@ -395,6 +412,20 @@ class PlannerAddon:
                                                  self.CP.openpilotLongitudinalControl and not reset_state)
     if a_release is not None:
       candidates.append((a_release, LongitudinalPlanSource.lead0, False))
+    # KOVA kova_jamfix_1223 ② (janpoo 12/23 20:17:07 '2.A'): creeping, the model candidate (its stop too) is out of the minimum and the
+    # creep cap in its place; the end ramp with the stop on until we stand. The others win as they are.
+    # KOVA: 다가가는 동안 모델 후보(서라 포함)를 빼고 그 자리에 슬금 상한, 끝나면 서라 켴 끝 램프(다른 후보는 그대로 이김)
+    self.kova_creep_model = None
+    creep = self.kova_stand_creep
+    if creep.active:
+      self.kova_creep_model = candidates[2]
+      candidates[2] = (creep.cap, LongitudinalPlanSource.lead0, False)
+      # the lead MPC counts while it slows down (its 0.1 m/s^2 stop line under 0.3 m/s would hold the creep). KOVA: MPC 는 줄일 때만
+      a_mpc, source_mpc, _ = candidates[0]
+      if a_mpc >= 0.0:
+        candidates[0] = (max(a_mpc, creep.cap), source_mpc, False)
+    elif creep.ending:
+      candidates.append((creep.end_accel, LongitudinalPlanSource.lead0, True))
 
   def _kova_launch(self, sm, candidates, launch_runs, launch, now_ns, reset_state, output_a_target, a_prev):
     # KOVA: launch from a standstill and leaving a turn by driving personality (kovapilot/longitudinal/launch_profile.py);
@@ -404,12 +435,18 @@ class PlannerAddon:
     # too, without the model candidate (the others win as they are), and the plan source is theirs then (launch_profile.py).
     # KOVA: 앞차가 떠나고 모델 10초 길도 가면 모델 후보만 빼고 출발(다른 후보의 서라·감속은 그대로), 출처도 그 후보 것.
     if launch_runs:
-      others = candidates[:2] + candidates[3:]
+      # KOVA kova_jamfix_1223 ②: creeping, following still sees the model candidate itself (the creep cap is one of the others)
+      # KOVA: 다가가는 동안에도 따라 출발은 진짜 모델 후보를 봄(슬금 상한은 나머지 후보)
+      crept = self.kova_creep_model is not None
+      model = self.kova_creep_model if crept else candidates[2]
+      others = candidates[:2] + candidates[3:] + ([candidates[2]] if crept else [])
       others_low = min(others, key=lambda c: c[0])
-      lead_go = LeadGoInputs(candidates[2][0], candidates[2][2], others_low[0], any(c[2] for c in others))
+      lead_go = LeadGoInputs(model[0], model[2], others_low[0], any(c[2] for c in others))
+      creep_travel = self.kova_stand_creep.creep_travel_m  # KOVA kova_jamfix_1223 ② (None: the call as before)
       output_a_target, self.output_should_stop = launch.constrain(
         sm, now_ns=now_ns, reset_state=reset_state, should_stop=self.output_should_stop,
         target_accel=output_a_target, previous_accel=a_prev, dt=self.dt, lead_go=lead_go,
+        **({} if creep_travel is None else {"creep_travel_m": creep_travel}),
       )
       if launch.lead_go_model_used is not None:
         self.mpc.source = LongitudinalPlanSource.e2e if launch.lead_go_model_used else others_low[1]

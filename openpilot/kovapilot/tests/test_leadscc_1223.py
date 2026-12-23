@@ -111,7 +111,7 @@ def test_1_the_18_31_scene_follows_in_the_frame_of_the_alert(monkeypatch, aside)
   assert all(s == NONE for s in states(rows)[:k]) and all(s == FOLLOWING for s in states(rows)[k:])
   assert rows[:k] == base[:k]
   off = lg.first(rows, lambda r: not r["stop"])
-  assert off is not None and off >= k + LAUNCH_PROFILE[P.standard].stand_release_confirm_ns // DT_NS
+  assert off is not None and off >= k + 0  # KOVA kova_jamfix_1223 (나): no stand release confirm while following (0.5 s before)
   assert all(r["src"] != LongitudinalPlanSource.e2e for r in rows[k:])
   # one sound: 'Departing After Lead Car' once, no 'Lead Car Departed' before it
   assert sounds(rows) == [EN.kovaLeadGo] and sounds(base) == []
@@ -223,7 +223,7 @@ def test_5_standing_by_turns_never_follows_or_sounds(monkeypatch, leaves):
     assert set(states(rows)) == {NONE} and all(r["stop"] for r in rows) and sounds(rows) == []
   else:  # it left on 7296 after standing on it 1.5 s: following in its frame, as before
     k = confirm_frame(lead, LEAD_GO_ALERT_DEPARTURE_MPS, 9.4)
-    assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k and sounds(rows) == [EN.kovaLeadGo]
+    assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k - 22 and sounds(rows) == [EN.kovaLeadGo]  # KOVA kova_jamfix_1223 A: 1.5 m
 
 
 # --- 6. a number changing every frame with the SCC point in it (test_lead_go_1207 'track'): no 0.05 s following ----------------------

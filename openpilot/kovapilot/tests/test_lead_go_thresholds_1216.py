@@ -143,7 +143,7 @@ def test_following_the_lead_off_keeps_the_former_evidence(scene):
 @pytest.mark.parametrize("level", base.LEVELS)
 def test_following_the_scene_lead_is_as_before(level):
   rows = base.drive(level)
-  k = base.first_confirmed_frame()
+  k = base.first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: the former evidence's 1.5 m (1.0 m/s from 1.80 m), 1.1 s sooner
   assert base.first(rows, lambda r: r["lg"] == LeadGoState.following) == k
   assert all(r["lg"] == LeadGoState.none for r in rows[:k])
 

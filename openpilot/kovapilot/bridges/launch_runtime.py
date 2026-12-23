@@ -110,8 +110,10 @@ class LaunchRuntime:
     )
 
   def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
-                previous_accel: float, dt: float, lead_go: LeadGoInputs | None = None) -> tuple[float, bool]:
-    """lead_go (kova_leadgo_1207): the planner's candidates apart, the model path 10 s ahead is added here; None: as before."""
+                previous_accel: float, dt: float, lead_go: LeadGoInputs | None = None,
+                creep_travel_m: float | None = None) -> tuple[float, bool]:
+    """lead_go (kova_leadgo_1207): the planner's candidates apart, the model path 10 s ahead is added here; None: as before.
+    KOVA kova_jamfix_1223 ②: creep_travel_m - the planner crept closer in this stop (stand_creep.py); None: the same call as before."""
     if self.profile is None:
       self.select(sm["selfdriveState"].personality)
     state = sm["carState"]
@@ -127,6 +129,8 @@ class LaunchRuntime:
     go_cap = {}
     if getattr(self, "go_cap", False):
       go_cap = {"pitch": pitch_deg(list(sm["carControl"].orientationNED)), "rolling_backward": bool(state.kovaRollingBackward)}
+    if creep_travel_m is not None:  # KOVA kova_jamfix_1223 ②: 다가간 정차만 넘김(없으면 지금 부름 그대로)
+      go_cap["creep_travel_m"] = creep_travel_m
     return self.profile.constrain(
       self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,

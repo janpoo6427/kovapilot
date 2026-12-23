@@ -1,0 +1,258 @@
+"""Another lead stand: creep closer to the stopped lead (kova_jamfix_1223, janpoo 2026-12-23 20:17:07 message 1585254926878253118
+'1. B 2.A ... standard 3m', 20:38:21 message 1585260272535216192 '가까움 2m 보통 2.5m 멂 3m 더멂 3.5m 해줘 / 달리다 서는 자리는 4.5m').
+
+At a standstill behind a stopped lead the driving model says stop where it sees fit (log 00000853 12/23: 6.2 m in the middle,
+4.1-9.4 m, the lead MPC wanting to go +0.19-+0.58 m/s^2 closer; kova_jamgo_1223 RESULT 2). Hyundai / Kia CAN-FD with openpilot
+longitudinal and a radar (stop_go.stop_go_available, not CarParams.radarUnavailable) creep up to STAND_CREEP_TARGET_M of the gap
+level while all of these hold:
+- the launch state's allowed frame (launch_runtime.LaunchRuntime._allowed: engaged, longActive, Drive, no pedal, brake, brake
+  hold or resume button) and no button event at all; our speed under CREEP_SPEED (3 km/h), the frame before kovaLeadGo 0;
+- radarState.leadOne a radar lead (present, radar), standing (|vLead| under LEAD_STOPPED_SPEED) for LEAD_STOPPED_NS on the same
+  track number; the model lead (modelV2.leadsV3[0], prob over MODEL_LEAD_PROB) at most MODEL_RADAR_MATCH_M from it (its x minus
+  RADAR_TO_CAMERA, as radard.py matches them); no hard brake restore (gap_scale.GapScale.restoring);
+- to start: we stand (the first stop where the MPC or the model put us is as before), dRel over the target + START_MARGIN_M,
+  at most MAX_PER_STOP creeps since our speed last passed CREEP_SPEED; to go on: dRel over the target + END_MARGIN_M, the same
+  track, and we have not stood again since we moved in it.
+Creeping: the planner leaves the model candidate (its stop too) out of the minimum (kovapilot/addon/longitudinal_planner.py) and
+puts in the creep candidate (at most CREEP_ACCEL, rising at most CREEP_JERK, going to the speed sqrt(2 x CREEP_DECEL x the distance
+left to the target + CREEP_AIM_M, CREEP_LOOKAHEAD_S ahead), at most CREEP_SPEED_AIM, over CREEP_SPEED_TAU); the lead MPC plans with
+the target as its stop distance (long_mpc kova_stop_distance) and counts while it slows down (its 0.1 m/s^2 stop line under 0.3 m/s
+would hold a creep of 1-2 m: it asks +0.08-+0.16 there); cruise, the speed caps, the approach, E1 and its release win as they are.
+The launch state's start (the 0.5 s standing release confirm, the go cap +0.3 until the wheels roll) is as for any start.
+The end (any condition broken, also the radar lead gone): in that frame to the stopping side - the model candidate back and an
+end ramp with the stop on (from min(the last plan, 0) down at END_JERK to END_ACCEL, never above the others) until we stand: no
+step, never towards the set speed. A driver pedal, a button or disengaging (not allowed) end it at once with nothing of it.
+The stop after it keeps the target as the MPC stop distance for that lead (through a radar dropout under HELD_LOST_NS or a new number
+at the same place; following it off: back to the frame's stop distance over STOP_DISTANCE_BACK_NS once our speed passes CREEP_SPEED);
+the lead-go evidences see the lead from where we stood (creep_travel_m, launch_profile.py) until our speed passes CREEP_SPEED.
+Every other car: nothing (the same bytes).
+KOVA: (kova_jamfix_1223, 장푸님 12/23 20:17:07 '1. B 2.A' · 20:38:21 '가까움 2m 보통 2.5m 멂 3m 더멂 3.5m / 달리다 서는 자리는 4.5m')
+현대·기아 CAN-FD 콤마 종방향·레이더 차만 — 서 있는 레이더 앞차(0.25 m/s 밑 0.5초, 같은 번호)를 모델 앞차도 1.5 m 안에서(radard 와
+같이 카메라↔레이더 1.52 m 빼고) 보고, 서 있고, dRel - 목표 > 1.0 m 면 모델 후보(서라 포함)를 빼고 시속 3 km·+0.3 m/s² 밑으로 슬금
+다가가 단별 목표(가까움 2.0·보통 2.5·멂 3.0·더 멂 3.5 m)에 섬 · 하나라도 깨지면(레이더 앞차 없어짐 포함) 그 장에 서는 쪽(모델
+후보 돌아옴 + 서라 켠 채 0 밑으로 내려가는 끝 램프, 설정 속도로 가속 0) · 페달·버튼·꺼짐은 곧바로 끝 · 한 정차 두 번까지 ·
+달리다 처음 서는 자리(MPC 6 m x 배율)는 그대로 · 다른 차는 바이트 같음.
+"""
+from math import isfinite, sqrt
+
+from openpilot.cereal import log
+from openpilot.kovapilot.longitudinal.stop_go import GO_CAP_ACCEL, stop_go_available
+from openpilot.kovapilot.longitudinal.stopped_scc_lead import RADAR_TO_CAMERA  # radard.py RADAR_TO_CAMERA (1.52 m)
+
+Personality = log.LongitudinalPersonality
+
+# KOVA kova_jamfix_1223 (janpoo 12/23 20:38:21 '가까움 2m 보통 2.5m 멂 3m 더멂 3.5m'): the stop distance behind a stopped lead after
+# creeping, by gap level (the keys of gap_scale.GAP_SCALE). KOVA: 다가가 서는 거리 — 가까움 2.0·보통 2.5·멂 3.0·더 멂 3.5 m
+STAND_CREEP_TARGET_M = {
+  Personality.aggressive: 2.0,
+  Personality.standard: 2.5,
+  Personality.relaxed: 3.0,
+  Personality.moreRelaxed: 3.5,
+}
+# KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '2.A'): the numbers of the approved plan (parent 19:59 G-A). KOVA: 승인된 계획의 숫자
+CREEP_SPEED = 3.0 / 3.6          # m/s: under it to creep, at most this while creeping. KOVA: 시속 3 km
+CREEP_ACCEL = GO_CAP_ACCEL       # m/s^2 at most (stop_go's go cap, 0.3). KOVA: +0.3 밑(stopgo3 ② 와 같은 크기)
+CREEP_JERK = 0.5                 # m/s^3 at most while the creep candidate rises. KOVA: 오름 0.5 m/s³(0.6초에 +0.3)
+CREEP_SPEED_TAU = 1.0            # s: the creep candidate goes to its speed over this. KOVA: 속도 맞추는 시간
+# KOVA kova_jamfix_1223: the creep candidate's own approach (the lead MPC alone asks only +0.08-+0.16 with 2 m to go and then stops
+# on its 0.1 m/s^2 line - closed loop test, 20:5x): the speed sqrt(2 x CREEP_DECEL x the distance left to the target + CREEP_AIM_M,
+# seen CREEP_LOOKAHEAD_S ahead), at most CREEP_SPEED_AIM. KOVA: 다가가기 후보의 속도 — 남은 거리로(앞차 MPC 혼자는 2 m 에서 +0.08~0.16)
+CREEP_SPEED_AIM = 0.75           # m/s (under CREEP_SPEED with the actuator delay). KOVA: 시속 2.7 km 겨냥
+CREEP_DECEL = 0.3                # m/s^2: the speed comes down as if braking at this to the target. KOVA: 목표까지 0.3 으로 서는 속도
+CREEP_AIM_M = 0.1                # m: the speed aims at 0 this far short of the target (the end gate ends it before). KOVA: 목표 0.1 m 앞에서 0 겨냥
+CREEP_LOOKAHEAD_S = 0.5          # s: the distance left as it will be after this (the actuator delay). KOVA: 0.5초 뒤 거리로
+LEAD_STOPPED_SPEED = 0.25        # m/s |vLead| under it: the lead stands. KOVA: 앞차 서 있음
+LEAD_STOPPED_NS = 500_000_000    # this long on the same track number. KOVA: 0.5초
+MODEL_LEAD_PROB = 0.5            # the model lead counts over it (radard's lead_prob > .5). KOVA: 모델 앞차 확률
+MODEL_RADAR_MATCH_M = 1.5        # m at most between the model lead (x - RADAR_TO_CAMERA) and dRel. KOVA: 모델↔레이더 1.5 m
+START_MARGIN_M = 1.0             # m: dRel over the target + this to start. KOVA: 켬 문
+END_MARGIN_M = 0.3               # m: at or under the target + this it ends. KOVA: 끝 문
+MAX_PER_STOP = 2                 # creeps per stop (since our speed last passed CREEP_SPEED). KOVA: 한 정차 두 번까지
+END_JERK = 1.0                   # m/s^3: the end ramp goes down at most this. KOVA: 끝 램프 내림
+END_ACCEL = -0.5                 # m/s^2: the end ramp goes down to this. KOVA: 끝 램프 바닥
+STOP_DISTANCE_BACK_NS = 2_000_000_000  # once our speed passes CREEP_SPEED the MPC stop distance goes back over this. KOVA: 2초에 되돌림
+HELD_LOST_NS = 1_000_000_000  # the crept stop keeps its lead through a radar dropout this short. KOVA: 레이더 놓침 1초까지 같은 앞차
+HELD_SAME_PLACE_M = 0.5       # m: a new track number this near the last distance is the same lead. KOVA: 번호 바뀜도 0.5 m 안이면 같은 앞차
+
+
+def creep_target(personality) -> float | None:
+  """The stop distance after creeping of the gap level (None: an unknown level, no creep). KOVA: 단별 목표."""
+  return next((d for level, d in STAND_CREEP_TARGET_M.items() if personality == level), None)
+
+
+def creep_car(CP) -> bool:
+  """Hyundai / Kia CAN-FD with openpilot longitudinal (stop_go_available, stopgo3's) and a radar. KOVA: 현대·기아 CAN-FD 콤마 종방향·레이더."""
+  return CP is not None and stop_go_available(CP) and not bool(getattr(CP, "radarUnavailable", True))
+
+
+def model_matches(model_lead, d_rel: float) -> bool:
+  """The model lead sees the radar lead: prob over MODEL_LEAD_PROB and its x - RADAR_TO_CAMERA (radard.py) within MODEL_RADAR_MATCH_M."""
+  if model_lead is None or float(model_lead.prob) <= MODEL_LEAD_PROB or len(model_lead.x) == 0:
+    return False
+  x = float(model_lead.x[0]) - RADAR_TO_CAMERA
+  return isfinite(x) and abs(x - d_rel) <= MODEL_RADAR_MATCH_M
+
+
+class StandCreep:
+  """One per planner (the module text). update() once a frame before the MPC; then `active` (creeping: the planner swaps the model
+  candidate for `cap`), `ending` (the end ramp `end_accel` with the stop on), `stop_distance` (the MPC's, None: the frame's own) and
+  `creep_travel_m` (for the launch state, None: no crept stop). `reason` is why it is not creeping (tests and the replay)."""
+  def __init__(self, CP, dt: float):
+    self.enabled = creep_car(CP)
+    self.dt = dt
+    self.count = 0
+    self._off()
+
+  def _off(self) -> None:
+    self.active = self.ending = False
+    self.cap = 0.0
+    self.end_accel = 0.0
+    self.track: int | None = None
+    self.target: float | None = None
+    self.moved = False
+    self.stop_distance: float | None = None
+    self.creep_travel_m: float | None = None
+    self.travel = 0.0
+    self.in_stop = False
+    self.held_track: int | None = None
+    self.held_d: float | None = None
+    self.held_lost_since: int | None = None
+    self.back_since: int | None = None
+    self.lead_stopped_since: int | None = None
+    self.lead_stopped_track: int | None = None
+    self.reason = "off"
+
+  def _lead_standing(self, lead, now_ns: int) -> bool:
+    if not (lead.present and lead.radar and isfinite(lead.vLead) and abs(lead.vLead) < LEAD_STOPPED_SPEED):
+      self.lead_stopped_since = self.lead_stopped_track = None
+      return False
+    if self.lead_stopped_track != lead.radarTrackId or self.lead_stopped_since is None:
+      self.lead_stopped_since, self.lead_stopped_track = now_ns, lead.radarTrackId
+    return now_ns - self.lead_stopped_since >= LEAD_STOPPED_NS
+
+  def update(self, sm, *, allowed: bool, standing: bool, v_ego: float, personality, lead_go_state: int, restoring: bool,
+             a_prev: float, normal_stop_distance: float, now_ns: int) -> None:
+    """KOVA: 그 장 다가가기 판단(MPC 앞) — 켬·이어 감·끝·끝 램프·MPC 멈춤 거리·출발 증거용 간 거리."""
+    if not self.enabled:
+      return
+    if not allowed or not isfinite(v_ego):
+      self._off()  # the count stays: a brake press in the same stop does not give two more. KOVA: 같은 정차 횟수는 그대로
+      self.reason = "not allowed"
+      return
+    if v_ego > CREEP_SPEED and not self.active and not self.ending:
+      self.count = 0  # the stop is over. KOVA: 시속 3 km 넘음 = 정차 끝
+    lead = sm["radarState"].leadOne
+    model_leads = sm["modelV2"].leadsV3
+    model_lead = model_leads[0] if len(model_leads) > 0 else None
+    target = creep_target(personality)
+    standing_lead = self._lead_standing(lead, now_ns)
+    same = self.track is not None and lead.present and lead.radar and lead.radarTrackId == self.track
+    matches = lead.present and model_matches(model_lead, float(lead.dRel))
+    buttons = len(sm["carState"].buttonEvents) > 0
+    first_start = False
+
+    if self.active:
+      why = None
+      if buttons:
+        why = "button"
+      elif not (lead.present and lead.radar):
+        why = "radar lead gone"
+      elif not same:
+        why = "another track"
+      elif not (isfinite(lead.vLead) and abs(lead.vLead) < LEAD_STOPPED_SPEED):
+        why = "lead moves"
+      elif not matches:
+        why = "model lead apart"
+      elif v_ego >= CREEP_SPEED:
+        why = "speed"
+      elif lead_go_state != 0:
+        why = "lead go"
+      elif restoring:
+        why = "restore"
+      elif float(lead.dRel) <= self.target + END_MARGIN_M:
+        why = "reached"
+      elif self.moved and standing:
+        why = "stood again"
+      if why is None:
+        self.moved = self.moved or v_ego >= 0.3
+        left = float(lead.dRel) - (self.target + CREEP_AIM_M) - max(v_ego, 0.0) * CREEP_LOOKAHEAD_S
+        v_aim = min(CREEP_SPEED_AIM, sqrt(2.0 * CREEP_DECEL * max(left, 0.0)))
+        want = (v_aim - v_ego) / CREEP_SPEED_TAU
+        self.cap = float(min(CREEP_ACCEL, max(END_ACCEL, min(max(want, self.cap - END_JERK * self.dt), self.cap + CREEP_JERK * self.dt))))
+        self.reason = "creeping"
+      else:
+        self.active = False
+        self.reason = "end: " + why
+        if buttons:
+          self.ending = False
+        elif not standing:
+          self.ending = True
+          self.end_accel = float(min(a_prev, 0.0))
+    elif self.ending:
+      if standing:
+        self.ending = False
+      else:
+        self.end_accel = max(END_ACCEL, self.end_accel - END_JERK * self.dt)
+    if not self.active and not self.ending:
+      why = None
+      if target is None:
+        why = "gap level"
+      elif not standing:
+        why = "not standing"
+      elif buttons:
+        why = "button"
+      elif v_ego >= CREEP_SPEED:
+        why = "speed"
+      elif lead_go_state != 0:
+        why = "lead go"
+      elif not (lead.present and lead.radar):
+        why = "no radar lead"
+      elif not standing_lead:
+        why = "lead not standing 0.5 s"
+      elif not matches:
+        why = "model lead apart"
+      elif restoring:
+        why = "restore"
+      elif float(lead.dRel) <= target + START_MARGIN_M:
+        why = "close enough"
+      elif self.count >= MAX_PER_STOP:
+        why = "twice"
+      if why is None:
+        self.active, self.moved, self.cap = True, False, 0.0
+        self.track, self.target = int(lead.radarTrackId), float(target)
+        self.count += 1
+        first_start = not self.in_stop or self.back_since is not None  # a new crept stop (the last one's speed passed 3 km/h)
+        if first_start:
+          self.in_stop, self.travel, self.back_since = True, 0.0, None
+        self.held_track, self.held_d, self.held_lost_since = self.track, float(lead.dRel), None
+        self.reason = "start"
+      elif not self.reason.startswith("end"):
+        self.reason = why
+
+    # the crept stop: our travel since we stood and the MPC stop distance for that lead (the same track, or a new number at the same
+    # place, through a dropout under HELD_LOST_NS), back to the frame's over STOP_DISTANCE_BACK_NS once our speed passes CREEP_SPEED.
+    # KOVA: 다가간 정차 — 간 거리·그 앞차의 MPC 멈춤 거리(시속 3 km 넘으면 2초에 그 장 값으로), 다른 앞차면 곧바로 끝
+    if self.in_stop:
+      if lead.present and lead.radar and (lead.radarTrackId == self.held_track or
+                                          (self.held_d is not None and abs(float(lead.dRel) - self.held_d) <= HELD_SAME_PLACE_M)):
+        self.held_track, self.held_d, self.held_lost_since = int(lead.radarTrackId), float(lead.dRel), None
+        held = True
+      elif not (lead.present and lead.radar):
+        self.held_lost_since = now_ns if self.held_lost_since is None else self.held_lost_since
+        held = now_ns - self.held_lost_since < HELD_LOST_NS
+      else:
+        held = False
+      if v_ego >= CREEP_SPEED and self.back_since is None:
+        self.back_since = now_ns
+      back = 0.0 if self.back_since is None else (now_ns - self.back_since) / STOP_DISTANCE_BACK_NS
+      if not held or back >= 1.0:
+        self.in_stop, self.held_track, self.held_d, self.travel, self.back_since = False, None, None, 0.0, None
+      else:
+        self.travel += max(v_ego, 0.0) * self.dt
+        self.stop_distance = float(self.target + (normal_stop_distance - self.target) * back)
+        # from the frame after the first start in this stop (that frame is the launch state's standing anew as before)
+        # KOVA: 이 정차 첫 켬 장은 지금처럼(새 정차 증거 처음부터), 그 다음 장부터 같은 정차
+        self.creep_travel_m = self.travel if self.back_since is None and not first_start else None
+        return
+    self.stop_distance = None
+    self.creep_travel_m = None
