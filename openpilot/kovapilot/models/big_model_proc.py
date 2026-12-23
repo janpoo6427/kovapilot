@@ -46,6 +46,11 @@ kova_bigtiming_1221 (janpoo 12/21 20:36:39 'A 로 해보자'): the proxy's run m
 request sent, the answer read - and its wake against the child's answer time on the same clock -, read back) and the child its own
 (--timing, big_timing.ChildTiming): one line a second from modeld's loop end. Clock reads only; with big_timing.ON off nothing.
 KOVA: 장마다 단계 시간(베끼기·보내기·기다림·깨어남 늦음·풀기)을 재어 1초 줄로 — 재기만, 끄면 아무것도 안 함.
+kova_egpub1_1224 (janpoo 12/24 06:42:55 '1과 2를 먼저하자'; small_first.PRE_RUN_BEHIND): the pre-runs behind modeld's frame loop -
+kova_place asks the child (one way, never waits) to run its calls at the frame core (RUN_CORE) at SCHED_OTHER, under modeld's SCHED_FIFO
+frame loop there; kova_probe(measure=True) asks for and keeps what the child's answer adds then (last_rq_s: the run's wait for a CPU,
+None when not counted; last_cpu_s; last_where). The hand-over's kova_go_realtime and a failure's kova_go_back as before.
+KOVA: 장 루프 밖 가짜 입력 — kova_place(자식을 7번·SCHED_OTHER 로, 한 방향) · kova_probe 가 자식 답의 CPU 차례 기다림·CPU 시간·자리를 남김.
 """
 import importlib
 import json
@@ -328,6 +333,12 @@ class BigModelProxy:
     self.last_answer_s: float | None = None  # from the start of the call (the frame copy) to when the child sent its answer
     self.last_reset_s: float | None = None  # kova_prerunone_1219: the child's own time of its last RESET
     self._probe_zeros: np.ndarray | None = None  # kova_prerunone_1219: the zero frame a probe copies in (made once)
+    # kova_egpub1_1224: the pre-runs behind the frame loop - the place asked once (kova_place); the last probe's run queue wait (None: the
+    # child's kernel does not count it), its CPU time and its place, from the child's answer
+    self.kova_placed = False
+    self.last_rq_s: float | None = None
+    self.last_cpu_s: float | None = None
+    self.last_where: dict | None = None
     self.backup: RemoteBackup | None = None
     # kova_bigtiming_1221: the 1 s timing line of this big model (None: big_timing.ON off) / 1초 단계 시간 줄
     self.kova_timing = big_timing.FrameTiming() if big_timing.ON else None
@@ -394,12 +405,14 @@ class BigModelProxy:
     if status != "OK":
       raise RuntimeError(f"big model process warmup: {extra.get('error')}")
 
-  def kova_probe(self, timeout: float) -> None:
+  def kova_probe(self, timeout: float, measure: bool = False) -> None:
     """kova_prerunone_1219 (janpoo 12/19 12:08:15 'A'): one run of the big model in the child, as carrot's probe (model.run on zeros,
     timed by its caller): the zero frames copied into the shared memory as run() copies a frame, the stock warmup's inputs (eye
     transforms, zeros), the child's PROBE (the stock run only), its answer read back as a frame's. Nothing cleared (kova_reset, after
     the probes). last_child_s: the child's own run; last_answer_s: until its answer went. Raises as a call does (TimeoutError past
-    timeout, RuntimeError for the child's error or an empty answer). KOVA: 자식에서 큰 모델 한 번 돌리기만(답까지 받음)."""
+    timeout, RuntimeError for the child's error or an empty answer). KOVA: 자식에서 큰 모델 한 번 돌리기만(답까지 받음).
+    kova_egpub1_1224: measure (the pre-runs behind the frame loop) asks the child for its run's wait for a CPU, its CPU time and its
+    place too (last_rq_s / last_cpu_s / last_where; None when it does not answer them). KOVA: measure 면 자식의 CPU 차례 기다림도."""
     from openpilot.selfdrive.modeld.constants import ModelConstants
     m0 = time.monotonic()
     if self._probe_zeros is None:
@@ -409,9 +422,13 @@ class BigModelProxy:
     dims = {"desire_pulse": ModelConstants.DESIRE_LEN, "traffic_convention": 2, "action_t": 2}  # the stock warmup's inputs
     args = {"tf": {k: np.eye(3, dtype=np.float32) for k in self.vision_input_names},
             "in": {k: np.zeros(n, dtype=np.float32) for k, n in dims.items()}}
+    if measure:
+      args["sched"] = True  # kova_egpub1_1224
     _, _, status, child_s, nbytes, extra = self.kova_child.call("PROBE", args, timeout)
     self.last_child_s = child_s
     self.last_answer_s = extra["t"] - m0 if "t" in extra else None
+    # kova_egpub1_1224: what the child adds to its answer when asked (else none of them)
+    self.last_rq_s, self.last_cpu_s, self.last_where = extra.get("rq_s"), extra.get("cpu_s"), extra.get("where")
     if status != "OK":
       raise RuntimeError(f"big model process probe: {extra.get('error')}")
     if not self.kova_child.answer(nbytes):
@@ -445,6 +462,18 @@ class BigModelProxy:
       self.kova_child.send("RT", {"core": RUN_CORE, "prio": RUN_PRIO})
     except Exception:
       cloudlog.exception("kova_bigproc: realtime request failed")
+
+  def kova_place(self) -> None:
+    """kova_egpub1_1224 (small_first.PRE_RUN_BEHIND): the child's calls to the frame core (RUN_CORE) at SCHED_OTHER for the pre-runs
+    behind modeld's frame loop - one way, never waits (the child applies it before the next call, big_model_worker.on_place). Once.
+    KOVA: 장 루프 밖 가짜 입력용 자리 요청(7번·SCHED_OTHER, 한 방향·한 번)."""
+    if self.kova_placed:
+      return
+    self.kova_placed = True
+    try:
+      self.kova_child.send("PLACE", {"core": RUN_CORE})
+    except Exception:
+      cloudlog.exception("kova_bigproc: place request failed")
 
   def kova_go_back(self) -> dict:
     """kova_prerunrt_1218 4부 (the parent's ⑨ B): modeld, the moment it stops waiting for failed pre-runs at the hand-over (slow, the

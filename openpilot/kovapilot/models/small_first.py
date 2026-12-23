@@ -121,6 +121,24 @@ kova_revgear2_1221(장푸님 12/21 10:23:47 '1. A', 계획 10:30:19 → 10:47:25
  조향·가속 꺼짐인데 덜 선 순간(P 로 바꾼 직후·D 로 서는 마지막 0.3 m/s 밑 = 0.3 m/s 이하 또는 차가 '섰다' 하고 아직 완전 정차 아님)에 넘기면
  쉰 다음 장 자세값이 무효 → locationd 잠깐 오류 → 켜져 있던 항시 조향 꺼짐 TAKE CONTROL 2초. 완전히 서면 넘김(자세값 살아남). 기어 상관없음.
  더 빨리 달리며 둘 다 꺼짐·R·N 기다림·맞물림은 지금 그대로, '섰다' 칸 없음(None)도 지금 그대로.
+kova_egpub1_1224 (janpoo 12/24 06:42:55 글 1585412416089366813 '1과 2를 먼저하자. 결과를 보고 3을 고민하자' = the parent's
+06:38:46 글 1585411370596311155 1번 'carrot처럼 가짜 입력을 장 루프 밖으로'; the car 12/23 0850 22421.57: the pre-runs at the hand-over
+held the frame loop 297 ms, the hand-over while rolling at 21.9 km/h with nothing engaged, locationdTemporaryError at that frame):
+PRE_RUN_BEHIND - the same moment, the first frame the hand-over may happen (the rule above unchanged), only starts them: a thread the
+watcher made (normal scheduling: never modeld's realtime place) asks the child to its frame core at SCHED_OTHER (under modeld's
+SCHED_FIFO there: it never holds a frame) and runs the five probes and the clearing while the frame loop goes on with the small model,
+each judged as if alone at that place (the child's run less the time it waited for a CPU). Passed: the hand-over at the first frame its
+rule allows after them, its realtime request one way - the frame loop waits for nothing; failed (slow, no answer, an error, the
+clearing, or a small model frame late meanwhile, carrot's _watch): the child back to its loading place at once, the small model this
+start. No frame held: pre_run_paused and pose_still_after_pause stay off. The first FIRST_FRAMES big model frames' times go into the
+line that ends the join (joined; the stock fallback's fell_back when it comes first). False, or a proxy without kova_place, or no such
+thread: the frame loop's pre-runs as before.
+KOVA kova_egpub1_1224(장푸님 12/24 06:42 '1과 2를 먼저'): 넘길 수 있게 된 첫 장은 가짜 입력을 '시작'만 — 지켜보는 실이 만든 실이
+ 자식을 7번·SCHED_OTHER(modeld FIFO 54 밑)로 두고 PROBE 5번·RESET, 장 루프는 작은 모델로 계속(기다림 0). 판정 = 자식 한 번 시간에서
+ CPU 차례를 기다린 시간을 뺀 값(끝 3번 50 ms 그대로). 통과면 규칙이 허락하는 다음 장에 넘김(RT 한 방향), 실패·도는 동안 작은 모델 늦음이면
+ 자식을 곧바로 불러오기 자리로·그 시동 작은 모델. 쉰 장 없음(pre_run_paused·pose_still_after_pause 안 켜짐). 넘긴 뒤 첫 10장 시간은 joined 줄에
+ (먼저 되돌아가면 fell_back 줄에) first 칸으로.
+ 끄면(False)·kova_place 없는 대리 객체·그 실 없음 = e0dfacd41 그대로(장 루프 안 가짜 입력).
 """
 import math
 import threading
@@ -190,6 +208,22 @@ PRE_RUN_BUDGET_S = 0.35
 PRE_RUN_PROBE = True
 PRE_RUN_PROBE_TIMING = "round_trip"
 RESET_STOPS = ("reset_budget", "reset_error")  # the pre-run line's stop when the clearing after the probes failed
+# kova_egpub1_1224 (janpoo 12/24 06:42:55 글 1585412416089366813 '1과 2를 먼저하자' = the parent's 06:38:46 글 1585411370596311155 1번):
+# with PRE_RUN_AT_HANDOVER, PRE_RUN_PROBE and a proxy with kova_place the pre-runs come at the same moment - the first frame the hand-over
+# may happen - but that frame only starts them: a thread the watcher made (normal scheduling, never modeld's realtime place) asks the child
+# to RUN_CORE at SCHED_OTHER (kova_place: under modeld's SCHED_FIFO frame loop there, a realtime thread always runs first) and runs the
+# PRE_RUNS probes (each at most CALL_WAIT_S) and the clearing while the frame loop goes on with the small model. Each probe is judged as
+# 'alone': the child's run less the time it waited for a CPU (its schedstat run_delay; the child's kernel not counting it: less the frame
+# loop's CPU time meanwhile; that not known either: the run itself) - the last PRE_RUN_CHECKED each at most PRE_RUN_MAX_S as before.
+# Passed: the hand-over at the first frame its rule allows after them (as after the paused frame before), its RT request one way.
+# Failed - slow, no answer, an error, the clearing, or a small model frame late meanwhile (work over LATE_WORK_S, modelV2 apart more than
+# LATE_GAP_S, a camera frame dropped: carrot's _watch, MAX_INTERNAL_WORK .05 / MAX_PUBLICATION_GAP .1 / dropped) - the child back to
+# its loading place at once (kova_go_back), the small model this start (pre_run_slow / pre_run_failed / pre_run_disturbed). No frame
+# held: pre_run_paused and pose_still_after_pause stay off. False: as e0dfacd41 (the frame loop runs them).
+# KOVA: 넘길 때 가짜 입력을 장 루프 밖으로(지켜보는 실이 만든 실이 부름, 자식은 7번·SCHED_OTHER) — 그 장은 시작만, 통과 뒤 맞는 장에 넘김,
+# 판정 = CPU 차례 기다림을 뺀 한 번 시간(끝 3번 50 ms), 도는 동안 작은 모델이 늦으면 멈춤. 끄면(False) e0dfacd41 그대로.
+PRE_RUN_BEHIND = True
+FIRST_FRAMES = 10  # kova_egpub1_1224: the big model's first frames after the hand-over in the joined line / 넘긴 뒤 첫 장들(joined 줄)
 JOIN_SECONDS = 2.0  # the model curvature and acceleration joined over this (0: no join) / 이어 붙이는 초
 JOIN_ACCEL = True  # janpoo B (the parent 09:1x): the acceleration and shouldStop joined too / 목표 가속·정차 판단도 이어 붙임
 JOIN_ACCEL_DONE = 0.005  # m/s^2: the acceleration join ends once its part is under this after JOIN_SECONDS
@@ -300,6 +334,35 @@ def _round(value):
   return round(value, 6) if isinstance(value, float) else value
 
 
+def _ms(seconds) -> float | None:
+  return None if seconds is None else round(float(seconds) * 1e3, 1)
+
+
+def _thread_cpu(ident: int) -> Callable[[], float] | None:
+  """kova_egpub1_1224: a reader of thread ident's CPU seconds (its POSIX CPU clock), None where there is none.
+  KOVA: 그 실이 쓴 CPU 초를 읽는 함수(없으면 None)."""
+  try:
+    clk = time.pthread_getcpuclockid(ident)
+    time.clock_gettime(clk)
+  except Exception:
+    return None
+  return lambda: time.clock_gettime(clk)
+
+
+def alone(run: float | None, rq: float | None, loop: float | None) -> tuple[float, str]:
+  """kova_egpub1_1224: a probe behind the frame loop as if alone at its place, and what it was taken from: the child's run less the
+  time it waited for a CPU (rq, its schedstat run_delay: 'rq'), else less the frame loop's CPU time meanwhile (loop: 'loop' - the only
+  realtime thread on that core), else the run itself ('run'); 9 s with no run. A busy wait the frame loop cut into still ran the eGPU
+  meanwhile, so it can come out a little short. KOVA: 혼자 돌았다면 시간 = run - CPU 차례 기다림(없으면 modeld 장 실 CPU 를 뺀, 그것도 없으면 run)."""
+  if run is None:
+    return 9., "none"
+  if rq is not None:
+    return max(0., run - rq), "rq"
+  if loop is not None:
+    return max(0., run - loop), "loop"
+  return run, "run"
+
+
 class SmallFirst:
   """modeld's side of the switch. Off (enabled False): begin() says so and pick()/join() hand back what they get."""
 
@@ -307,7 +370,7 @@ class SmallFirst:
                clock_ns: Callable[[], int] = time.monotonic_ns, timer: Callable[[], float] = time.perf_counter,
                log_line: Callable[[str, dict], None] | None = None, long_smooth_s: float = 0.3, timeout: float = 60.,
                sleep: Callable[[float], bool] | None = None, present: Callable[[], bool] | None = None,
-               retry_line: Callable[[str, dict], None] | None = None):
+               retry_line: Callable[[str, dict], None] | None = None, loop_cpu: Callable[[], float] | None = None):
     self.enabled = bool(enabled)
     self.params = params
     self.models = models  # modeld's ModelChoice (kovapilot/addon/modeld.py): the KovaModelProvenance record
@@ -356,6 +419,19 @@ class SmallFirst:
     self.retry_line = retry_line  # the kova_egpuretry lines (egpu_retry.cloudlog_line when None)
     self.retry: dict | None = None  # how the child loads went (tries, the last kind, why it stopped): the line and the record
     self._extend_until: float | None = None  # time.monotonic() the watcher waits for the loader at least, while a try is pending
+    # kova_egpub1_1224 (PRE_RUN_BEHIND): the pre-runs behind the frame loop
+    self.loop_cpu = loop_cpu  # the frame loop thread's CPU seconds (begin() makes it in that thread when None; tests pass theirs)
+    self._behind_thread: threading.Thread | None = None  # made by the watcher (normal scheduling): runs them when the frame loop says
+    self._behind_go = threading.Event()  # the frame loop: now (or _stop_big: none)
+    self._behind_stop = threading.Event()  # the frame loop: a small model frame late meanwhile - stop at the next call
+    self._behind_running = False  # from the frame that started them to their end (the frame loop's guard in join)
+    self._behind_started = False  # the frame loop started them (once)
+    self._behind_reason: str | None = None  # the hand-over reason of the frame that started them
+    self._behind_small: dict | None = None  # the small model's frames meanwhile (join)
+    self._behind_done: dict | None = None  # their end for the frame loop: ok, reason, the big_failed line's fields (written once)
+    self._out_t: float | None = None  # the last modelV2 (join's clock) - the new way only
+    self._out_fid: int | None = None  # ... and its camera frame id
+    self._first: dict | None = None  # the big model's first frames after the hand-over (FIRST_FRAMES) - the new way only
 
   @classmethod
   def from_params(cls, params, chestnut: bool, models=None, long_smooth_s: float = 0.3, timeout: float = 60.) -> "SmallFirst":
@@ -394,6 +470,8 @@ class SmallFirst:
     """kova_carrotproc_1217: the child process ended (never waits; its PID only), none started again this start (D3 A).
     kova_egpuretry_1219: also a wait for another try ends and no new child starts."""
     self._cancel.set()
+    self._behind_stop.set()  # kova_egpub1_1224: the pre-runs behind the frame loop stop, a thread still waiting for them ends
+    self._behind_go.set()
     if self.proc is not None:
       self.proc.stop(reason)
 
@@ -410,6 +488,8 @@ class SmallFirst:
       return False
     self.t_big = self.clock()
     self.log_line("small_loaded", {"t_s": round(self.t_big - self.t0, 2)})
+    if self.loop_cpu is None and PRE_RUN_BEHIND:
+      self.loop_cpu = _thread_cpu(threading.get_ident())  # kova_egpub1_1224: modeld's main thread here = its frame loop
     # kova_smallthread_1217: its own tinygrad flags (its pre-runs compile and realize), copied here in modeld's main thread
     self.watcher = threading.Thread(target=own_flags(self._watch), args=(loader, get_big, path), name="kova-smallfirst-watch",
                                     daemon=True)
@@ -443,6 +523,8 @@ class SmallFirst:
       cloudlog.exception("kova_smallfirst: the big model watcher failed")
       model, reason = None, "watch_failed"
     load_s = self.clock() - (self.t_big if self.t_big is not None else self.t0)
+    if model is not None and reason is None and self.pre_run_behind(model):
+      self._behind_begin(model)  # kova_egpub1_1224: the thread that runs them, before the result (the frame loop sees both)
     self.result = (model, round(load_s, 2), reason)
 
   def _join_loader(self, loader: threading.Thread) -> None:
@@ -463,6 +545,14 @@ class SmallFirst:
     """kova_prerunrt_1218: True when the pre-runs of this big model come at the hand-over (PRE_RUN, PRE_RUN_AT_HANDOVER and the big
     model in its child process); else they run right after the load, in the watcher, as before. KOVA: 자식이면 가짜 입력은 넘길 때."""
     return PRE_RUN and PRE_RUN_AT_HANDOVER and hasattr(model, "kova_child")
+
+  @staticmethod
+  def pre_run_behind(model) -> bool:
+    """kova_egpub1_1224: True when the pre-runs of this big model at the hand-over come behind the frame loop (PRE_RUN_BEHIND, the
+    probes - PRE_RUN_PROBE - and a proxy that can ask its child's place, kova_place); else in the frame loop as e0dfacd41.
+    KOVA: 자식이고 켜져 있고 kova_place 가 있으면 가짜 입력은 장 루프 밖."""
+    return (SmallFirst.pre_run_at_handover(model) and PRE_RUN_BEHIND and PRE_RUN_PROBE and hasattr(model, "kova_probe")
+            and hasattr(model, "kova_place"))
 
   def _pre_run(self, model, budget: float | None = None, handover_reason: str | None = None,
                t_begin: float | None = None) -> tuple[list[float], str | None]:
@@ -618,6 +708,176 @@ class SmallFirst:
       return {"error_type": type(e).__name__}
     return dict(got) if isinstance(got, dict) else None
 
+  # ---- kova_egpub1_1224: the pre-runs behind the frame loop (PRE_RUN_BEHIND) -------------------------------------------------------
+  def _behind_begin(self, model) -> None:
+    """In the watcher (made before modeld turned realtime): the thread that will run the pre-runs - made here, so it has the watcher's
+    normal scheduling and never modeld's realtime place. A thread that does not start: the frame loop's pre-runs as before.
+    KOVA: 지켜보는 실에서 배경 실을 만듦(실시간 자리를 안 물려받음), 못 만들면 장 루프 안 가짜 입력."""
+    try:
+      t = threading.Thread(target=self._behind_serve, args=(model,), name="kova-smallfirst-behind", daemon=True)
+      t.start()
+      self._behind_thread = t
+    except Exception:
+      cloudlog.exception("kova_smallfirst: the pre-runs thread did not start (the frame loop runs them)")
+
+  def _behind_on(self) -> bool:
+    t = self._behind_thread
+    return t is not None and t.is_alive()
+
+  def _behind_start(self, reason: str) -> None:
+    """The frame loop, the first frame the hand-over may happen: the pre-runs started behind it - one Event, nothing waited for.
+    KOVA: 그 장은 시작 신호만(기다림 0)."""
+    self._behind_reason = reason
+    self._behind_small = {"frames": 0, "work_ms_max": 0., "gap_ms_max": 0., "dropped": 0, "late": None}
+    self._behind_started = self._behind_running = True
+    self._behind_go.set()
+
+  def _behind_serve(self, model) -> None:
+    """The pre-runs' thread: waits for the frame loop's start, runs them, hands their end over (_behind_done). Never raises.
+    KOVA: 배경 실 — 시작 신호를 기다렸다 가짜 입력, 끝을 장 루프에 넘김(예외 안 던짐)."""
+    done = None
+    try:
+      self._behind_go.wait()
+      if self._cancel.is_set():
+        return  # modeld left the big model (_stop_big): nothing to run
+      done = self._behind_round(model)
+    except Exception as e:
+      cloudlog.exception("kova_smallfirst: the pre-runs behind the frame loop failed")
+      done = {"ok": False, "reason": "pre_run_failed", "extra": {"stop": "error", "run_error": type(e).__name__,
+                                                                 "child_back": self._child_back(model)}}
+    finally:
+      if done is not None:
+        self._behind_done = done
+      self._behind_running = False
+
+  def _loop_cpu_now(self) -> float | None:
+    fn = self.loop_cpu
+    if fn is None:
+      return None
+    try:
+      return float(fn())
+    except Exception:
+      return None
+
+  def _behind_round(self, model) -> dict:
+    """The child to its frame place at SCHED_OTHER (kova_place), PRE_RUNS probes - each at most CALL_WAIT_S, judged on alone() - then
+    the clearing once; one pre_run line (at 'behind'); a failure moves the child back to its loading place here, before the frame loop's
+    STOP. KOVA: 자식 7번·OTHER → PROBE 5번(혼자 시간 판정) → RESET, 실패면 여기서 불러오기 자리로."""
+    from openpilot.kovapilot.models import big_model_proc as bmp
+    wait = bmp.CALL_WAIT_S
+    t_begin = self.timer()
+    model.kova_place()
+    seconds, by = [], []
+    rt_ms, child_ms, answer_ms, rq_ms, loop_ms, cpu_ms = [], [], [], [], [], []
+    error, stop, where = None, None, None
+    for i in range(PRE_RUNS):
+      if self._behind_stop.is_set():
+        stop = "disturbed"
+        break
+      l0 = self._loop_cpu_now()
+      t0 = self.timer()
+      try:
+        model.kova_probe(timeout=wait, measure=True)  # its wait for a CPU and its place too
+      except TimeoutError:
+        stop = "timeout"  # no answer in CALL_WAIT_S
+        break
+      except Exception as e:
+        error, stop = type(e).__name__, "error"
+        break
+      rt = self.timer() - t0
+      l1 = self._loop_cpu_now()
+      run, rq = model.last_child_s, getattr(model, "last_rq_s", None)
+      loop = None if l0 is None or l1 is None else max(0., l1 - l0)
+      a, b = alone(run, rq, loop)
+      seconds.append(a)
+      by.append(b)
+      rt_ms.append(round(rt * 1e3, 1))
+      child_ms.append(_ms(run))
+      answer_ms.append(_ms(model.last_answer_s))
+      rq_ms.append(_ms(rq))
+      loop_ms.append(_ms(loop))
+      cpu_ms.append(_ms(getattr(model, "last_cpu_s", None)))
+      where = getattr(model, "last_where", None)
+      if i >= PRE_RUNS - PRE_RUN_CHECKED and a > PRE_RUN_MAX_S:
+        stop = "slow"  # a judged probe over the limit: it fails anyway
+        break
+    if stop is None and self._behind_stop.is_set():
+      stop = "disturbed"
+    reset = {"reset_ms": None, "reset_rt_ms": None, "reset_error": None}
+    if stop is None and error is None and len(seconds) == PRE_RUNS:
+      reset = self._probe_reset(model, math.inf, t_begin, wait)  # the clearing, not judged: at most CALL_WAIT_S
+      stop = reset.pop("stop")
+      if stop is None and self._behind_stop.is_set():
+        stop = "disturbed"
+    ok = stop is None and pre_run_ok(seconds, error)
+    back = None if ok else self._child_back(model)  # kova_prerunrt_1218 4부's order: back to its loading place before the STOP
+    self.t_pre_end = self.clock()
+    fields = {"ms": rt_ms, "run_error": error, "ok": ok, "max_ms": PRE_RUN_MAX_S * 1e3, "checked": PRE_RUN_CHECKED,
+              "child_ms": child_ms, "answer_ms": answer_ms, "call": "probe", "judged": "alone",
+              "alone_ms": [round(s * 1e3, 1) for s in seconds], "alone_by": by, "rq_ms": rq_ms, "loop_ms": loop_ms, "cpu_ms": cpu_ms,
+              "where": where, **reset, "at": "behind", "handover_reason": self._behind_reason,
+              "round_ms": round((self.timer() - t_begin) * 1e3, 1), "stop": stop, "small": dict(self._behind_small or {})}
+    if back is not None:
+      fields["child_back"] = back
+    self.log_line("pre_run", fields)
+    if ok:
+      return {"ok": True, "reason": None, "extra": None}
+    reason = ("pre_run_disturbed" if stop == "disturbed" else "pre_run_failed" if stop in ("error", "reset_error")
+              else "pre_run_slow")
+    extra = {"stop": stop}
+    if back is not None:
+      extra["child_back"] = back
+    return {"ok": False, "reason": reason, "extra": extra}
+
+  def _behind_watch(self, gap: float | None, dropped: int, exec_s: float | None, fid: int | None) -> None:
+    """The frame loop, each small model frame while the pre-runs run behind it (carrot's _watch): a frame late - its work over
+    LATE_WORK_S, modelV2 apart more than LATE_GAP_S or a camera frame dropped - stops them at their next call and moves the child off
+    modeld's core at once (kova_go_back). KOVA: 도는 동안 작은 모델 장이 늦으면 멈춤 + 자식을 곧바로 불러오기 자리로."""
+    s = self._behind_small
+    if s is None:
+      return
+    work = exec_s or 0.
+    s["frames"] += 1
+    s["work_ms_max"] = max(s["work_ms_max"], round(work * 1e3, 1))
+    if gap is not None:
+      s["gap_ms_max"] = max(s["gap_ms_max"], round(gap * 1e3, 1))
+    s["dropped"] += dropped
+    if s["late"] is None and (work > LATE_WORK_S or (gap is not None and gap > LATE_GAP_S) or dropped > 0):
+      s["late"] = {"frame": fid, "work_ms": round(work * 1e3, 1), "gap_ms": _ms(gap), "dropped": dropped}
+      self._behind_stop.set()
+      s["child_back"] = self._child_back(self.big)
+
+  def _seen(self, chestnut: bool, frame_id, exec_s: float | None) -> None:
+    """join(), the new way only: the time since the last modelV2 and the camera frames dropped since, for the guard above (small model
+    frames while the pre-runs run) and the first frames' record (the big model's first FIRST_FRAMES). KOVA: 마지막 modelV2 뒤 시간·떨어진 장."""
+    now = self.clock()
+    fid = None if frame_id is None else int(frame_id)
+    gap = None if self._out_t is None else now - self._out_t
+    dropped = 0 if fid is None or self._out_fid is None else max(0, fid - self._out_fid - 1)
+    self._out_t = now
+    if fid is not None:
+      self._out_fid = fid
+    if not chestnut and self._behind_running:
+      self._behind_watch(gap, dropped, exec_s, fid)
+    elif chestnut and self._first is not None and len(self._first["rt_ms"]) < FIRST_FRAMES:
+      f = self._first
+      f["child_ms"].append(_ms(getattr(self.big, "last_child_s", None)))
+      f["rt_ms"].append(_ms(exec_s))
+      f["gap_ms"].append(_ms(gap))
+      f["dropped"].append(dropped)
+
+  def _first_fields(self) -> dict:
+    """The first frames' record for the line that ends the join (joined) or the stock fallback's (fell_back), whichever comes first,
+    once: the child's own run and modeld's round trip each frame, the time since the modelV2 before (the first: from the small model's
+    last), the camera frames dropped before it (none: the stock pose valid, calibration aside). Nothing in the old way.
+    KOVA: 넘긴 뒤 첫 장들(자식 ms·왕복·modelV2 사이·떨어진 장) — joined 또는 fell_back 줄에 한 번(옛 길은 0)."""
+    f, self._first = self._first, None
+    if f is None:
+      return {}
+    gaps = [g for g in f["gap_ms"] if g is not None]
+    return {"first": {**f, "n": len(f["rt_ms"]), "gap_ms_max": max(gaps) if gaps else None, "dropped_sum": sum(f["dropped"]),
+                      "pose_ok": all(d == 0 for d in f["dropped"])}}
+
   # ---- each frame, before the model runs -----------------------------------------------------------------------------------
   def pick(self, model, sm, DH, v_ego: float, chestnut_state=None):
     """The model for this frame: the big one from the hand-over on, else the one modeld has. (DH: modeld's DesireHelper, not used
@@ -634,6 +894,13 @@ class SmallFirst:
       self._loaded()
       if self.state != READY:
         return model
+    if self.pre_pending and self._behind_done is not None:
+      # kova_egpub1_1224: the pre-runs behind the frame loop ended - failed: the small model this start, whatever this frame is;
+      # passed: from here the hand-over rule as after the paused frame before. KOVA: 배경 가짜 입력 끝 — 실패면 작은 모델, 통과면 맞는 장에 넘김
+      done, self.pre_pending = self._behind_done, False
+      if not done["ok"]:
+        self._failed(done["reason"], self.result[1] if self.result else None, self.clock(), done.get("extra"))
+        return model
     cc, cs = sm['carControl'], sm['carState']
     reason, waits = handover_reason(lat_active=bool(cc.latActive), long_active=bool(cc.longActive), v_ego=v_ego,
                                     car_standstill=cs.standstill, steering_pressed=bool(cs.steeringPressed),  # kova_revgear2_1221: None as is
@@ -644,8 +911,12 @@ class SmallFirst:
     if reason is None:
       self._deferred(waits, now)
       return model
-    if self.pre_pending:  # kova_prerunrt_1218: first the pre-runs, the child at its frame place; this frame the small model's
-      self._pre_run_handover(reason)
+    if self.pre_pending:
+      if self._behind_started or self._behind_on():  # kova_egpub1_1224: this frame only starts them (once) - nothing waited for
+        if not self._behind_started:
+          self._behind_start(reason)
+        return model
+      self._pre_run_handover(reason)  # kova_prerunrt_1218: first the pre-runs, the child at its frame place; this frame the small model's
       return model
     self._hand_over(reason, now, v_ego, cc, chestnut_state)
     return self.big
@@ -669,7 +940,8 @@ class SmallFirst:
     """kova_prerunrt_1218 2부 (the parent's ⑦ A): modeld right after the model's run, each frame - True once (reading clears it)
     after the frame its pre-runs at the hand-over held the frame loop (passed, slow, the budget or an error alike): the camera
     frames that came meanwhile are not dropped frames, modeld counts its next frames' drops from zero (run_count = 0, as after
-    its own fallback). Off, PRE_RUN_AT_HANDOVER False or no child: never (no pre-run here). KOVA: 가짜 입력으로 쉰 장이면 한 번만 참."""
+    its own fallback). Off, PRE_RUN_AT_HANDOVER False or no child: never (no pre-run here); kova_egpub1_1224: the pre-runs behind the
+    frame loop (PRE_RUN_BEHIND) hold no frame - never either. KOVA: 가짜 입력으로 쉰 장이면 한 번만 참(장 루프 밖 가짜 입력은 쉰 장 0)."""
     paused, self._paused = self._paused, False
     if paused:
       self._pose_next = True  # kova_prerunrt_1218 3부: the next frame's pose (pose_still_after_pause)
@@ -694,7 +966,7 @@ class SmallFirst:
       fields = {"load_s": load_s, "t_s": round(now - self.t0, 2)}
       if self.pre_run_at_handover(model):  # kova_prerunrt_1218: its pre-runs still to come, at the hand-over
         self.pre_pending = True
-        fields["pre_run_at"] = "handover"
+        fields["pre_run_at"] = "behind" if self._behind_on() else "handover"  # kova_egpub1_1224: behind the frame loop
       self.log_line("big_loaded", fields)
     else:
       self._failed(reason, load_s, now)
@@ -736,6 +1008,8 @@ class SmallFirst:
     if chestnut_state is not None:
       chestnut_state.big = True
       chestnut_state.sends = 0  # the eGPU metrics read at its next send, as at a stock start
+    if self._behind_thread is not None:  # kova_egpub1_1224: the first frames' times from here (first_frames)
+      self._first = {"child_ms": [], "rt_ms": [], "gap_ms": [], "dropped": []}
     if self.models is not None:
       self.models.handed_over()
 
@@ -744,7 +1018,8 @@ class SmallFirst:
     if not self.loading_cleared:
       self._put("ChestnutLoading", False)
       self.loading_cleared = True
-    self.log_line("fell_back", {"frames": self.n, "t_s": round(self.clock() - self.t0, 2)})
+    # kova_egpub1_1224: the first frames' record when the stock fallback came before the join's end (nothing in the old way)
+    self.log_line("fell_back", {"frames": self.n, "t_s": round(self.clock() - self.t0, 2), **self._first_fields()})
     self._stop_big("fell_back")  # kova_carrotproc_1217: the stock fallback took the small model back - the child is ended
 
   # ---- each frame with a model output: modeld's action right after prev_action = action ----------------------------------------
@@ -756,6 +1031,8 @@ class SmallFirst:
     KOVA: 보낼 모델 행동 — 넘김부터 곡률·가속·정차 판단 이어 붙임, 우리 덧곡률은 그 위에."""
     if self.state == DONE:
       return action
+    if self._behind_thread is not None:  # kova_egpub1_1224: the new way's guard and first frames (the old way: nothing here)
+      self._seen(chestnut, frame_id, exec_s)
     if not chestnut:
       if self.state == BIG:
         self._fell_back()
@@ -790,7 +1067,9 @@ class SmallFirst:
       self._put("ChestnutLoading", False)
       self.loading_cleared = True
     if self.n == self.frames:
-      self.log_line("joined", {"frames": self.n, "t_s": round(self.clock() - self.t0, 2), "acc_part": round(self.acc_part, 4)})
+      # kova_egpub1_1224: the first frames' record with it (nothing in the old way)
+      self.log_line("joined", {"frames": self.n, "t_s": round(self.clock() - self.t0, 2), "acc_part": round(self.acc_part, 4),
+                               **self._first_fields()})
     if self.n >= max(self.frames, LOADING_CLEAR_FRAMES) and self.acc_done:
       self.state = DONE
     if k_out == k_big and a_out == a_big and stop_out == action.shouldStop:

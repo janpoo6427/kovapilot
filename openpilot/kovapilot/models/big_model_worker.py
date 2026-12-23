@@ -30,6 +30,13 @@ the stock ModelState.run's calls (copy_inputs, run_warp, run_model, copy_outputs
 clock read before and after each (big_timing.ChildTiming), after_enqueue, the answer - into its answer ('tm'), and its work after the
 answer (the send, the memory save from / to, all of it) into the next answer ('tp'). Clock reads only: the run, its output, the
 answer room and the save as they are.
+kova_egpub1_1224 (janpoo 12/24 06:42:55 글 1585412416089366813 '1과 2를 먼저하자' = the parent's 1번, small_first.PRE_RUN_BEHIND): one
+call more and two numbers in PROBE's answer for modeld's pre-runs behind its frame loop. PLACE (one way, no answer) - this thread (the
+one that runs the calls) to the frame core at SCHED_OTHER, its nice kept: the probes run where the frames will after the hand-over, under
+modeld's SCHED_FIFO frame loop there (a realtime thread always runs first, so they never hold a frame). Each PROBE asked so (its sched)
+also answers rq_s - the time this thread waited for a CPU during the run (its /proc/thread-self/schedstat run_delay; None when that is
+not counted), cpu_s (its CPU time) and where (its cores, policy, nice): modeld judges the run less rq_s, the run as if alone at its place;
+a PROBE not asked so (the frame loop's pre-runs) answers as before.
 KOVA: 큰 모델 자식 프로세스 몸 — modeld 가 띄움. 불러오기·데우기·장마다 실행·NaN 기억칸·SMU 읽기, 부모가 사라지면 곧바로 끝.
 kova_prerunone_1219: 넘길 때 가짜 입력용 PROBE(순정 run 한 번만, 답은 한 장처럼 답 칸에 — 기억칸 여분 저장·SMU·늦음 셈 0) ·
 RESET(순정 warmup 의 run 뒤 지우기만, 가짜 입력 뒤 한 번). 순정 warmup 은 손 0.
@@ -37,6 +44,8 @@ kova_poolclose_1219: BACKUP 뒤(답 전 = 7번·실시간 전) tinygrad 컴파�
 상한 POOL_CLOSE_S, 넘거나 예외면 풀은 그대로·큰 모델은 하던 대로. backup 줄에 찾은 수·닫은 수·ms·까닭.
 kova_bigtiming_1221: 장마다 단계 시간(베끼기·USB 올리기·걸기·끝 기다림+받기·풀기·답)은 그 답에, 답 뒤 일(보내기·저장 시작·끝·다음 기다림까지)은
 다음 답에 실어 보냄 — 재기만(출력·답 칸·저장 그대로).
+kova_egpub1_1224: PLACE(한 방향) = 이 실을 7번 코어·SCHED_OTHER(nice 그대로)로 — 장 루프 밖 가짜 입력용 자리(modeld FIFO 54 밑). PROBE 가 sched 를
+ 물으면 답에 rq_s(도는 동안 CPU 차례를 기다린 시간, schedstat)·cpu_s·where(코어·정책·nice) 더함 — modeld 가 run - rq_s 로 판정(안 물으면 지금 답 그대로).
 """
 import argparse
 import gc
@@ -110,6 +119,33 @@ def reset_memory(model) -> None:
   prev = getattr(model, "prev_desire", None)
   if prev is not None:
     prev[:] = 0
+
+
+def _sched_ns() -> tuple[int, int] | None:
+  """kova_egpub1_1224: this thread's (time on a CPU, time waiting on a run queue) in ns - the first two fields of
+  /proc/thread-self/schedstat (se.sum_exec_runtime, sched_info.run_delay); None when it cannot be read. KOVA: 이 실의 돈 시간·기다린 시간."""
+  try:
+    with open("/proc/thread-self/schedstat") as f:
+      run, wait = f.read().split()[:2]
+    return int(run), int(wait)
+  except Exception:
+    return None
+
+
+def run_delay_s(before: tuple[int, int] | None, after: tuple[int, int] | None) -> float | None:
+  """kova_egpub1_1224: the run queue wait between two _sched_ns() reads in seconds; None when either is missing or the kernel does not
+  count (its run time did not move: schedstat reads '0 0 0' without CONFIG_SCHEDSTATS or delay accounting). KOVA: CPU 차례 기다림(초)."""
+  if before is None or after is None or after[0] <= before[0]:
+    return None
+  return max(0, after[1] - before[1]) / 1e9
+
+
+def _where() -> dict:
+  """kova_egpub1_1224: where this thread runs - its cores, its policy, its nice (an empty dict when they cannot be read)."""
+  try:
+    return {"cores": sorted(os.sched_getaffinity(0)), "policy": os.sched_getscheduler(0), "nice": os.getpriority(os.PRIO_PROCESS, 0)}
+  except Exception:
+    return {}
 
 
 def _ended(procs) -> int | None:
@@ -347,12 +383,17 @@ class Worker:
     m = self.model
     bufs = {name: self.frames[i] for i, name in enumerate(m.vision_input_names)}
     status, payload, error = "OK", None, None
+    sched = bool(a.get("sched"))  # kova_egpub1_1224: the pre-runs behind modeld's frame loop ask for the run queue wait and the CPU time
+    if sched:
+      s0, c0 = _sched_ns(), time.thread_time()
     t0 = time.perf_counter()
     try:
       payload = m.run(bufs, a["tf"], a["in"])
     except Exception as e:
       status, error = "ERROR", f"{type(e).__name__}: {e}"
     dt = time.perf_counter() - t0
+    if sched:
+      c1, s1 = time.thread_time(), _sched_ns()
     if getattr(m, "kova_nonfinite", None) is not None:
       m.kova_nonfinite = None  # a NaN probe is an error here (not a frame for OutputHold)
     nbytes = 0
@@ -361,7 +402,9 @@ class Worker:
         nbytes = self.put_answer(payload)
       except Exception as e:
         status, error = "ERROR", f"{type(e).__name__}: {e}"
-    extra = {}
+    # kova_egpub1_1224 (asked: sched): what the run waited for a CPU (None: not counted here), its CPU time and its place - modeld judges
+    # the run less rq_s; not asked (the frame loop's pre-runs): the answer as before
+    extra = {"rq_s": run_delay_s(s0, s1), "cpu_s": c1 - c0, "where": _where()} if sched else {}
     if error is not None:
       extra["error"] = error
       _log("failed", step="probe", seq=seq, why=error)
@@ -429,6 +472,29 @@ class Worker:
       got["prio_error"] = type(e).__name__
     _log("rt", asked=a, **got)
 
+  def on_place(self, a) -> None:
+    """kova_egpub1_1224 (small_first.PRE_RUN_BEHIND): this thread - the one that runs the calls - to the frame core a['core'] at
+    SCHED_OTHER, its nice kept, for modeld's pre-runs behind its frame loop: they run where the frames will after the hand-over, under
+    modeld's SCHED_FIFO there (never holding its frames). One way (no answer), applied before the next call; the hand-over's RT then
+    makes it SCHED_FIFO there, a failure's kova_go_back takes it back to the loading place. KOVA: 7번 코어·SCHED_OTHER(nice 그대로)."""
+    got = {}
+    try:
+      if os.sched_getscheduler(0) != os.SCHED_OTHER:
+        os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+      got["policy"] = os.sched_getscheduler(0)
+    except Exception as e:
+      got["policy_error"] = type(e).__name__
+    try:
+      os.sched_setaffinity(0, {int(a["core"])})
+      got["cores"] = sorted(os.sched_getaffinity(0))
+    except Exception as e:
+      got["cores_error"] = type(e).__name__
+    try:
+      got["nice"] = os.getpriority(os.PRIO_PROCESS, 0)
+    except Exception as e:
+      got["nice_error"] = type(e).__name__
+    _log("place", asked=a, **got)
+
   def loop(self) -> None:
     while True:
       data = self.sock.recv(1 << 16)
@@ -442,6 +508,8 @@ class Worker:
         self.on_probe(seq, a)
       elif op == "RT":
         self.on_rt(a)
+      elif op == "PLACE":  # kova_egpub1_1224
+        self.on_place(a)
       elif op == "STOP":
         _log("stop", frames=self.frames_run, late=self.late, max_ms=round(self.exec_max * 1e3, 1))
         return
