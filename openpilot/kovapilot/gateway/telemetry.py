@@ -206,6 +206,9 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
     "gear": gear if gear in ("park", "reverse", "neutral", "drive") else "unknown",
     "leftBlinker": car.leftBlinker, "rightBlinker": car.rightBlinker, "brakeActive": car.brakePressed,
   }
+  door = getattr(car, "doorOpen", None)
+  if isinstance(door, bool):
+    scene["doorOpen"] = door  # any door, never a specific door
   if math.isfinite(car.steeringAngleDeg):
     scene["steeringAngleDegrees"] = car.steeringAngleDeg
   # the set speed the driver set and the cluster shows (vCruise is the planner set speed in wheel speed units)
