@@ -28,6 +28,18 @@ integral does not grow toward that side; the correction back toward the centre s
 car offset 5 m ahead (car_offset, the one the integral uses). carrot pulls on there: the open-loop replay of
 kova_lanemode2_1202 counted 576 curve and 6,469 centre line side frames of it.
 
+KOVA finds the lookahead point on a path that turns back (kova_rampinA_1224, janpoo 2026-12-24 06:48:29 'A로하자'): the
+model's path (modelV2.position, 10 s on a time grid) bends past 90 degrees in a tight ramp curve, so its x turns back and
+at() refused the whole path (a grid that does not increase gives no point), though the one point needed, the lookahead
+15-50 m ahead, lies before the turn. On the 12/24 06:11 and 06:13 ramp curves (radius 55-62 m, 36-46 km/h) that held this
+correction off (on in 0-8 % of the frames, the path turning back in 85-98 %) while the model's path cut 0.8-1.2 m inside
+10 m ahead. offsets() now takes the lookahead point on the part of the path before it turns back (path_ahead(),
+turn_back_end(): where x first stops increasing the step is at least TURN_BACK_STEP_MIN long and goes more sideways than
+back, the step before already more sideways than forward to the same side) and gives None when the lookahead lies beyond
+that part. A path whose x increases all along gives the same bytes as before; a path that stops or wobbles (a stop ahead,
+x hardly moving) still gives None; geometry_low() (below 30 km/h) keeps path_at() as before. Every limit, the strength and
+the smoothing stay as they are.
+
 KOVA conditions on top (LaneCentering): steering active (carControl.latActive; always-on steering without cruise the
 same), no driver steering (and 1 s after), no turn signal of the driver (also while a lane change waits), no lane change
 in progress or by the automatic lane change, no return after a cancelled lane change (AutoLaneChange.returning) or settle
@@ -108,6 +120,10 @@ LANE_JUMP = 0.7
 LANE_JUMP_HOLD_S = 1.
 ACCEL_TAU_S = 0.5
 ACCEL_RATE_MAX = 0.4  # m/s^2 per second
+# KOVA kova_rampinA_1224 (janpoo 2026-12-24 06:48:29 'A로하자'): the model path turns back (turn_back_end()) only when
+# the step where its x first stops increasing is at least this long (a stop or a wobble ahead moves less)
+# KOVA: 경로 x 가 처음 늘지 않는 한 칸이 이만큼은 움직여야 '돌아서 되돌음'(정차·흔들림 예측은 이보다 덜 움직임)
+TURN_BACK_STEP_MIN = 0.5  # m
 
 # KOVA: a side of the lane is the outside of a curve above this road lateral acceleration (|model curvature| x v^2)
 OUTSIDE_CURVE_ACCEL = 0.5
@@ -277,6 +293,53 @@ def path_at(sample: Sample, x: float) -> float | None:
   return point
 
 
+def turn_back_end(sample: Sample) -> int | None:
+  """KOVA kova_rampinA_1224: the index of the last model path point before the path turns back, None when it does not.
+  The path turns back when it bends past 90 degrees: at the first step where x does not increase that step is at least
+  TURN_BACK_STEP_MIN long and goes more sideways than back, and the step before it already went more sideways than
+  forward, to the same side. A path whose x increases all along, stops or wobbles (a stop ahead: x hardly moves) or jumps
+  back gives None. Once per frame with the memo.
+  KOVA: 경로가 90° 넘게 돌아 x 가 되돌아온 때만 되돌기 전 마지막 점 번호 — 다 느는·멈춘·흔들린·뒤로 뛴 경로는 None."""
+  memo = sample.memo
+  if memo is not None and "path_turn_back" in memo:
+    return memo["path_turn_back"]
+  end = None
+  xs = np.asarray(sample.path_x, dtype=float)
+  ys = np.asarray(sample.path_y, dtype=float)
+  if len(xs) >= 3 and len(xs) == len(ys):
+    dx = np.diff(xs)
+    stops = np.flatnonzero(~(dx > 0.))
+    k = int(stops[0]) if len(stops) else 0
+    if k >= 1 and np.all(np.isfinite(xs[:k + 2])) and np.all(np.isfinite(ys[:k + 2])):
+      back, side = float(dx[k]), float(ys[k + 1] - ys[k])
+      before, before_side = float(dx[k - 1]), float(ys[k] - ys[k - 1])
+      if (math.hypot(back, side) >= TURN_BACK_STEP_MIN and abs(side) >= -back and abs(before_side) >= before and
+          side * before_side > 0.):
+        end = k
+  if memo is not None:
+    memo["path_turn_back"] = end
+  return end
+
+
+def path_ahead(sample: Sample, x: float) -> float | None:
+  """offsets(): path_at(), and when the path turns back (turn_back_end(), KOVA kova_rampinA_1224) the part of it before
+  the turn: x beyond that part gives None. A path whose x increases all along gives path_at() as it is."""
+  point = path_at(sample, x)
+  if point is not None:
+    return point
+  end = turn_back_end(sample)
+  if end is None:
+    return None
+  memo = sample.memo
+  key = ("path_ahead", x)
+  if memo is not None and key in memo:
+    return memo[key]
+  point = at(np.asarray(sample.path_x, dtype=float)[:end + 1], np.asarray(sample.path_y, dtype=float)[:end + 1], x)
+  if memo is not None:
+    memo[key] = point
+  return point
+
+
 def car_offset(sample: Sample) -> float | None:
   """The centre 5 m ahead less the bend the car's own curvature puts there (k 5^2 / 2)."""
   c = centre(sample, CAR_POINT)
@@ -297,7 +360,9 @@ def offsets(sample: Sample) -> tuple[float, float] | None:
   car = car_offset(sample)
   look = lookahead(sample.speed)
   far = centre(sample, look)
-  point = path_at(sample, look)
+  # KOVA kova_rampinA_1224 (janpoo 12/24 06:48:29 'A로하자'): on a path that turns back, the part before the turn
+  # KOVA: 꽉 도는 굽이에서 10초 경로가 90° 넘게 돌아 x 가 되돌아도 앞볼 점(20~24 m)은 되돌기 전 부분에서 찾음
+  point = path_ahead(sample, look)
   if near is None or car is None or far is None or point is None:
     return None
   width = near[1]
