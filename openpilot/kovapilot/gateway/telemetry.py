@@ -193,6 +193,27 @@ class ModelFieldsCache:
     return value
 
 
+def _bev_control_fields(sm, now_ns, car, control):
+  """Report controlsd decisions, not actuator feedback or a proxy for engaged.
+
+  Both scalar bools default to False in an empty Cap'n Proto message. In the managed
+  road pipeline controlsd *assigns both* and fills the HUD (including both visible
+  lanes) on every publish. Require evidence of that pipeline and payload before
+  interpreting either bool; a schema or a fresh envelope alone is not evidence.
+  """
+  if getattr(car, "canValid", None) is not True or getattr(car, "canTimeout", None) is not False:
+    return {}
+  if not _fresh(sm, now_ns, "managerState", 2_000_000_000):
+    return {}
+  live = {p.name for p in getattr(sm["managerState"], "processes", ()) if p.running and p.pid > 0}
+  if not {"controlsd", "card"} <= live or "joystickd" in live:
+    return {}
+  hud = getattr(control, "hudControl", None)
+  if getattr(hud, "leftLaneVisible", None) is not True or getattr(hud, "rightLaneVisible", None) is not True:
+    return {}
+  return {key: value for key in ("latActive", "longActive") if isinstance(value := getattr(control, key, None), bool)}
+
+
 def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_objects=None, driving_model=None,
                model_fields=None):
   if not fresh_message(sm, now_ns, "carState"):
@@ -237,6 +258,7 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
   # KOVA kova_lcdisplay_1205: the cluster lane change display (carControl.hudControl), left out without a fresh carControl
   if _fresh(sm, now_ns, "carControl", CAR_CONTROL_FRESH_NS):
     scene.update(cluster_lane_change_fields(sm["carControl"]))
+    scene.update(_bev_control_fields(sm, now_ns, car, sm["carControl"]))
   # radar vehicles for the road view; left out without current, error free radar tracks (radar_objects.py)
   objects = radar_objects(sm, now_ns) if radar_objects is not None else None
   if objects is not None:
