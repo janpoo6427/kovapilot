@@ -396,7 +396,9 @@ def test_i_no_field_of_a_fixed_name(catch):
 # ---- a real child process -------------------------------------------------------------------------------------------------------------
 def test_c_through_modeld_loading_block_with_a_real_child(catch, monkeypatch, tmp_path):
   """modeld's loading block as it is in modeld.py (kova_logfix_1218's runner, the real line writer), the big model a real child: the
-  watcher runs no pre-run, the first frame that may hand over runs them (the request first), the next frame hands over."""
+  watcher runs no pre-run, the first frame that may hand over runs them (the request first), the next frame hands over.
+  kova_egpub1_1224 (janpoo 12/24 06:42:55 '1과 2를 먼저하자', small_first.PRE_RUN_BEHIND - the default changed on purpose): that frame
+  only starts them behind the frame loop (no realtime request yet), the next frame after their end hands over (the request then)."""
   from openpilot.kovapilot.tests import test_kova_log_lines_1218 as tll
   from openpilot.kovapilot.tests.test_big_model_proc_1217 import _frame_inputs
   monkeypatch.setattr(bmp, "PIDFILE", str(tmp_path / "child.json"))
@@ -410,11 +412,12 @@ def test_c_through_modeld_loading_block_with_a_real_child(catch, monkeypatch, tm
     assert hasattr(big, "kova_child") and "pre_run" not in catch.phases() and not big.kova_rt  # nothing in the watcher
     first.clock_ns = lambda: 0
     small = out["small_model"]
-    assert first.pick(small, _sm(), None, 0.) is small and big.kova_rt and first.state == sf.READY
+    assert first.pick(small, _sm(), None, 0.) is small and not big.kova_rt and first.state == sf.READY  # kova_egpub1_1224: started
+    first._behind_thread.join(10)  # kova_egpub1_1224: their end, behind the frame loop
     pre = catch.last("pre_run")
-    assert pre["ok"] is True and pre["at"] == "handover" and pre["handover_reason"] == "not_engaged" and len(pre["child_ms"]) == 5
-    assert pre["waited_ms"] <= 350. + 60. and pre["stop"] is None
-    assert first.pick(small, _sm(), None, 0.) is big and first.state == sf.BIG
+    assert pre["ok"] is True and pre["at"] == "behind" and pre["handover_reason"] == "not_engaged" and len(pre["child_ms"]) == 5
+    assert "waited_ms" not in pre and pre["stop"] is None  # kova_egpub1_1224: the frame loop waited for nothing
+    assert first.pick(small, _sm(), None, 0.) is big and big.kova_rt and first.state == sf.BIG
     assert set(big.run(*_frame_inputs(0, big.frame_copy_size))) == {"a", "b"}  # the child answers a frame after the hand-over
     assert catch.phases().count("pre_run") == 1 and "big_failed" not in catch.phases()
   finally:

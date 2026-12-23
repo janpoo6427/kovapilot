@@ -80,7 +80,8 @@ def _cells():
 # ---- a the rule alone ----------------------------------------------------------------------------------------------------------
 def test_a_no_new_constant_and_the_same_thresholds(old_sf):
   names = {n for n in dir(sf) if n.isupper()}
-  assert names == {n for n in dir(old_sf) if n.isupper()}  # no new constant
+  # kova_egpub1_1224 (janpoo 12/24 06:42:55 '1과 2를 먼저하자'): its switch and its first frames' count, the only ones since 814cc1bb2
+  assert names == {n for n in dir(old_sf) if n.isupper()} | {"PRE_RUN_BEHIND", "FIRST_FRAMES"}  # no new constant
   assert (sf.STRICT_STANDSTILL, sf.STRICT_STANDSTILL_SPEED, sf.STANDSTILL_SPEED) == (True, 0.01, 0.3)
   assert (old_sf.STRICT_STANDSTILL, old_sf.STRICT_STANDSTILL_SPEED, old_sf.STANDSTILL_SPEED) == (True, 0.01, 0.3)
 
