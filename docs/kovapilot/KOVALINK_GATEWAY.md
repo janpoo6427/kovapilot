@@ -564,3 +564,16 @@ next start builds and checks whatever the folder holds against `previous`.
 
 Boot migrates old external Git LFS filter configuration to the included LFS
 client when the external command is missing.
+
+## Bird's-eye view and CAN setup (outside the Gateway)
+
+KovaLink's bird's-eye view does not use the Gateway. `openpilot/kovapilot/hud/bev_udp.py` sends one frame per `modelV2` over UDP 5770 on any car.
+
+Cars differ in their raw CAN, so what carState does not read is found once per car by `openpilot/kovapilot/hud/can_learn.py`:
+
+- **Guided, parked:** the app asks for one switch at a time (nothing, left and right indicator, brake pedal, driver door, headlights). It needs gear P, standstill and openpilot disengaged, and stops as soon as one of them ends.
+- **While driving:** on cars whose blind-spot monitor carState does not read, its bits are estimated from cars that the front radar sees pass. These are marked as estimates (`can.est`).
+
+The app talks to it over UDP 5774 (`KC1` + JSON), only from the comma's Wi-Fi subnet. The Gateway API stays read only: the only thing this link can change is the display profile `/data/kova_can_profile.json`.
+
+Safety: the learner only receives CAN. It never sends CAN, never writes carState or Params, and no control code reads its result. Raw CAN is not sent to the phone. A learned signal can be wrong or missing, so the display is no substitute for looking.
