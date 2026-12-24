@@ -81,7 +81,11 @@ def _cells():
 def test_a_no_new_constant_and_the_same_thresholds(old_sf):
   names = {n for n in dir(sf) if n.isupper()}
   # kova_egpub1_1224 (janpoo 12/24 06:42:55 '1과 2를 먼저하자'): its switch and its first frames' count, the only ones since 814cc1bb2
-  assert names == {n for n in dir(old_sf) if n.isupper()} | {"PRE_RUN_BEHIND", "FIRST_FRAMES"}  # no new constant
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가' - the pin moved on purpose): its switches and numbers (the force while
+  # moving, the rounds ahead, the quiet first frame) - any other still fails, the threshold lines as they were
+  assert names == {n for n in dir(old_sf) if n.isupper()} | {"PRE_RUN_BEHIND", "FIRST_FRAMES"} | {
+    "MOVING_PRESS_HANDOVER", "PRESS_WAIT_BLINKER", "PRE_RUN_AHEAD", "READY_S", "ROUND_DELAYS_S", "ROUNDS", "QUIET_FIRST",
+    "MOVING_FIRST_WAIT_S"}  # no new constant
   assert (sf.STRICT_STANDSTILL, sf.STRICT_STANDSTILL_SPEED, sf.STANDSTILL_SPEED) == (True, 0.01, 0.3)
   assert (old_sf.STRICT_STANDSTILL, old_sf.STRICT_STANDSTILL_SPEED, old_sf.STANDSTILL_SPEED) == (True, 0.01, 0.3)
 

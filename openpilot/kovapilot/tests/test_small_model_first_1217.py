@@ -339,8 +339,10 @@ def test_3_waiting_lines_on_a_change_and_once_a_minute():
     if got is big:
       break
   waits = [(fields["waits"], fields["waited_s"]) for phase, fields in lines if phase == "deferred"]
-  assert waits == [(["driving"], 0.), (["driving"], 60.), (["steering"], 70.), (["driving"], 72.), (["driving"], 132.)]
-  assert got is big and first.handover["waited_s"] == 149.5  # the wait goes into the hand-over line
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.MOVING_PRESS_HANDOVER - the pin moved on purpose): the driver
+  # steering engaged at 30 m/s (70 s) is the hand-over now ('steering'); the lines up to it as before (a change line: test_moving_press_1224)
+  assert waits == [(["driving"], 0.), (["driving"], 60.)]
+  assert got is big and first.handover["waited_s"] == 70. and first.handover["reason"] == "steering"  # the wait goes into the hand-over line
 
 
 # ***** 4 the join: curvature, acceleration and shouldStop *****

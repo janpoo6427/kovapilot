@@ -415,7 +415,9 @@ def test_c_through_modeld_loading_block_with_a_real_child(catch, monkeypatch, tm
     assert first.pick(small, _sm(), None, 0.) is small and not big.kova_rt and first.state == sf.READY  # kova_egpub1_1224: started
     first._behind_thread.join(10)  # kova_egpub1_1224: their end, behind the frame loop
     pre = catch.last("pre_run")
-    assert pre["ok"] is True and pre["at"] == "behind" and pre["handover_reason"] == "not_engaged" and len(pre["child_ms"]) == 5
+    # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): that frame, the
+    # first to see the load, starts the first round ahead - its line at 'ahead', no hand-over frame behind it (handover_reason None)
+    assert pre["ok"] is True and pre["at"] == "ahead" and pre["handover_reason"] is None and len(pre["child_ms"]) == 5
     assert "waited_ms" not in pre and pre["stop"] is None  # kova_egpub1_1224: the frame loop waited for nothing
     assert first.pick(small, _sm(), None, 0.) is big and big.kova_rt and first.state == sf.BIG
     assert set(big.run(*_frame_inputs(0, big.frame_copy_size))) == {"a", "b"}  # the child answers a frame after the hand-over

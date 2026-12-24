@@ -241,8 +241,10 @@ def test_1_the_frame_that_may_only_starts_them_and_waits_for_nothing(catch):
   child.gate = threading.Event()  # the first probe holds them
   first, _ = _ready(child, timer=timer)
   assert first._behind_on() and child.calls == []  # the watcher made the thread, called nothing
-  assert _pick(first, {"steering": True}) == "small" and first.state == sf.READY and not first._behind_started  # waiting: no start
-  assert _pick(first) == "small" and first._behind_started  # the frame that may: started, and back while the probe is held
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): the first frame that
+  # sees the load starts them whatever its rule says (was: the first frame the hand-over may happen); their line at 'ahead', no reason
+  assert _pick(first, {"steering": True}) == "small" and first.state == sf.READY and first._behind_started  # waiting: started anyway
+  assert _pick(first) == "small" and first._behind_started  # the frame that may: the small model while the probe is held
   assert child.at_gate.wait(10)  # they run now - the frame loop did not wait for them
   assert _pick(first) == "small" and first.state == sf.READY  # a frame later: the small model, nothing started again
   child.gate.set()
@@ -254,12 +256,12 @@ def test_1_the_frame_that_may_only_starts_them_and_waits_for_nothing(catch):
   assert child.ops(BEHIND) == ["PLACE"] + ["PROBE"] * 5 + ["RESET"] and child.measured == [True] * 5
   assert first.pre_run_paused() is False and first.pose_still_after_pause(0., True) is False  # no frame held
   pre = catch.last("pre_run")
-  assert pre["at"] == "behind" and pre["ok"] is True and pre["stop"] is None and pre["judged"] == "alone" and pre["call"] == "probe"
-  assert pre["handover_reason"] == "not_engaged" and pre["alone_by"] == ["rq"] * 5 and pre["child_ms"] == [44.8] * 5
+  assert pre["at"] == "ahead" and pre["ok"] is True and pre["stop"] is None and pre["judged"] == "alone" and pre["call"] == "probe"
+  assert pre["handover_reason"] is None and pre["alone_by"] == ["rq"] * 5 and pre["child_ms"] == [44.8] * 5
   assert pre["alone_ms"] == [42.7] * 5 and pre["rq_ms"] == [2.1] * 5 and pre["reset_ms"] == 59.8 and pre["where"]["cores"] == [7]
   assert pre["ms"] == [45.2] * 5 and pre["reset_rt_ms"] == 60.2 and pre["round_ms"] == 286.2  # timed behind, on its own thread
   assert "waited_ms" not in pre and "budget_ms" not in pre and "child_back" not in pre
-  assert catch.last("big_loaded")["pre_run_at"] == "behind" and "after_pre_run_s" in catch.last("handover")
+  assert catch.last("big_loaded")["pre_run_at"] == "ahead" and "after_pre_run_s" in catch.last("handover")
   assert "log_failed" not in catch.phases() and "big_failed" not in catch.phases()
 
 
@@ -387,16 +389,22 @@ def test_3_failed_behind_the_small_model_goes_on_the_child_back_then_stopped(cat
   assert done["ok"] is False and done["reason"] == reason
   assert child.ops().count("PROBE") == probes and child.ops(MAIN) == []
   assert _pick(first, {"lat": True, "long": True, "standstill": False}, 20.) == "small"  # the end taken at the next frame, any
-  assert first.state == sf.DONE and first.proc.stops == [reason] and ("ChestnutLoading", False) in params.put
-  assert order.count("BACK") == 1 and order.index("BACK") < order.index("STOP")  # back to its loading place before the STOP
-  pre, failed = catch.last("pre_run"), catch.last("big_failed")
-  assert pre["at"] == "behind" and pre["ok"] is False and pre["stop"] == stop and pre["child_back"] == BACK
-  assert failed["reason"] == reason and failed["stop"] == stop and failed["child_back"] == BACK
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): a slow round fails
+  # alone (another ROUND_DELAYS_S later: test_moving_press_1224) - the child moved back all the same, no STOP yet; their line at 'ahead'
+  retry = stop == "slow"
+  assert first.state == (sf.READY if retry else sf.DONE) and first.proc.stops == ([] if retry else [reason])
+  assert (("ChestnutLoading", False) in params.put) is not retry
+  assert order.count("BACK") == 1 and (retry or order.index("BACK") < order.index("STOP"))  # back to its loading place before the STOP
+  pre = catch.last("pre_run")
+  assert pre["at"] == "ahead" and pre["ok"] is False and pre["stop"] == stop and pre["child_back"] == BACK
+  if not retry:
+    failed = catch.last("big_failed")
+    assert failed["reason"] == reason and failed["stop"] == stop and failed["child_back"] == BACK
   if stop == "reset_error":
     assert pre["reset_error"] == "RuntimeError"
   for _ in range(30):
     assert _pick(first) == "small"
-  assert first.proc.stops == [reason] and order.count("BACK") == 1 and child.ops(MAIN) == []
+  assert first.proc.stops == ([] if retry else [reason]) and order.count("BACK") == 1 and child.ops(MAIN) == []
   assert catch.phases().count("pre_run") == 1 and "handover" not in catch.phases()
 
 
@@ -422,7 +430,8 @@ def test_3_no_run_delay_counted_the_frame_loops_cpu_then_the_run_itself(catch, l
   if ok:
     assert pre["alone_ms"] == [43.0] * 5 and pre["loop_ms"] == [9.0] * 5 and _pick(first) is child
   else:
-    assert pre["stop"] == "slow" and _pick(first) == "small" and first.state == sf.DONE
+    # kova_egpu3ga_1224 (janpoo 12/24 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): a slow round fails alone (again later)
+    assert pre["stop"] == "slow" and _pick(first) == "small" and first.state == sf.READY and first._fails == 1
 
 
 # ---- 4 a small model frame late meanwhile -------------------------------------------------------------------------------------
@@ -459,13 +468,15 @@ def test_4_a_small_model_frame_late_meanwhile_stops_them_the_child_off_at_once(c
   done = _round(first)
   assert done == {"ok": False, "reason": "pre_run_disturbed", "extra": {"stop": "disturbed", "child_back": BACK}}
   assert child.ops().count("PROBE") == 2 and "RESET" not in child.ops()  # stopped at the next call
-  assert _pick(first) == "small" and first.state == sf.DONE and first.proc.stops == ["pre_run_disturbed"]
-  assert order.count("BACK") == 1 and order.index("BACK") < order.index("STOP")
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): a disturbed round
+  # fails alone (another ROUND_DELAYS_S later: test_moving_press_1224) - no STOP, no big_failed line; the child back at once as before
+  assert _pick(first) == "small" and first.state == sf.READY and first.proc.stops == [] and first._fails == 1
+  assert order.count("BACK") == 1 and "STOP" not in order
   pre = catch.last("pre_run")
   assert pre["stop"] == "disturbed" and pre["small"]["frames"] == 2 and pre["small"]["late"]["frame"] == frames.fid
   assert {"work": pre["small"]["late"]["work_ms"] == 61.2, "gap": pre["small"]["late"]["gap_ms"] == 120.5,
           "dropped": pre["small"]["late"]["dropped"] == 1}[kind]
-  assert catch.last("big_failed")["reason"] == "pre_run_disturbed"
+  assert "big_failed" not in catch.phases()
 
 
 def test_4_at_the_limits_and_outside_them_nothing(catch):
@@ -577,14 +588,18 @@ def test_7_they_start_and_the_hand_over_comes_only_where_the_rule_allows(catch, 
   first, _ = _ready(child)
   for _ in range(3):
     assert _pick(first, kw, v) == "small"
-  assert first._behind_started is (reason is not None)
-  if reason is None:
-    assert child.calls == [] and "pre_run" not in catch.phases()
-    return
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.PRE_RUN_AHEAD - the pin moved on purpose): they start right
+  # after the load whatever the rule says (their line without a hand-over reason); the hand-over still only where the rule allows
+  assert first._behind_started is True
   _round(first)
+  if reason is None:
+    for _ in range(3):
+      assert _pick(first, kw, v) == "small" and first.state == sf.READY
+    assert "handover" not in catch.phases()
+    return
   assert _pick(first, kw, v) is child and first.state == sf.BIG
   _first_big(first)
-  assert catch.last("pre_run")["handover_reason"] == reason and catch.last("handover")["reason"] == reason
+  assert catch.last("pre_run")["handover_reason"] is None and catch.last("handover")["reason"] == reason
 
 
 def test_7_started_then_the_rule_waits_the_hand_over_waits_too(catch):
@@ -706,7 +721,7 @@ def test_real_child_behind_the_frame_loop_at_the_frame_core_then_the_hand_over(c
   assert _pick(first) == "small" and first._behind_started
   _round(first)
   pre = catch.last("pre_run")
-  assert pre["ok"] is True and pre["at"] == "behind" and pre["stop"] is None and len(pre["child_ms"]) == 5
+  assert pre["ok"] is True and pre["at"] == "ahead" and pre["stop"] is None and len(pre["child_ms"]) == 5  # kova_egpu3ga_1224: 'ahead'
   assert pre["where"]["cores"] == [real_env.run] and pre["where"]["policy"] == os.SCHED_OTHER  # placed before its probes
   assert set(pre["alone_by"]) <= {"rq", "loop"} and all(c is not None and c >= 0 for c in pre["cpu_ms"])
   assert real_env.noted[n0:] == [("PLACE", BEHIND)] + [("PROBE", BEHIND)] * 5 + [("RESET", BEHIND)]

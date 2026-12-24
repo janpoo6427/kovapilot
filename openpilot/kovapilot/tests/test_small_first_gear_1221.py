@@ -129,7 +129,9 @@ PICK_TABLE = [  # (case, gear, sm, vEgo, hand over now (its reason) or the waits
   ("P standing", P, {"standstill": True}, "not_engaged"),
   ("P at 0.02 m/s (12/21 05:54:57.5)", P, {"v": 0.02, "standstill": True}, ["rolling"]),  # kova_revgear2_1221: the last of a stop
   ("D driving, nothing engaged", D, {"v": 20.}, "not_engaged"),
-  ("D the driver steers", D, {"v": 20., "steering": True, "lat": True}, ["steering"]),
+  # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.MOVING_PRESS_HANDOVER - the pin moved on purpose): engaged and
+  # moving the driver's force is the hand-over now
+  ("D the driver steers", D, {"v": 20., "steering": True, "lat": True}, "steering"),
   ("D engaged, driving", D, {"v": 20., **ENGAGED}, ["driving"]),
   ("D engaged, full standstill", D, {"standstill": True, **ENGAGED}, "standstill"),
   ("unknown backing, nothing engaged", "unknown", {"v": 0.79}, "not_engaged"),
@@ -211,11 +213,15 @@ def test_b_the_same_drive_as_before_frame_by_frame():
     tsm._small_frame(first)
     for i, kw in enumerate(seq[:-1] * 3):
       clock.t = 100. + i * 1.5
-      assert first.pick(small, _sm(gear, fake=fake, **kw), tsm.DH, kw.get("v", 0.)) is small
-    clock.t += 1.5
-    assert first.pick(small, _sm(gear, fake=fake, **seq[-1]), tsm.DH, 0.) is big
+      got = first.pick(small, _sm(gear, fake=fake, **kw), tsm.DH, kw.get("v", 0.))
+      # kova_egpu3ga_1224 (janpoo 12/24 08:25:40·08:31:58 '3.가', small_first.MOVING_PRESS_HANDOVER - the pin moved on purpose): the
+      # driver steering engaged at 20 m/s (the second frame) is the hand-over now ('steering') - the standing frame no longer comes
+      if i == 1:
+        assert got is big
+        break
+      assert got is small
     runs[(gear, fake)] = ([f["waits"] for p, f in lines if p == "deferred"], first.handover["reason"], first.handover["waited_s"])
-  assert runs[(D, False)] == ([["driving"]] + [["steering"], ["driving"]] * 3, "standstill", 13.5)
+  assert runs[(D, False)] == ([["driving"]], "steering", 1.5)
   assert all(run == runs[(D, False)] for run in runs.values()), runs
 
 
