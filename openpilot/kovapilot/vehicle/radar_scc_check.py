@@ -19,18 +19,27 @@ the interface turns on the camera SCC path and offers openpilot longitudinal (th
 never changes anything in the drive it runs in. A decision is logged (cloudlog radar_scc_check).
 
 KOVA kova_seltos_engage_1220 (janpoo 2026-12-20 14:25 A, 14:41 A): the Kia Seltos too (opendbc radar_scc_moved.py
-BOUND_CARS), at every CAN start of it. Its record also keeps the VIN it was measured on (a change of VIN is a change), and
-card passes it to get_car as it is, moved or stock (RadarSccKept): get_car keeps it only at a start of that car with that
-VIN, and the Seltos rests openpilot longitudinal until it has one (no accel commands, no radar disable). The 12/07 cars'
-records and what card passes for them are as before.
-KOVA kova_seltos_engage_1220: 셀토스도 CAN 시동마다 확인, 기록에 잰 차 VIN 도 둠. card 는 그 기록을 그대로 넘기고 get_car 가 그 차·
-그 VIN 시동에만 씀, 그 전엔 셀토스 콤마 종방향 쉼(가감속·레이더 끄기 0). 12/07 차 기록·넘기는 값은 그대로.
+BOUND_CARS), at every CAN start of it. Its record also keeps the vehicle it was measured on (kova_seltosfw_1224: that start's
+ECU answer table, a change of it is a change), and card passes it to get_car as it is, moved or stock (RadarSccKept): get_car
+keeps it only at a start of that car with the same ECU answers, and the Seltos rests openpilot longitudinal until it has one
+(no accel commands, no radar disable). The 12/07 cars' records and what card passes for them are as before.
+(12/20 the vehicle was the VIN; kova_seltosfw_1224 replaced it.)
+KOVA kova_seltos_engage_1220: 셀토스도 CAN 시동마다 확인, 기록에 잰 차 = 그 시동 ECU 답 묶음도 둠. card 는 그 기록을 그대로 넘기고 get_car 가
+같은 차종·같은 묶음 시동에만 씀, 그 전엔 셀토스 콤마 종방향 쉼(가감속·레이더 끄기 0). 12/07 차 기록·넘기는 값은 그대로.
 
 KOVA kova_seltos_buscache_1220 (janpoo 2026-12-20 17:22, 17:54 '확인되면 저장하고 다음 시동때도 써서 오류없이 시동되게'): the record card
 passes also tells get_car whether its own decision window was a clean bus 2 pattern (RadarSccKept.rx_clean,
-clean_moved_window); with that a moved record of the Seltos goes on as the receive path only at a start whose VIN does not show
-the vehicle (opendbc radar_scc_moved.py SccRxHint). The check itself, what it writes and when, is as before.
-KOVA kova_seltos_buscache_1220: 기록의 2초 창이 깨끗한 버스 2 꼴이면 그 표시도 넘김(VIN 모를 때 수신 경로만). 확인·저장은 그대로.
+clean_moved_window); with that a moved record of the Seltos goes on as the receive path only at a start it is not of
+(opendbc radar_scc_moved.py SccRxHint). The check itself, what it writes and when, is as before.
+KOVA kova_seltos_buscache_1220: 기록의 2초 창이 깨끗한 버스 2 꼴이면 그 표시도 넘김(그 차량 시동이 아니면 수신 경로만). 확인·저장은 그대로.
+
+KOVA kova_seltosfw_1224 (janpoo 2026-12-24 20:48:22 'C안으로해', 20:26:18 'VIN 앞으로도 쓰지마'): a Seltos record keeps
+this start's ECU answer table (opendbc radar_scc_moved.car_fw_table of CarParams.carFw: fw = its sha256, fwCount = its entry
+count) instead of the VIN ('vin' is not written). A change = moved or the car changed, or this start's table is known and differs
+from the kept one; with no ECU answers at this start the kept table stays (not overwritten with unknown). An old record (a VIN,
+no table) is a table unknown: the first check that decides writes it. card passes it as before (RadarSccKept with the table).
+KOVA kova_seltosfw_1224: 셀토스 기록 = VIN 대신 이 시동 ECU 답 표(fw = sha256, fwCount = 항목 수), 'vin' 안 씀. 바뀜 = 개조·차종 바뀜 또는
+(이 시동 표를 알고) 저장 표와 다름. 이 시동 표 모름이면 저장 표 그대로. 옛 기록(VIN 만) = 표 모름 → 첫 확인이 씀.
 
 KOVA: 레이더 개조 확인. 판다가 차 모드로 바뀐 뒤 10초 동안 버스 0·2에서 받은 SCC11·SCC12·FCA11 장 수(판다가 넘긴 사본 128·130 뺌)를
 세어, 마지막 2초가 '버스 2만'(FCA11도)이면 개조됨, '버스 0만'이면 개조 안 됨, 그 밖은 그대로 둠. 바뀔 때만 저장하고 다음 시동에
@@ -40,6 +49,7 @@ from collections import deque
 
 from opendbc.car.hyundai.radar_scc_moved import FCA11_ADDR, SCC11_ADDR, SCC12_ADDR, radar_scc_check_candidate
 from opendbc.car.hyundai.radar_scc_moved import BOUND_CARS, RadarSccKept  # KOVA kova_seltos_engage_1220
+from opendbc.car.hyundai.radar_scc_moved import FwTable, car_fw_table  # KOVA kova_seltosfw_1224
 from openpilot.common.swaglog import cloudlog
 
 PARAM = "KovaRadarSccCheck"
@@ -70,14 +80,26 @@ def read_saved(params) -> dict | None:
 
 def read_radar_scc_moved(params) -> bool | RadarSccKept:
   """For card before get_car: the radar was found on bus 2 at an earlier start. KOVA kova_seltos_engage_1220: a bound car's
-  record (the Seltos) goes as it is, moved or stock, with the car and the VIN it was measured on; get_car keeps it only at a
-  start of that vehicle. KOVA: 셀토스 기록은 차종·VIN 과 함께 그대로 넘김(get_car 가 그 차 시동에만 씀).
-  KOVA kova_seltos_buscache_1220: with rx_clean (clean_moved_window) for the receive path of a start whose VIN is unknown."""
+  record (the Seltos) goes as it is, moved or stock, with the car and the vehicle it was measured on; get_car keeps it only at
+  a start of that vehicle. KOVA kova_seltosfw_1224: the vehicle = the kept ECU answer table (saved_fw), not the VIN.
+  KOVA: 셀토스 기록은 차종·ECU 답 표와 함께 그대로 넘김(get_car 가 같은 묶음 시동에만 씀).
+  KOVA kova_seltos_buscache_1220: with rx_clean (clean_moved_window) for the receive path of a start it is not of."""
   saved = read_saved(params)
   if saved is not None and isinstance(saved.get("car"), str) and saved["car"] in BOUND_CARS:
-    vin = saved.get("vin")
-    return RadarSccKept(saved["car"], vin if isinstance(vin, str) else "", saved["moved"], rx_clean=clean_moved_window(saved))
+    return RadarSccKept(saved["car"], saved_fw(saved), saved["moved"], rx_clean=clean_moved_window(saved))
   return bool(saved is not None and saved["moved"])
+
+
+def saved_fw(saved) -> FwTable | None:
+  """KOVA kova_seltosfw_1224: the ECU answer table a record kept (fw: a sha256 hex, fwCount: a positive count), else None (an old
+  record with a VIN only, none, a malformed one: unknown). KOVA: 기록의 표(fw·fwCount), 없거나 깨졌으면 모름."""
+  fw = saved.get("fw") if isinstance(saved, dict) else None
+  count = saved.get("fwCount") if isinstance(saved, dict) else None
+  if not (isinstance(fw, str) and len(fw) == 64 and all(c in "0123456789abcdef" for c in fw)):
+    return None
+  if not (isinstance(count, int) and not isinstance(count, bool) and count > 0):
+    return None
+  return FwTable(fw, count)
 
 
 def clean_moved_window(saved) -> bool:
@@ -195,11 +217,20 @@ class RadarSccCheck:
       moved = result == "moved"
       record = {"version": VERSION, "car": str(self.CP.carFingerprint), "moved": moved, "hz": rates}
       changed = self.saved is None or self.saved["moved"] != moved or self.saved.get("car") != record["car"]
-      # KOVA kova_seltos_engage_1220: a bound car's record keeps the VIN it was measured on; another VIN is a change.
-      # KOVA: 셀토스 기록엔 잰 차 VIN 도, VIN 이 다르면 바뀜.
+      # KOVA kova_seltosfw_1224 (janpoo 12/24 20:48:22 'C안으로해', 20:26:18 'VIN 앞으로도 쓰지마'): a bound car's record keeps
+      # this start's ECU answer table (no VIN); a known table that differs from the kept one is a change, an unknown one keeps
+      # the kept table (12/20 kova_seltos_engage_1220: the VIN).
+      # KOVA: 셀토스 기록엔 잰 차 = 이 시동 ECU 답 표(VIN 안 씀), 다르면 바뀜, 모르면 저장 표 그대로.
       if record["car"] in BOUND_CARS:
-        record["vin"] = str(self.CP.carVin)
-        changed = changed or self.saved.get("vin") != record["vin"]
+        fw = car_fw_table(self.CP.carFw)
+        kept = saved_fw(self.saved)
+        if fw is None:
+          fw = kept
+        else:
+          changed = changed or kept != fw
+        if fw is not None:
+          record["fw"] = fw.sha256
+          record["fwCount"] = fw.count
       if changed:
         self.params.put(PARAM, record)
         self.writes += 1

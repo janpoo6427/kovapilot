@@ -92,9 +92,11 @@ def test_judgement_table_on_every_seltos_path(sources, result, path):
     assert R.SPAN_NS < t <= R.SPAN_NS + 20_000_000
     assert len(params.puts) == 1
     key, record = params.puts[0]
-    assert key == R.PARAM and record["version"] == R.VERSION and record["car"] == SELTOS and record["vin"] == VIN_A
+    # KOVA kova_seltosfw_1224 (janpoo 12/24 20:48:22 'C안으로해', 20:26:18 'VIN 앞으로도 쓰지마'): no VIN in the record; this start had
+    # no ECU answers (carFw []), so no table either. was: record["vin"] == VIN_A, RadarSccKept(SELTOS, VIN_A, ...)
+    assert key == R.PARAM and record["version"] == R.VERSION and record["car"] == SELTOS and "vin" not in record and "fw" not in record
     assert record["moved"] == (result == "moved")
-    assert R.read_radar_scc_moved(params) == RadarSccKept(SELTOS, VIN_A, result == "moved")
+    assert R.read_radar_scc_moved(params) == RadarSccKept(SELTOS, None, result == "moved")
 
 
 def test_counts_only_after_panda_took_the_car_safety_mode_on_the_seltos():
@@ -107,8 +109,9 @@ def test_counts_only_after_panda_took_the_car_safety_mode_on_the_seltos():
   ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": True, "hz": {}}, VIN_A, "moved", 0),
   ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": False, "hz": {}}, VIN_A, "stock", 0),
   ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": False, "hz": {}}, VIN_A, "moved", 1),
-  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": True, "hz": {}}, VIN_B, "moved", 1),  # another vehicle
-  ({"version": 1, "car": SELTOS, "moved": True, "hz": {}}, VIN_A, "moved", 1),  # no VIN kept
+  # KOVA kova_seltosfw_1224: the VIN is no change now (and these starts have no ECU answers: the kept table stays). was: 1, 1
+  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": True, "hz": {}}, VIN_B, "moved", 0),  # another VIN
+  ({"version": 1, "car": SELTOS, "moved": True, "hz": {}}, VIN_A, "moved", 0),  # no VIN kept
   ({"version": 1, "car": "KIA_SORENTO", "moved": True, "hz": {}}, VIN_A, "moved", 1),  # another car
   (None, VIN_A, "stock", 1),
 ])
@@ -117,14 +120,16 @@ def test_kept_once_per_change_with_the_vin(saved, vin, result, writes):
   check = R.RadarSccCheck(seltos_cp(vin), params)
   run(check, packets(0.0, 5.0, MOVED if result == "moved" else STOCK))
   assert check.result == result and len(params.puts) == writes
-  assert R.read_radar_scc_moved(params) == RadarSccKept(SELTOS, vin, result == "moved")
+  # KOVA kova_seltosfw_1224: the record has no VIN and no table here (no ECU answers). was: RadarSccKept(SELTOS, vin, ...)
+  assert R.read_radar_scc_moved(params) == RadarSccKept(SELTOS, None, result == "moved")
 
 
+# KOVA kova_seltosfw_1224: card passes the kept table (none in these records), not the VIN. was: VIN_A, VIN_A, "", ""
 @pytest.mark.parametrize("saved,value", [
-  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": True}, RadarSccKept(SELTOS, VIN_A, True)),
-  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": False}, RadarSccKept(SELTOS, VIN_A, False)),
-  ({"version": 1, "car": SELTOS, "moved": True}, RadarSccKept(SELTOS, "", True)),
-  ({"version": 1, "car": SELTOS, "vin": 7, "moved": True}, RadarSccKept(SELTOS, "", True)),
+  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": True}, RadarSccKept(SELTOS, None, True)),
+  ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": False}, RadarSccKept(SELTOS, None, False)),
+  ({"version": 1, "car": SELTOS, "moved": True}, RadarSccKept(SELTOS, None, True)),
+  ({"version": 1, "car": SELTOS, "vin": 7, "moved": True}, RadarSccKept(SELTOS, None, True)),
   ({"version": 1, "car": SELTOS, "vin": VIN_A, "moved": "yes"}, False),
   ({"version": 2, "car": SELTOS, "vin": VIN_A, "moved": True}, False),
   ({"version": 1, "car": ["KIA_SELTOS"], "moved": True}, True),  # not a car name: read as the 12/07 records were
@@ -182,22 +187,25 @@ def test_first_start_rests_the_next_start_takes_the_decided_path(device, monkeyp
   assert param(c.CP) == 0 and not c.CP.flags & HyundaiFlags.CAMERA_SCC and radar_disables(c.CP) == 0
   check = feed(c, SOURCES[wiring])
   assert check.result == wiring and check.writes == 1 and c.radar_scc_check is None
-  # next start of the same vehicle: the decided path
+  # next start of the same vehicle. KOVA kova_seltosfw_1224 (janpoo 12/24 20:48:22 'C안으로해'): these starts have no ECU
+  # answers (carFw []), so no table binds the record: it rests (the moved one with the receive hint, its window was clean).
+  # was: RadarSccKept(SELTOS, VIN_A, ...), long == alpha_long, param | LONG, the radar disabled on stock with the setting
   c, kw = start(monkeypatch, device, VIN_A, alpha_long)
-  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, VIN_A, wiring == "moved")}
-  assert c.CP.openpilotLongitudinalControl == alpha_long and c.CP.pcmCruise == (not alpha_long)
+  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, wiring == "moved")}
+  assert not c.CP.openpilotLongitudinalControl and c.CP.pcmCruise
   assert bool(c.CP.flags & HyundaiFlags.CAMERA_SCC) == (wiring == "moved")
-  assert param(c.CP) == (CAM if wiring == "moved" else 0) | (LONG if alpha_long else 0)
-  assert radar_disables(c.CP) == (1 if wiring == "stock" and alpha_long else 0)  # never on the moved path
+  assert param(c.CP) == (CAM if wiring == "moved" else 0)
+  assert radar_disables(c.CP) == 0  # never on the moved path
   assert c.radar_scc_check is not None  # checked again (a wiring change turns it at the next start)
   check = feed(c, SOURCES[wiring])
   assert check.result == wiring and check.writes == 0
-  # another vehicle with the same record: rests again, and its own check writes its own record
+  # another vehicle with the same record: rests again. KOVA kova_seltosfw_1224: the VIN is no change (was: param 0, writes 1,
+  # RadarSccKept(SELTOS, VIN_B, ...))
   c, kw = start(monkeypatch, device, VIN_B, alpha_long)
-  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, VIN_A, wiring == "moved")}
-  assert not c.CP.openpilotLongitudinalControl and param(c.CP) == 0 and radar_disables(c.CP) == 0
+  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, wiring == "moved")}
+  assert not c.CP.openpilotLongitudinalControl and param(c.CP) == (CAM if wiring == "moved" else 0) and radar_disables(c.CP) == 0
   check = feed(c, SOURCES[wiring])
-  assert check.writes == 1 and R.read_radar_scc_moved(c.params) == RadarSccKept(SELTOS, VIN_B, wiring == "moved")
+  assert check.writes == 0 and R.read_radar_scc_moved(c.params) == RadarSccKept(SELTOS, None, wiring == "moved")
 
 
 def test_stock_with_openpilot_longitudinal_keeps_its_record_while_comma_has_the_radar_off(device, monkeypatch):
@@ -205,8 +213,9 @@ def test_stock_with_openpilot_longitudinal_keeps_its_record_while_comma_has_the_
   device.put(R.PARAM, {"version": 1, "car": SELTOS, "vin": VIN_A, "moved": False, "hz": {}}, block=True)
   for _ in range(2):
     c, kw = start(monkeypatch, device, VIN_A, True)
-    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, VIN_A, False)}
-    assert c.CP.openpilotLongitudinalControl and param(c.CP) == LONG and radar_disables(c.CP) == 1
+    # KOVA kova_seltosfw_1224: no table in the record and none at these starts: rests. was: VIN_A, long, LONG, radar disabled
+    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, False)}
+    assert not c.CP.openpilotLongitudinalControl and param(c.CP) == 0 and radar_disables(c.CP) == 0
     check = feed(c, {}, seconds=12.0)
     assert check.result == "unchanged" and check.writes == 0
 
@@ -221,7 +230,8 @@ def test_another_cars_record_or_an_unknown_vin_is_no_check_of_this_seltos(device
   for vin in (VIN_UNKNOWN, ""):
     device.put(R.PARAM, {"version": 1, "car": SELTOS, "vin": vin, "moved": True, "hz": {}}, block=True)
     c, kw = start(monkeypatch, device, vin, alpha_long)
-    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, vin, True)}
+    # KOVA kova_seltosfw_1224: card passes the kept table (none), not the VIN. was: RadarSccKept(SELTOS, vin, True)
+    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, True)}
     assert not c.CP.openpilotLongitudinalControl and not c.CP.flags & HyundaiFlags.CAMERA_SCC and param(c.CP) == 0
 
 

@@ -61,7 +61,8 @@ def test_clean_moved_window(saved, clean):
 
 def test_read_what_card_passes_with_rx_clean():
   value = R.read_radar_scc_moved(FakeParams(RECORD_1220))
-  assert value == RadarSccKept(SELTOS, VIN_UNKNOWN, True) and value.rx_clean
+  # KOVA kova_seltosfw_1224: the kept table (none in this record), not the VIN. was: RadarSccKept(SELTOS, VIN_UNKNOWN, True)
+  assert value == RadarSccKept(SELTOS, None, True) and value.rx_clean
   for saved in ({**RECORD_1220, "hz": {}}, {**RECORD_1220, "moved": False}, rec(scc11=[0.5, 50.0])):
     value = R.read_radar_scc_moved(FakeParams(saved))
     assert isinstance(value, RadarSccKept) and not value.rx_clean
@@ -80,11 +81,13 @@ def test_unknown_vin_first_start_decides_the_next_start_reads_bus_2(device, monk
   assert param(c.CP) == 0 and not c.CP.flags & HyundaiFlags.CAMERA_SCC and not c.CP.openpilotLongitudinalControl
   check = feed(c, MOVED)
   assert check.result == "moved" and check.writes == 1 and c.radar_scc_check is None
-  assert R.read_saved(c.params) == {**RECORD_1220, "hz": CLEAN_HZ}
+  # KOVA kova_seltosfw_1224: no "vin" in the record (and no ECU answers at these starts: no table). was: {**RECORD_1220, "hz": CLEAN_HZ}
+  assert R.read_saved(c.params) == {**{k: v for k, v in RECORD_1220.items() if k != "vin"}, "hz": CLEAN_HZ}
   # next start, the VIN still unknown: the receive path only
   for _ in range(2):
     c, kw = start(monkeypatch, device, VIN_UNKNOWN, alpha_long)
-    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, VIN_UNKNOWN, True)} and kw["kova_radar_scc_moved"].rx_clean
+    # KOVA kova_seltosfw_1224: was RadarSccKept(SELTOS, VIN_UNKNOWN, True)
+    assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, True)} and kw["kova_radar_scc_moved"].rx_clean
     assert c.CP.flags & HyundaiFlags.CAMERA_SCC and param(c.CP) == CAM
     assert not c.CP.openpilotLongitudinalControl and c.CP.pcmCruise and c.CP.alphaLongitudinalAvailable
     assert radar_disables(c.CP) == 0
@@ -98,7 +101,8 @@ def test_a_wrong_record_shows_and_is_rewritten_at_that_start(device, monkeypatch
   assert param(c.CP) == CAM and not c.CP.openpilotLongitudinalControl  # the hint is taken (no LONG)
   check = feed(c, STOCK)  # but the radar is on bus 0 (another car, a reinstall)
   assert check.result == "stock" and check.writes == 1 and c.radar_scc_check is None
-  assert R.read_radar_scc_moved(c.params) == RadarSccKept(SELTOS, VIN_UNKNOWN, False)
+  # KOVA kova_seltosfw_1224: was RadarSccKept(SELTOS, VIN_UNKNOWN, False)
+  assert R.read_radar_scc_moved(c.params) == RadarSccKept(SELTOS, None, False)
   c, kw = start(monkeypatch, device, VIN_UNKNOWN, True)
   assert not kw["kova_radar_scc_moved"].rx_clean
   assert param(c.CP) == 0 and not c.CP.flags & HyundaiFlags.CAMERA_SCC and not c.CP.openpilotLongitudinalControl
@@ -118,13 +122,16 @@ def test_vins(device, monkeypatch):
   device.put(R.PARAM, RECORD_1220, block=True)
   c, _ = start(monkeypatch, device, VIN_A, True)
   assert param(c.CP) == CAM and not c.CP.openpilotLongitudinalControl
-  assert feed(c, MOVED).writes == 1
+  # KOVA kova_seltosfw_1224 (janpoo 12/24 20:48:22 'C안으로해'): a VIN read now is no change and these starts have no ECU answers
+  # (no table): no write, the next starts keep the receive path only, another VIN too. was: writes 1, RadarSccKept(SELTOS,
+  # VIN_A, True) with long and CAM|LONG, VIN_B param 0 without CAMERA_SCC
+  assert feed(c, MOVED).writes == 0
   c, kw = start(monkeypatch, device, VIN_A, True)
-  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, VIN_A, True)}
-  assert c.CP.openpilotLongitudinalControl and param(c.CP) == CAM | LONG  # this vehicle's moved path, as before
-  # another known VIN: another vehicle, bus 0 and rest as before
+  assert kw == {"kova_radar_scc_moved": RadarSccKept(SELTOS, None, True)}
+  assert not c.CP.openpilotLongitudinalControl and param(c.CP) == CAM and not param(c.CP) & LONG
+  # another known VIN: the same receive path
   c, _ = start(monkeypatch, device, VIN_B, True)
-  assert param(c.CP) == 0 and not c.CP.flags & HyundaiFlags.CAMERA_SCC and not c.CP.openpilotLongitudinalControl
+  assert param(c.CP) == CAM and c.CP.flags & HyundaiFlags.CAMERA_SCC and not c.CP.openpilotLongitudinalControl
   # this VIN's record at a start whose VIN read failed: the receive path only
   device.put(R.PARAM, {**RECORD_1220, "vin": VIN_A}, block=True)
   c, _ = start(monkeypatch, device, VIN_UNKNOWN, True)
