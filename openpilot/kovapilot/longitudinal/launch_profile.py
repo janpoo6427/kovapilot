@@ -137,6 +137,17 @@ KOVA: (kova_jamfix_1223, 장푸님 12/23 20:17:07 '1. B') (가) 따라 출발(2)
 SCC 이어 봄)는 3 m 그대로 — 느리거나 멀거나 옆에 있는 앞차는 전처럼 3 m · (나) 따라 출발 중 서 있을 때 '서라 꺼짐 확인'
 0.5초 → 0(켜진 장에 놓음, 오름은 확인 뒤와 같은 값에서) — 다른 출발·정차·붙잡기는 0.5초 그대로. ② 다가간 정차는 앞차를 우리가 선 자리에서
 재 거리(레이더 거리 + 우리가 간 거리)로 이어 봄(다가가는 동안 앞차가 떠나도 따라 출발·알림이 맡음).
+The rolling lead in a jam (kova_boostgo_1224, janpoo 2026-12-24 09:39:09 message 1585456767293464701 '정차 재출발에 정체 구간에 재출발을
+안하는데??', 10:42:33 message 1585472719569424448 '2. A'): following's former evidence (lead_go_follow_departure) also counts a lead that
+never stood - lead_restart.LeadDeparture rolling_baseline: from its distance in the frame we stood, LEAD_GO_FOLLOW_DEPARTURE_M (1.5 m)
+beyond at LEAD_GO_DEPARTURE_MPS (1.0 m/s) for 0.25 s; a stand of the lead later (0.5 s) takes over with its own baseline, a new number
+or a lost lead starts over (no new baseline in that stop). Every other door as it was (standing, the model saying stop, its path 10 s
+ahead over 3 m/s for 0.2 s, 20 m, 1.0 m aside, a car coming in, once per stop), the alert only, the launch wait, the same number's
+evidence and the creep as they were. The reason (kova_accelpulse_1224 RESULT 5b, drive 0000085a 09:36:27 / 09:36:57 / 09:37:40): the lead
+rolled on at 0.36-1.4 m/s and never stood 0.5 s, so no evidence started and the driver pressed the accelerator 5.0-5.3 s on.
+KOVA: (kova_boostgo_1224, 장푸님 12/24 10:42:33 '2. A') 앞차가 안 서고 구르는 정체 — 따라 출발 옛 증거만 '우리가 선 때 그 번호 앞차 거리
++ 1.5 m·1.0 m/s·0.25초'도 셈(앞차가 나중에 0.5초 서면 그 자리 기준, 번호 바뀜·앞차 잃음 = 처음부터). 서 있고·모델 서라·모델 10초 뒤
+3 m/s 0.2초·20 m·옆 1.0 m·끼어드는 차·정차마다 한 번 문과 알림만·출발 기다림·같은 번호 증거·슬금 다가감은 그대로.
 
 Standing release confirm (kova_standrelease_1208, janpoo 2026-12-08 10:43:14 decision 1 A, 11:17:09 approved): standing and
 allowed, the stop that comes in (the planner's; while following the lead off the other candidates') must stay off for the
@@ -358,7 +369,9 @@ class LaunchProfile:
     self.lead_go_same_departure = SameLeadDeparture(LEAD_GO_DEPARTURE_M, LEAD_GO_ALERT_DEPARTURE_MPS)
     # KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '1. B' (가)): following's former evidence at LEAD_GO_FOLLOW_DEPARTURE_M (1.5 m); the
     # alert only keeps lead_go_departure (3 m). KOVA: 따라 출발의 옛 증거는 1.5 m(알림만은 위 3 m 그대로)
-    self.lead_go_follow_departure = LeadDeparture(LEAD_GO_FOLLOW_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS)
+    # KOVA kova_boostgo_1224 (janpoo 12/24 10:42:33 '2. A'): and a lead that never stood, from where it was when we stood (rolling_baseline,
+    # this evidence only). KOVA: 구르는 앞차도 우리가 선 때 거리에서(이 증거만)
+    self.lead_go_follow_departure = LeadDeparture(LEAD_GO_FOLLOW_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS, rolling_baseline=True)
     self.lead_go_alerted = self.lead_go_went = False
     # KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'): the go cap, on only where LaunchRuntime turns it on (Hyundai / Kia
     # CAN-FD with openpilot longitudinal). KOVA: 출발 묶음(+0.3) — LaunchRuntime 이 현대·기아 CAN-FD 에서만 켬, 끔이면 지금 그대로.

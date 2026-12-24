@@ -30,6 +30,13 @@ LEAD_GO_ALERT_DEPARTURE_MPS = 0.5
 LEAD_GO_ALERT_MAX_DISTANCE_M = 30.0
 LEAD_GO_ALERT_MAX_LATERAL_M = 1.8
 LEAD_GO_ALERT_SAME_LEAD_M = 0.5
+# KOVA kova_boostgo_1224 (janpoo 12/24 09:39:09 '정차 재출발에 정체 구간에 재출발을 안하는데??', 10:42:33 '2. A'): following the lead off
+# (launch_profile lead_go_follow_departure) also counts a lead that never stood: rolling_baseline - from its distance in the frame we
+# first stood (the first observation, before it is armed), LEAD_GO_FOLLOW_DEPARTURE_M beyond at LEAD_GO_DEPARTURE_MPS or more for
+# DEPARTURE_CONFIRM_NS. The reason (kova_accelpulse_1224 RESULT 5b, drive 0000085a 09:36:27 / 09:36:57 / 09:37:40): in a jam the lead
+# rolled on at 0.36-1.4 m/s and never stood 0.5 s, so the evidence never started and the driver pressed the accelerator 5.0-5.3 s on.
+# KOVA: 앞차가 안 서고 구르는 정체 — 따라 출발 증거만 '우리가 선 때 거리 + 1.5 m·1.0 m/s·0.25초'(번호 바뀜·앞차 잃음 = 처음부터,
+# 앞차가 나중에 0.5초 서면 그 자리 기준이 이김, armed 는 안 켬). 알림만·출발 기다림·같은 번호 증거는 그대로(인자 기본 거짓).
 
 
 
@@ -49,11 +56,17 @@ class LeadDeparture:
   The distance and speed are arguments (kova_leadgo_1207): MIN_DEPARTURE_M and MIN_DEPARTURE_MPS unless given, so the former
   use is as it was; following the lead off takes LEAD_GO_DEPARTURE_M and LEAD_GO_DEPARTURE_MPS.
   follow_farther (kova_drive10_1216, the 'lead departed' alert only): a new track number at most LEAD_GO_ALERT_SAME_LEAD_M nearer than
-  the last one seen (the radar renumbers the same car as it pulls away) keeps the evidence; False (every other use): from the start."""
-  def __init__(self, min_departure_m: float = MIN_DEPARTURE_M, min_departure_mps: float = MIN_DEPARTURE_MPS, follow_farther: bool = False):
+  the last one seen (the radar renumbers the same car as it pulls away) keeps the evidence; False (every other use): from the start.
+  rolling_baseline (kova_boostgo_1224, following the lead off only): before it is armed, the lead's distance in the first observation
+  standing (the frame we stood) is a baseline too - the same departure from there (a lead that rolls on and never stands); a new number
+  or a lost lead clears it (no new one in that stop), a stand of STABLE_STOP_NS takes over with its own baseline; `armed` stays the
+  stand's alone. False (every other use): as before."""
+  def __init__(self, min_departure_m: float = MIN_DEPARTURE_M, min_departure_mps: float = MIN_DEPARTURE_MPS, follow_farther: bool = False,
+               rolling_baseline: bool = False):
     self.min_departure_m = min_departure_m
     self.min_departure_mps = min_departure_mps
     self.follow_farther = follow_farther
+    self.rolling_baseline = rolling_baseline  # KOVA kova_boostgo_1224
     self.reset()
 
   def reset(self) -> None:
@@ -62,20 +75,29 @@ class LeadDeparture:
     self.moving_since: int | None = None
     self.baseline_distance: float | None = None
     self.armed = False
+    self.rolling_distance: float | None = None  # KOVA kova_boostgo_1224: the lead's distance in the frame we stood
+    self.stood = False  # KOVA kova_boostgo_1224: the first observation standing went by
 
   def observe(self, lead: LeadObservation | None, standing: bool) -> None:
+    first_stand = self.rolling_baseline and standing and not self.stood  # KOVA kova_boostgo_1224: the frame we stood
+    if standing:
+      self.stood = True
     if lead is None:
       self.track = None
       self.stopped_since = self.moving_since = self.baseline_distance = None
+      self.rolling_distance = None  # KOVA kova_boostgo_1224: a lost lead, from the start
       return
     if self.track is None or lead.track_id != self.track.track_id:
       # KOVA kova_drive10_1216: with follow_farther a new number at or beyond the last one is the same lead (its evidence goes on)
       if not (self.follow_farther and self.track is not None and lead.distance_m >= self.track.distance_m - LEAD_GO_ALERT_SAME_LEAD_M):
         self.stopped_since = self.moving_since = None
         self.baseline_distance = None
+        self.rolling_distance = None  # KOVA kova_boostgo_1224: a new number, from the start
     elif lead.sample_ns <= self.track.sample_ns:
       return
     self.track = lead
+    if first_stand and not self.armed:
+      self.rolling_distance = lead.distance_m  # KOVA kova_boostgo_1224: where the lead was when we stood
     if standing and abs(lead.speed_mps) <= MAX_STOPPED_LEAD_SPEED_MPS:
       if self.stopped_since is None:
         self.stopped_since = lead.sample_ns
@@ -85,7 +107,9 @@ class LeadDeparture:
       self.moving_since = None
     else:
       self.stopped_since = None
-      if (self.baseline_distance is not None and lead.distance_m - self.baseline_distance >= self.min_departure_m and
+      # KOVA kova_boostgo_1224: the stand's baseline first, else (rolling_baseline) where the lead was when we stood
+      baseline = self.baseline_distance if self.baseline_distance is not None else self.rolling_distance
+      if (baseline is not None and lead.distance_m - baseline >= self.min_departure_m and
           lead.speed_mps >= self.min_departure_mps):
         if self.moving_since is None:
           self.moving_since = lead.sample_ns
