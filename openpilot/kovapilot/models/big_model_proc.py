@@ -55,7 +55,7 @@ kova_egpu3ga_1224 (janpoo 12/24 08:25:40 '3.가 까지 적용', 08:31:58 'carrot
 of pre-runs may come again (a passed one expired, a slow one tried again) - kova_place and kova_go_back each once per round now (a place
 after a move back sends PLACE again); the first frame of a hand-over while moving waits kova_first_wait_s (small_first.MOVING_FIRST_WAIT_S,
 not FIRST_FRAME_WAIT_S) and, late or failed, calls kova_quiet (small_first's quiet way back) instead of raising - no output that frame.
-KOVA: 판을 다시 돌릴 수 있게 kova_place·kova_go_back 을 판마다 한 번 · 움직이며 넘긴 첫 장은 0.1초 상한, 늦거나 실패면 조용한 되돌림(그 장 출력 없음).
+KOVA: 판을 다시 돌릴 수 있게 kova_place·kova_go_back 을 판마다 한 번 · 움직이며 넘긴 첫 장은 0.08초 상한, 늦거나 실패면 조용한 되돌림(그 장 출력 없음).
 """
 import importlib
 import json

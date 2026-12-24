@@ -153,7 +153,7 @@ frame the rule allows within it hands over at that frame; unused it expires and 
 disturbed round failed alone - the next ROUND_DELAYS_S later (carrot's DELAYS), ROUNDS of them the small model this start; an error,
 NaN, no answer or the clearing failing: the small model this start at once. Each round its own thread: the first the watcher's, the
 next ones made by the frame loop, each first dropping to the watcher's scheduling (carrot's background_scheduling). (3) QUIET_FIRST -
-the first frame of a hand-over while moving: its answer at most MOVING_FIRST_WAIT_S (FRAME_WAIT_S, not the 0.5 s of a standstill); late
+the first frame of a hand-over while moving: its answer at most MOVING_FIRST_WAIT_S (0.080 s, under FRAME_WAIT_S; not the 0.5 s of a standstill); late
 or failed, the quiet way back (the big model
 never drove, the stock 'Big Model Failed' soft disable not for that): that frame no output, the small model from the next, ChestnutActive
 never on (it goes on at the first good big frame), the child back then ended, the small model this start, one line (big_failed:
@@ -272,14 +272,14 @@ PRE_RUN_AHEAD = True
 READY_S = 30.  # carrot READY_SECONDS: a passed round is used this long / 통과 결과를 쓰는 초
 ROUND_DELAYS_S = (10., 30., 60.)  # carrot DELAYS: after the n-th failed round the next this much later / n번째 실패 뒤 다음 판까지
 ROUNDS = 3  # slow or disturbed rounds that keep the big model out of this start (the first right after the load) / 실패 판 수 상한
-# kova_egpu3ga_1224: the first frame of a hand-over while moving (not standstill()) waits MOVING_FIRST_WAIT_S (= big_model_proc.FRAME_WAIT_S,
+# kova_egpu3ga_1224: the first frame of a hand-over while moving (not standstill()) waits MOVING_FIRST_WAIT_S (0.080 s, under big_model_proc.FRAME_WAIT_S 0.100,
 # not FIRST_FRAME_WAIT_S 0.5 s - the child is at its frame core since its round, only its policy moves at the RT); late or failed (no
 # answer, a NaN, an error) the quiet way back: the big model never drove - no output that frame, the small model from the next one,
 # ChestnutActive never on (set at the first good big frame of such a hand-over), so no bigModelFailed; the child back then ended, none
 # again this start, one big_failed line (first_frame_late / first_frame_failed). From its second frame the stock fallback as before; a
-# standstill hand-over as before. False: 183792dbe's. KOVA: 움직이며 넘긴 첫 장 0.1초 상한·조용한 되돌림(끄면 183792dbe)
+# standstill hand-over as before. False: 183792dbe's. KOVA: 움직이며 넘긴 첫 장 0.08초 상한·조용한 되돌림(끄면 183792dbe)
 QUIET_FIRST = True
-MOVING_FIRST_WAIT_S = 0.100  # = big_model_proc.FRAME_WAIT_S / 움직이며 넘긴 첫 장 상한
+MOVING_FIRST_WAIT_S = 0.080  # janpoo 12/24 ① B: under big_model_proc.FRAME_WAIT_S 0.100 / 움직이며 넘긴 첫 장 상한(장푸님 ① B 0.080초)
 JOIN_SECONDS = 2.0  # the model curvature and acceleration joined over this (0: no join) / 이어 붙이는 초
 JOIN_ACCEL = True  # janpoo B (the parent 09:1x): the acceleration and shouldStop joined too / 목표 가속·정차 판단도 이어 붙임
 JOIN_ACCEL_DONE = 0.005  # m/s^2: the acceleration join ends once its part is under this after JOIN_SECONDS

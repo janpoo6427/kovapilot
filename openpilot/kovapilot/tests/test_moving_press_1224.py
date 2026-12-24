@@ -270,7 +270,7 @@ def test_2_right_after_the_load_behind_then_the_hand_over_at_the_frame_of_the_fo
   ho = first.handover
   assert ho["reason"] == "steering" and ho["press"] is True and ho["blinker"] is False and ho["lat"] and ho["long"]
   assert ho["v"] == round(V100, 3) and ho["round"] == 1 and ho["fails"] == 0 and ho["ahead_age_s"] == round(60 * DT, 2)
-  assert ho["first_wait_ms"] == 100.0 and child.kova_first_wait_s == sf.MOVING_FIRST_WAIT_S == bmp.FRAME_WAIT_S == 0.100
+  assert ho["first_wait_ms"] == 80.0 and child.kova_first_wait_s == sf.MOVING_FIRST_WAIT_S == 0.080 and bmp.FRAME_WAIT_S == 0.100
   assert ("ChestnutActive", True) not in params.put  # not before its first good frame (QUIET_FIRST)
   pre = catch.last("pre_run")
   assert pre["at"] == "ahead" and pre["round"] == 1 and pre["why"] == "load" and pre["fails"] == 0 and pre["ok"] is True
@@ -493,7 +493,7 @@ def test_4_at_100_kmh_the_hand_over_at_the_frame_of_the_force_no_frame_dropped(c
   gaps = _gaps(rows)
   assert gaps[k - 1] == round((DT + BIG_S - SMALL_S) * 1e3, 1) == 64.0 and all(g == 50. for i, g in enumerate(gaps) if i != k - 1)
   assert round((rows[k]["end"] - rows[k]["cam"]) * 1e3, 1) == 45.0  # the hand-over frame held the loop one big frame
-  assert child.waits[0] == 0.100 and child.waits[1:] == [bmp.FRAME_WAIT_S] * (len(child.waits) - 1)
+  assert child.waits[0] == 0.080 and child.waits[1:] == [bmp.FRAME_WAIT_S] * (len(child.waits) - 1)
   assert ("ChestnutActive", True) in params.put and catch.last("handover")["reason"] == "steering"
   # the 2 s join as before: the curvature from the small model's to the big model's in JOIN_SECONDS, the acceleration's target joined
   ks = [r["k"] for r in rows[k:]]
@@ -507,8 +507,8 @@ def test_4_at_100_kmh_the_hand_over_at_the_frame_of_the_force_no_frame_dropped(c
 
 
 @pytest.mark.parametrize("runs,delta,first_wait,why,dropped,gap_max", [
-  ((0.15,), 0., None, "late", 1, 150.),  # late: the loop waited 100 ms - the camera frame after next is there: one dropped
-  ((0.15,), 0.005, None, "late", 1, 155.),
+  ((0.15,), 0., None, "late", 0, 130.),  # late: the loop waited 80 ms (① B) - only the next camera frame is there: none dropped
+  ((0.15,), 0.005, None, "late", 0, 135.),
   ((0.15,), 0.005, 0.080, "late", 0, 135.),  # a shorter wait (8절): none dropped, that frame's camera frame 35 ms late
   (("nan",), 0.005, None, "nonfinite", 0, 100.),  # a NaN in its 45 ms: none dropped, one modelV2 missing
   (("dead",), 0.005, None, "error", 0, 100.),
@@ -525,7 +525,7 @@ def test_4_the_first_frame_late_or_failed_the_quiet_way_back(catch, monkeypatch,
   assert ("ChestnutActive", True) not in params.put and ("ChestnutActive", False) not in params.put  # no bigModelFailed
   failed = catch.last("big_failed")
   assert failed["reason"] == ("first_frame_late" if why == "late" else "first_frame_failed") and failed["why"] == why
-  assert failed["limit_ms"] == (first_wait or 0.100) * 1e3 and failed["child_back"] == BACK and failed["handover"]["reason"] == "steering"
+  assert failed["limit_ms"] == (first_wait or 0.080) * 1e3 and failed["child_back"] == BACK and failed["handover"]["reason"] == "steering"
   assert first.state == sf.DONE and first.proc.stops == [failed["reason"]] and "fell_back" not in catch.phases()
   assert child.chestnut is False and child.kova_frames == 1 and "handover" not in catch.phases()
 
@@ -579,7 +579,7 @@ def test_5_real_child_its_first_frame_while_moving_late_or_failed_the_quiet_way_
   for key, value in env.items():
     monkeypatch.setenv(key, value)  # the probes are runs 1-5, the first real frame its 6th
   bp, proxy, first, params = _real(real_env)
-  assert proxy.kova_first_wait_s == 0.100 and first.handover["first_wait_ms"] == 100.0
+  assert proxy.kova_first_wait_s == 0.080 and first.handover["first_wait_ms"] == 80.0
   hold = OutputHold()
   out = hold.run(proxy, *tpb._frame_inputs(proxy.frame_copy_size))  # modeld's call: no raise - its stock fallback never runs
   assert out is None and proxy.chestnut is False
@@ -587,11 +587,11 @@ def test_5_real_child_its_first_frame_while_moving_late_or_failed_the_quiet_way_
   assert _p(first, PRESS, model=proxy) == "small" and first.state == sf.DONE  # modeld still holds the proxy: the small model
   assert ("ChestnutActive", True) not in params.put and ("ChestnutLoading", False) in params.put
   failed = catch.last("big_failed")
-  assert failed["reason"] == reason and failed["why"] == why and failed["limit_ms"] == 100.0 and failed["handover"]["reason"] == "steering"
+  assert failed["reason"] == reason and failed["why"] == why and failed["limit_ms"] == 80.0 and failed["handover"]["reason"] == "steering"
   assert isinstance(failed["child_back"], dict)
   if why == "late":
     late = [ln for ln in catch.lines(tpb.BP) if ln["phase"] == "late"][-1]
-    assert late["frame"] == 1 and late["limit_ms"] == 100.0 and failed["waited_ms"] >= 100.0
+    assert late["frame"] == 1 and late["limit_ms"] == 80.0 and failed["waited_ms"] >= 80.0
   assert bp.exited.wait(10) and bp.stop_reason == reason and not os.path.exists(bmp.PIDFILE)
   assert "fell_back" not in catch.phases() and "handover" not in catch.phases()
 
