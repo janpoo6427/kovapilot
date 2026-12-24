@@ -42,9 +42,7 @@ P = log.LongitudinalPersonality
 LANE, BLINKER, HOLD, LABS, TAP = ("steering.lane_change_mode", "steering.auto_blinker", "steering.lane_change_one_touch_hold",
                                   "labs.enabled", "steering.lane_change_one_touch_tap_off")
 # the pause holds (above 0.5 Nm) with the hand light on the wheel to the right (0.8 Nm: no steeringPressed, the driver does not push)
-# KOVA kova_ilusteer_1222 (janpoo 12/22 18:47:13 '4.A'): the light hold that keeps the pause was 0.8 Nm (above the old 0.5 Nm resume), now
-# 1.0 Nm (the new resume is below 1.0 Nm) / KOVA kova_ilusteer_1222: 쉼을 잇는 가벼운 힘 0.8 → 1.0 Nm(다시 잡음이 1.0 Nm 밑으로 바뀜)
-LIGHT_HOLD = dict(CLEAR, EPAS3S_handsOnLevel=1, EPAS3S_torsionBarTorque=1.0)
+LIGHT_HOLD = dict(CLEAR, EPAS3S_handsOnLevel=1, EPAS3S_torsionBarTorque=0.8)
 
 
 def model_ahead(offset):

@@ -135,10 +135,8 @@ def test_r2_always_on_lateral_ends(long, event):
 def test_r2_pause_resumes(long, always_on, event):
   _, s = chain(YL, long, always_on, event)
   assert s["host_first_none"] <= 1 and s["panda_pause_first"] == 0
-  # KOVA kova_ilusteer_1222 (janpoo 12/22 18:47:13 '4.A'): was 0.5 Nm and the 99th-100th update (1.0 s), now 1.0 Nm and 49th-50th (0.5 s)
-  # KOVA kova_ilusteer_1222: 0.5 Nm·100번째 → 1.0 Nm·50번째 갱신
-  assert s["panda_resume"] == 0                     # tesla.h: the first frame with hands-on < 3, EAC_AVAILABLE, |torque| < 1.0 Nm
-  assert 49 <= s["host_pause_end"] <= 50            # carstate: held GEN2_PAUSE_RESUME_TIME (0.5 s)
+  assert s["panda_resume"] == 0                     # tesla.h: the first frame with hands-on < 3, EAC_AVAILABLE, |torque| < 0.5 Nm
+  assert 99 <= s["host_pause_end"] <= 100           # carstate: held GEN2_PAUSE_RESUME_TIME (1.0 s)
   assert s["host_first_angle"] is not None and s["host_first_angle"] >= s["host_pause_end"]
   assert s["end"]["enabled"] and s["end"]["lat_active"] and s["end"]["controls_allowed"]
 

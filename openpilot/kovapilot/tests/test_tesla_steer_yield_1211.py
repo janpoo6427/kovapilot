@@ -397,11 +397,7 @@ def test_short_opposite_steering_during_the_pause_keeps_it():
 
 def test_no_start_while_paused_then_the_nudge_starts():
   # (3) the pause before the nudge: the signal waits (preLaneChange), a nudge during the pause starts nothing, one after it does
-  # KOVA kova_ilusteer_1222 (janpoo 12/22 20:24:46 '1. A', 글 1584894463447404545): the pause now ends 0.5 s after the hold, so the
-  # scene starts with the blind spot clear BLINDSPOT_CLEAR_TIME (3 s) as start_right, the asserts as before (the nudge during the
-  # pause is now held back by the pause alone). KOVA: 쉼이 0.5초 일찍 풀려 — start_right 처럼 측후방 3초 빈 뒤 장면 시작, assert 그대로
   t = TeslaLane()
-  t.seconds(3.0)
   t.blinker("right")
   t.frames(4)
   rows = t.frames(10, LEFT_HARD) + t.frames(20, RIGHT_HOLD)
