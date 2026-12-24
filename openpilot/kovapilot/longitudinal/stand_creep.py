@@ -9,7 +9,9 @@ level while all of these hold:
   hold or resume button) and no button event at all; our speed under CREEP_SPEED (3 km/h), the frame before kovaLeadGo 0;
 - radarState.leadOne a radar lead (present, radar), standing (|vLead| under LEAD_STOPPED_SPEED) for LEAD_STOPPED_NS on the same
   track number (rolling in, kova_creepgo2_1224: |vLead| or |vLead - ROLL_LEAD_LAG_S x min(aEgo, 0)| under it - the radar sees a
-  standing lead late by our deceleration's share, logs 0000085a 82 / 00000853 / 0000085a 36-37); the model lead
+  standing lead late by our deceleration's share, logs 0000085a 82 / 00000853 / 0000085a 36-37; kova_creepgo3_1224: rolling in, at
+  least ROLL_LEAD_STANDING_SHARE of the frames of the last LEAD_STOPPED_NS and the frame itself standing - the radar's vLead jumps
+  out of the band for a frame); the model lead
   (modelV2.leadsV3[0], prob over MODEL_LEAD_PROB) at most MODEL_RADAR_MATCH_M from it (its x minus
   RADAR_TO_CAMERA, as radard.py matches them); no hard brake restore (gap_scale.GapScale.restoring);
 - to start: we stand (the first stop where the MPC or the model put us is as before) or (kova_creepgo_1224, B) we roll in to
@@ -53,6 +55,10 @@ KOVA: (kova_creepgo2_1224, 장푸님 12/24 13:37:57 글 1585516864484679874 '1.B
 레이더 값 또는 레이더 늦음 몫(우리 감속 x ROLL_LEAD_LAG_S 0.25초)을 뺀 값 둘 중 하나로 봄(줄이는 동안 레이더가 서 있는 앞차를
 -0.2~-0.36 m/s 로 봄 — 기록 82·0853·36·37) · 굴러 켠 다가감의 끝 문 '앞차 움직임'도 같은 둘 중 하나(브레이크 풀리는 동안 곧바로 끝나지
 않게) · 선 뒤 켬·다른 차는 바이트 같음.
+KOVA: (kova_creepgo3_1224, 장푸님 12/24 15:19:10 글 1585542333284487290 '3.B로 하고 로그를 다시 수집한 뒤 한번 더 수정하자') 굴러 켬의
+'앞차 0.5초 서 있음'은 지난 0.5초 장 중 90 % 이상(20 Hz: 0.5초 안 10장 중 9장 — 띠 밖 1장까지)이 서 있고 그 장도 서 있으면 됨(같은
+번호가 0.5초 내내, 놓침·번호 바뀜은 처음부터) · 띠 밖 장이 0.5초 안 2장 이상(이어서 둘 포함)이면 지금처럼 처음부터 셈 · 선 뒤 켬·
+굴러 켠 뒤 끝 문·다른 차는 바이트 같음.
 """
 from math import isfinite, sqrt
 
@@ -103,6 +109,12 @@ CREEP_RELEASE_JERK = 3.0         # m/s^3: a rolled creep's cap rises at most thi
 # vLead against aEgo of the leads standing after we stood, kova_creepgo2_1224 RESULT); the lead counts as standing by its radar speed
 # or with ROLL_LEAD_LAG_S x min(aEgo, 0) taken out. KOVA: 굴러 켬 때 레이더 늦음 몫(우리 감속 x 0.25초)을 뺀 값도 봄
 ROLL_LEAD_LAG_S = 0.25           # s: rolling in, vLead - this x min(aEgo, 0) under LEAD_STOPPED_SPEED counts too. KOVA: 레이더 늦음 0.25초
+# KOVA kova_creepgo3_1224 (janpoo 12/24 15:19:10 message 1585542333284487290 '3.B'): rolling in, the radar's vLead jumps out of the
+# standing band for a frame now and then (log 00000853 12/23); the lead stands when, on the same track since its first standing frame
+# LEAD_STOPPED_NS ago, at least this share of the frames newer than LEAD_STOPPED_NS stand and the frame itself stands - the planner's
+# 20 Hz: 9 of those 10 frames (one out of the band at most); two out of the band within LEAD_STOPPED_NS (two in a row too) start it
+# anew as before. KOVA: 굴러 켬 — 0.5초 안 장 중 90 % 이상(20 Hz 10장 중 9장, 띠 밖 1장까지)·그 장도 서 있음, 0.5초 안 띠 밖 2장부터 처음부터
+ROLL_LEAD_STANDING_SHARE = 0.9   # rolling in, this share of the frames of the last LEAD_STOPPED_NS standing. KOVA: 굴러 켬 서 있음 장 몫 90 %
 END_ACCEL = -0.5                 # m/s^2: the end ramp goes down to this. KOVA: 끝 램프 바닥
 STOP_DISTANCE_BACK_NS = 2_000_000_000  # once our speed passes CREEP_SPEED the MPC stop distance goes back over this. KOVA: 2초에 되돌림
 HELD_LOST_NS = 1_000_000_000  # the crept stop keeps its lead through a radar dropout this short. KOVA: 레이더 놓침 1초까지 같은 앞차
@@ -143,6 +155,8 @@ class StandCreep:
   def __init__(self, CP, dt: float):
     self.enabled = creep_car(CP)
     self.dt = dt
+    # KOVA kova_creepgo3_1224 (③ B): frames out of the band allowed within LEAD_STOPPED_NS rolling in (20 Hz: 1). KOVA: 띠 밖 허용 장 수
+    self.roll_out_max = int((1.0 - ROLL_LEAD_STANDING_SHARE) * round(LEAD_STOPPED_NS / (dt * 1e9)) + 1e-6)
     self.count = 0
     self._off()
 
@@ -166,6 +180,7 @@ class StandCreep:
     # KOVA kova_creepgo2_1224 (B): the same for rolling in (roll_lead_standing). KOVA: 굴러 켬용 앞차 서 있음(늦음 몫 뺀 값도)
     self.roll_stopped_since: int | None = None
     self.roll_stopped_track: int | None = None
+    self.roll_out: list[int] = []  # KOVA kova_creepgo3_1224: the frames out of the band of this run (ns). KOVA: 띠 밖 장 시각
     # KOVA kova_creepgo_1224 (B): rolled in (the creep or the last one), its cap still rising from the last plan under 0, the stop has
     # stood (a rolled stop: not yet). KOVA: 굴러 켬·앞 계획에서 올리는 중·이 정차에서 섬
     self.rolled = self.release = False
@@ -181,12 +196,29 @@ class StandCreep:
     return now_ns - self.lead_stopped_since >= LEAD_STOPPED_NS
 
   def _lead_standing_rolled(self, lead, a_ego: float, now_ns: int) -> bool:
-    """KOVA kova_creepgo2_1224 (B): as _lead_standing with roll_lead_standing (our deceleration's share out too), its own timer."""
-    if not (lead.present and lead.radar and roll_lead_standing(float(lead.vLead), a_ego)):
+    """KOVA kova_creepgo2_1224 (B): as _lead_standing with roll_lead_standing (our deceleration's share out too), its own timer.
+    kova_creepgo3_1224 (③ B): on the same track a frame out of the band does not start it anew while those within LEAD_STOPPED_NS stay
+    at most roll_out_max (ROLL_LEAD_STANDING_SHARE standing); that frame itself is not standing; no radar lead or another number: anew.
+    KOVA: 같은 번호에서 0.5초 안 띠 밖 장이 roll_out_max(20 Hz 1장)까지면 처음부터 다시 세지 않음 — 그 장은 서 있음 아님"""
+    if not (lead.present and lead.radar):
+      self.roll_stopped_since = self.roll_stopped_track = None
+      self.roll_out = []
+      return False
+    standing = roll_lead_standing(float(lead.vLead), a_ego)
+    if self.roll_stopped_since is not None and self.roll_stopped_track == lead.radarTrackId:
+      self.roll_out = [t for t in self.roll_out if now_ns - t < LEAD_STOPPED_NS]  # KOVA: 0.5초 안 띠 밖 장만
+      if not standing:
+        self.roll_out.append(now_ns)
+        if len(self.roll_out) > self.roll_out_max:
+          self.roll_stopped_since = self.roll_stopped_track = None
+          self.roll_out = []
+        return False
+      return now_ns - self.roll_stopped_since >= LEAD_STOPPED_NS
+    self.roll_out = []
+    if not standing:
       self.roll_stopped_since = self.roll_stopped_track = None
       return False
-    if self.roll_stopped_track != lead.radarTrackId or self.roll_stopped_since is None:
-      self.roll_stopped_since, self.roll_stopped_track = now_ns, lead.radarTrackId
+    self.roll_stopped_since, self.roll_stopped_track = now_ns, lead.radarTrackId
     return now_ns - self.roll_stopped_since >= LEAD_STOPPED_NS
 
   @staticmethod
