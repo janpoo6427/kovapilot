@@ -326,7 +326,8 @@ def test_a_lagging_radar_speed_rolls_in_late_and_stays_safe(level):
   target = sc.creep_target(level)
   s = summary(rows := stop_drive(level, tau=0.3, radar_bias_s=0.25))
   assert s["closest"] >= target - 0.3 and abs(s["final"] - target) <= 0.3 and not s["fcw"], s
-  assert s["roll_t"] is None or s["roll_v"] < 0.3, s
+  # KOVA kova_creepgo2_1224 (janpoo 12/24 13:37:57 '1.B'): our deceleration's share out, it rolls in at 2.5-3 km/h. KOVA: 늦음 몫 빼고 2.5~3 km 에서 굴러 켬
+  assert s["roll_t"] is not None and 2.5 / 3.6 <= s["roll_v"] < sc.CREEP_SPEED, s
   k = next(i for i, r in enumerate(rows) if r["creep"])
   assert max(r["a"] for r in rows[k:]) <= sc.CREEP_ACCEL + 1e-6
 

@@ -8,12 +8,15 @@ level while all of these hold:
 - the launch state's allowed frame (launch_runtime.LaunchRuntime._allowed: engaged, longActive, Drive, no pedal, brake, brake
   hold or resume button) and no button event at all; our speed under CREEP_SPEED (3 km/h), the frame before kovaLeadGo 0;
 - radarState.leadOne a radar lead (present, radar), standing (|vLead| under LEAD_STOPPED_SPEED) for LEAD_STOPPED_NS on the same
-  track number; the model lead (modelV2.leadsV3[0], prob over MODEL_LEAD_PROB) at most MODEL_RADAR_MATCH_M from it (its x minus
+  track number (rolling in, kova_creepgo2_1224: |vLead| or |vLead - ROLL_LEAD_LAG_S x min(aEgo, 0)| under it - the radar sees a
+  standing lead late by our deceleration's share, logs 0000085a 82 / 00000853 / 0000085a 36-37); the model lead
+  (modelV2.leadsV3[0], prob over MODEL_LEAD_PROB) at most MODEL_RADAR_MATCH_M from it (its x minus
   RADAR_TO_CAMERA, as radard.py matches them); no hard brake restore (gap_scale.GapScale.restoring);
 - to start: we stand (the first stop where the MPC or the model put us is as before) or (kova_creepgo_1224, B) we roll in to
   stop under CREEP_SPEED - the last plan under 0 or the model saying stop - with dRel at most the frame's MPC stop distance +
   ROLL_NEAR_M; dRel over the target + START_MARGIN_M, at most MAX_PER_STOP creeps since our speed last passed CREEP_SPEED; to go
-  on: dRel over the target + END_MARGIN_M, the same track, and we have not stood again since we moved in it.
+  on: dRel over the target + END_MARGIN_M, the same track (standing as above; rolled in, with our deceleration's share taken out too,
+  kova_creepgo2_1224), and we have not stood again since we moved in it.
 Creeping: the planner leaves the model candidate (its stop too) out of the minimum (kovapilot/addon/longitudinal_planner.py) and
 puts in the creep candidate (at most CREEP_ACCEL, rising at most CREEP_JERK, going to the speed sqrt(2 x CREEP_DECEL x the distance
 left to the target + CREEP_AIM_M, CREEP_LOOKAHEAD_S ahead), at most CREEP_SPEED_AIM, over CREEP_SPEED_TAU); the lead MPC plans with
@@ -46,6 +49,10 @@ KOVA: (kova_creepgo_1224, 장푸님 12/24 12:10:33 'B 로 진행해줘') 굴러 
 (앞 계획 감속을 이어 가 시속 1 km 밑 서라로 세움 — 닫힌 고리) 다가감 상한이 목표까지 · 선 뒤 켬은 바이트 같음 ·
 굴러 켠 정차의 creep_travel_m 은 그 정차에서 처음 선 장부터(그 전엔 없음 — 앞차가 서 있는데 떠난 것으로 셈 0) · 시속 3 km 넘는 감속·
 끝 문·끝 램프 그대로.
+KOVA: (kova_creepgo2_1224, 장푸님 12/24 13:37:57 글 1585516864484679874 '1.B') 굴러 켬 때만 '앞차 서 있음'(0.25 m/s 밑 0.5초)을
+레이더 값 또는 레이더 늦음 몫(우리 감속 x ROLL_LEAD_LAG_S 0.25초)을 뺀 값 둘 중 하나로 봄(줄이는 동안 레이더가 서 있는 앞차를
+-0.2~-0.36 m/s 로 봄 — 기록 82·0853·36·37) · 굴러 켠 다가감의 끝 문 '앞차 움직임'도 같은 둘 중 하나(브레이크 풀리는 동안 곧바로 끝나지
+않게) · 선 뒤 켬·다른 차는 바이트 같음.
 """
 from math import isfinite, sqrt
 
@@ -91,10 +98,24 @@ END_JERK = 1.0                   # m/s^3: the end ramp goes down at most this. K
 # KOVA: B — 시속 3 km 밑에서 서려고 줄이는 중이고 서 있는 앞차가 가까우면 서지 않고 이어 굴러 다가감
 ROLL_NEAR_M = 3.0                # m: rolling in, dRel at most the frame's MPC stop distance + this. KOVA: 그 장 MPC 멈춤 거리 + 3 m 안
 CREEP_RELEASE_JERK = 3.0         # m/s^3: a rolled creep's cap rises at most this while under 0. KOVA: 굴러 켬 상한 오름(0 밑)
+# KOVA kova_creepgo2_1224 (janpoo 12/24 13:37:57 message 1585516864484679874 '1.B'): rolling in, the radar sees the standing lead
+# late by our deceleration's share (logs 0000085a 82 / 00000853 / 0000085a 36-37: -0.2 to -0.36 m/s while we slow at -1.0 to -1.2;
+# vLead against aEgo of the leads standing after we stood, kova_creepgo2_1224 RESULT); the lead counts as standing by its radar speed
+# or with ROLL_LEAD_LAG_S x min(aEgo, 0) taken out. KOVA: 굴러 켬 때 레이더 늦음 몫(우리 감속 x 0.25초)을 뺀 값도 봄
+ROLL_LEAD_LAG_S = 0.25           # s: rolling in, vLead - this x min(aEgo, 0) under LEAD_STOPPED_SPEED counts too. KOVA: 레이더 늦음 0.25초
 END_ACCEL = -0.5                 # m/s^2: the end ramp goes down to this. KOVA: 끝 램프 바닥
 STOP_DISTANCE_BACK_NS = 2_000_000_000  # once our speed passes CREEP_SPEED the MPC stop distance goes back over this. KOVA: 2초에 되돌림
 HELD_LOST_NS = 1_000_000_000  # the crept stop keeps its lead through a radar dropout this short. KOVA: 레이더 놓침 1초까지 같은 앞차
 HELD_SAME_PLACE_M = 0.5       # m: a new track number this near the last distance is the same lead. KOVA: 번호 바뀜도 0.5 m 안이면 같은 앞차
+
+
+def roll_lead_standing(v_lead: float, a_ego: float) -> bool:
+  """KOVA kova_creepgo2_1224 (B): rolling in, the lead stands by its radar speed or with our deceleration's share taken out
+  (vLead - ROLL_LEAD_LAG_S x min(aEgo, 0)), under LEAD_STOPPED_SPEED. KOVA: 레이더 값 또는 늦음 몫 뺀 값 둘 중 하나가 0.25 m/s 밑."""
+  if not isfinite(v_lead):
+    return False
+  a = min(a_ego, 0.0) if isfinite(a_ego) else 0.0
+  return abs(v_lead) < LEAD_STOPPED_SPEED or abs(v_lead - ROLL_LEAD_LAG_S * a) < LEAD_STOPPED_SPEED
 
 
 def creep_target(personality) -> float | None:
@@ -142,6 +163,9 @@ class StandCreep:
     self.back_since: int | None = None
     self.lead_stopped_since: int | None = None
     self.lead_stopped_track: int | None = None
+    # KOVA kova_creepgo2_1224 (B): the same for rolling in (roll_lead_standing). KOVA: 굴러 켬용 앞차 서 있음(늦음 몫 뺀 값도)
+    self.roll_stopped_since: int | None = None
+    self.roll_stopped_track: int | None = None
     # KOVA kova_creepgo_1224 (B): rolled in (the creep or the last one), its cap still rising from the last plan under 0, the stop has
     # stood (a rolled stop: not yet). KOVA: 굴러 켬·앞 계획에서 올리는 중·이 정차에서 섬
     self.rolled = self.release = False
@@ -155,6 +179,15 @@ class StandCreep:
     if self.lead_stopped_track != lead.radarTrackId or self.lead_stopped_since is None:
       self.lead_stopped_since, self.lead_stopped_track = now_ns, lead.radarTrackId
     return now_ns - self.lead_stopped_since >= LEAD_STOPPED_NS
+
+  def _lead_standing_rolled(self, lead, a_ego: float, now_ns: int) -> bool:
+    """KOVA kova_creepgo2_1224 (B): as _lead_standing with roll_lead_standing (our deceleration's share out too), its own timer."""
+    if not (lead.present and lead.radar and roll_lead_standing(float(lead.vLead), a_ego)):
+      self.roll_stopped_since = self.roll_stopped_track = None
+      return False
+    if self.roll_stopped_track != lead.radarTrackId or self.roll_stopped_since is None:
+      self.roll_stopped_since, self.roll_stopped_track = now_ns, lead.radarTrackId
+    return now_ns - self.roll_stopped_since >= LEAD_STOPPED_NS
 
   @staticmethod
   def _rolling_in(sm, lead, a_prev: float, normal_stop_distance: float) -> bool:
@@ -183,6 +216,8 @@ class StandCreep:
     model_lead = model_leads[0] if len(model_leads) > 0 else None
     target = creep_target(personality)
     standing_lead = self._lead_standing(lead, now_ns)
+    a_ego = float(getattr(sm["carState"], "aEgo", 0.0))  # KOVA kova_creepgo2_1224: our acceleration (carState.aEgo)
+    standing_lead_rolled = self._lead_standing_rolled(lead, a_ego, now_ns)
     same = self.track is not None and lead.present and lead.radar and lead.radarTrackId == self.track
     matches = lead.present and model_matches(model_lead, float(lead.dRel))
     buttons = len(sm["carState"].buttonEvents) > 0
@@ -196,7 +231,8 @@ class StandCreep:
         why = "radar lead gone"
       elif not same:
         why = "another track"
-      elif not (isfinite(lead.vLead) and abs(lead.vLead) < LEAD_STOPPED_SPEED):
+      elif not (roll_lead_standing(float(lead.vLead), a_ego) if self.rolled else  # KOVA kova_creepgo2_1224: rolled in, its share out too
+                (isfinite(lead.vLead) and abs(lead.vLead) < LEAD_STOPPED_SPEED)):
         why = "lead moves"
       elif not matches:
         why = "model lead apart"
@@ -253,7 +289,7 @@ class StandCreep:
         why = "lead go"
       elif not (lead.present and lead.radar):
         why = "no radar lead"
-      elif not standing_lead:
+      elif not (standing_lead_rolled if rolling else standing_lead):  # KOVA kova_creepgo2_1224: rolling in, its share out too
         why = "lead not standing 0.5 s"
       elif not matches:
         why = "model lead apart"
