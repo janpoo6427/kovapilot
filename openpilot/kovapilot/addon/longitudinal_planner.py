@@ -421,8 +421,12 @@ class PlannerAddon:
       self.kova_creep_model = candidates[2]
       candidates[2] = (creep.cap, LongitudinalPlanSource.lead0, False)
       # the lead MPC counts while it slows down (its 0.1 m/s^2 stop line under 0.3 m/s would hold the creep). KOVA: MPC 는 줄일 때만
+      # KOVA kova_creepgo_1224 (janpoo 12/24 12:10:33 'B'): rolled in, its braking is left out too - it plans on from the last plan's
+      # deceleration (the closed loop: about -0.4 and its stop under 0.3 m/s stood us 5.6 m behind the lead, test_creepgo_1224); the
+      # creep cap brings us to the target, any end door brings it back in that frame. KOVA: 굴러 켠 동안은 MPC 감속도 뷘(앞 계획
+      # 감속을 이어 가 -0.4·시속 1 km 밑 서라로 5.6 m 에 세움) — 다가감 상한이 목표까지, 끝 문이면 그 장 돌아옴
       a_mpc, source_mpc, _ = candidates[0]
-      if a_mpc >= 0.0:
+      if a_mpc >= 0.0 or creep.rolled:
         candidates[0] = (max(a_mpc, creep.cap), source_mpc, False)
     elif creep.ending:
       candidates.append((creep.end_accel, LongitudinalPlanSource.lead0, True))
