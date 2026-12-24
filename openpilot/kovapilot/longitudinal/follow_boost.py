@@ -15,7 +15,8 @@ Here the model candidate alone gets a bias and a share of its own acceleration b
     cap, curve or lane change holds the plan.
 The boost comes in at FOLLOW_BOOST_JERK. It goes out (kova_boostgo_1224): at FOLLOW_BOOST_JERK when the lead no longer pulls away; at
 FOLLOW_BOOST_OUT_JERK on a slight slowing (the lead braking under HOLD_LEAD_ACCEL down to LEAD_BRAKE_ACCEL, the model under
-HOLD_MODEL_ACCEL down to MODEL_BRAKE_ACCEL, the gap inside the following distance: 0 within 0.2 s); in that frame at every other door.
+HOLD_MODEL_ACCEL down to MODEL_BRAKE_ACCEL, the gap inside the following distance, the radar mark alone missing with the lead still
+seen (kova_boostgo2_1224): 0 within 0.2 s); in that frame at every other door.
 The lead MPC and the cruise candidate stay in the minimum, so the car never gets closer than the gap level's distance and never goes
 over the set speed; the braking they ask for is never changed (only the model's own slight braking, -0.05 to -0.3 m/s^2, keeps what
 is left of the boost for at most 0.2 s: at most 0.02 m/s less slowing).
@@ -29,14 +30,26 @@ or more; the start door is as before. It goes out three ways: (1) the lead no lo
 FOLLOW_BOOST_JERK 0.5 m/s^3 (0.15 in 0.3 s, 0.20 in 0.4 s); (2) a slight slowing - the lead -0.3 to -0.1 m/s^2, the model -0.3 to
 -0.05 m/s^2 or the gap inside the following distance - at FOLLOW_BOOST_OUT_JERK 1.0 m/s^3 (0.15 in 0.15 s, 0.20 in 0.2 s); (3) in that
 frame (a stronger brake first): not enabled, a cap/curve/lane change hold, the model's stop, slower than MIN_SPEED, numbers not fit, no
-radar-matched lead (present, radar, dRel over 0, probability 0.5), the lead braking past LEAD_BRAKE_ACCEL (-0.3) or the model past
-MODEL_BRAKE_ACCEL (-0.3). Going out, the start door open again: up from where it is at the jerk limit. Gone out to 0 by (1) or (2), it
-does not start again for RESTART_WAIT_S (1.0 s; the 2nd round of the parent 11:22 - the replay still had an on-and-out stretch of
-0.4-2.4 s); after (3) it may at once as before.
+lead (present, dRel over 0, probability 0.5; the radar mark alone missing goes out as (2), kova_boostgo2_1224 below), the lead braking
+past LEAD_BRAKE_ACCEL (-0.3) or the model past MODEL_BRAKE_ACCEL (-0.3). Going out, the start door open again: up from where it is at
+the jerk limit. Gone out to 0 by (1) or (2), it does not start again for RESTART_WAIT_S (1.0 s; the 2nd round of the parent 11:22 - the
+replay still had an on-and-out stretch of 0.4-2.4 s); after (3) it may at once as before.
 KOVA: 붕붕 A — 켜진 뒤 유지 문 여유(모델 후보 -0.05 이상·앞차 가속 -0.1 이상), 켜는 문은 그대로. 빠짐 세 갈래(장푸님 11:15:52 '붕끽 없게'):
-ㄱ 앞차가 더는 안 멀어짐 = 0.5 m/s³ · ㄴ 살짝 줄임(앞차 -0.3~-0.1·모델 -0.3~-0.05·간격 안) = 1.0 m/s³(0.2초 안 0) · ㄷ 그 장 0 = 끔·상한·서라·
-느림·값 비정상·레이더 앞차 놓침·앞차 -0.3 밑·모델 -0.3 밑. 빠지는 중 켜는 문이 다시 열리면 그 값에서 오름 · ㄱ·ㄴ 으로 0 이 된 뒤
+ㄱ 앞차가 더는 안 멀어짐 = 0.5 m/s³ · ㄴ 살짝 줄임(앞차 -0.3~-0.1·모델 -0.3~-0.05·간격 안·레이더 표시만 빠짐) = 1.0 m/s³(0.2초 안 0) ·
+ㄷ 그 장 0 = 끔·상한·서라·
+느림·값 비정상·앞차 놓침(아예 없음 — 레이더 표시만 빠짐은 ㄴ, kova_boostgo2_1224)·앞차 -0.3 밑·모델 -0.3 밑.
+빠지는 중 켜는 문이 다시 열리면 그 값에서 오름 · ㄱ·ㄴ 으로 0 이 된 뒤
 1.0초 안에는 다시 안 켬(둘째 회). 앞차 MPC·크루즈 감속은 그대로.
+
+KOVA kova_boostgo2_1224 (janpoo 12/24 12:12:43 message 1585495411886526590 '2. B'): drive 0000085a 09:10:57.01 the radar mark alone
+dropped for a frame (the lead present, radar 0, 100.1 -> 91.5 m) and the boost (+0.15) went out in that frame - the one 'bung-kkik'
+left in the replay (kova_boostgo_1224 RESULT 3-1). On or going out, the lead still seen (present, its numbers fit, dRel over 0,
+probability 0.5) with the radar mark alone missing now goes out as (2) at FOLLOW_BOOST_OUT_JERK (1.0 m/s^3: 0.15 in 0.15 s, 0.20 in
+0.2 s; out to 0, RESTART_WAIT_S as (2)); another door of (3) in that frame wins (the lead or the model past -0.3, the stop, a hold, off,
+slow, numbers not fit, no lead at all). It never starts on such a frame (the start door needs the radar mark, as before; going out it is
+not the start door open again); the radar back is as before (the start door open: up from where it is; the hold door alone: on down).
+KOVA: 카메라엔 앞차가 보이는데 레이더 표시만 빠질 때 = ㄴ(1.0 m/s³ 로 내림, 전: 그 장 0) · 앞차 아예 없음·값 비정상·
+앞차/모델 -0.3 밑·서라 등은 그대로 그 장 0 · 켜는 문은 레이더 참이어야(그대로) · 레이더가 돌아오면 지금 규칙 그대로.
 """
 from math import isfinite
 
@@ -112,10 +125,15 @@ class FollowBoost:
   def _door(self, lead, v_ego: float, a_e2e: float, personality, hold: bool, t_follow_scale: float = 1.0,
             stop_dist: float = STOP_DISTANCE) -> int:
     """KOVA kova_boostgo_1224: the door of this frame. Off (hold False): DOOR_OPEN on the start's thresholds, else DOOR_OUT. On or
-    going out (hold True): DOOR_OUT (no radar-matched lead, its numbers, the lead or the model braking past -0.3), DOOR_SOFT (the lead
-    -0.3 to -0.1, the model -0.3 to -0.05, the gap inside the following distance), DOOR_SLOW (under HOLD_REL_SPEED faster), else
-    DOOR_OPEN. KOVA: 끔=켜는 문 · 켜짐/빠지는 중=유지 문(그 장 0 · 살짝 줄임 · 더는 안 멀어짐 · 열림)."""
-    if lead is None or not getattr(lead, 'present', False) or not getattr(lead, 'radar', False):
+    going out (hold True): DOOR_OUT (no lead, its numbers, the lead or the model braking past -0.3), DOOR_SOFT (the lead -0.3 to -0.1,
+    the model -0.3 to -0.05, the gap inside the following distance, the radar mark alone missing - kova_boostgo2_1224), DOOR_SLOW
+    (under HOLD_REL_SPEED faster), else DOOR_OPEN. KOVA: 끔=켜는 문(레이더 참이어야) · 켜짐/빠지는 중=유지 문(그 장 0 · 살짝 줄임(레이더 표시만
+    빠짐 포함) · 더는 안 멀어짐 · 열림)."""
+    # KOVA kova_boostgo2_1224 (janpoo 12/24 12:12:43 '2. B'): on or going out, the radar mark alone missing (the lead still present) is no
+    # longer out in that frame - it goes out as a slight slowing below; the start door needs the radar mark as before.
+    # KOVA: 레이더 표시만 빠짐 = 유지 문에선 ㄴ(아래), 켜는 문은 그대로 레이더 참이어야.
+    radar = lead is not None and bool(getattr(lead, 'radar', False))
+    if lead is None or not getattr(lead, 'present', False) or not (radar or hold):
       return DOOR_OUT
     values = (lead.dRel, lead.vLead, lead.aLeadK, lead.modelProb)
     if not all(isfinite(v) for v in values) or lead.dRel <= 0.0 or lead.modelProb < LEAD_PROB:
@@ -126,8 +144,8 @@ class FollowBoost:
       return DOOR_OPEN if start else DOOR_OUT
     if lead.aLeadK < LEAD_BRAKE_ACCEL or a_e2e < MODEL_BRAKE_ACCEL:
       return DOOR_OUT
-    if lead.aLeadK < HOLD_LEAD_ACCEL or a_e2e < HOLD_MODEL_ACCEL or close:
-      return DOOR_SOFT
+    if not radar or lead.aLeadK < HOLD_LEAD_ACCEL or a_e2e < HOLD_MODEL_ACCEL or close:
+      return DOOR_SOFT  # KOVA kova_boostgo2_1224: + the radar mark alone missing. KOVA: + 레이더 표시만 빠짐
     return DOOR_SLOW if lead.vLead - v_ego < HOLD_REL_SPEED else DOOR_OPEN
 
   def update(self, *, enabled: bool, lead, v_ego: float, a_e2e: float, should_stop_e2e: bool, held: bool, personality,

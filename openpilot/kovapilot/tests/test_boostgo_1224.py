@@ -4,7 +4,8 @@
 ① follow_boost (kovapilot/longitudinal/follow_boost.py) keeps on a margin (the model candidate -0.05, the lead -0.1 m/s^2) and goes out
 three ways: at FOLLOW_BOOST_JERK when the lead no longer pulls away, at FOLLOW_BOOST_OUT_JERK on a slight slowing (the lead -0.3 to -0.1,
 the model -0.3 to -0.05, the gap inside the following distance), in that frame at every other door (not enabled, a hold, the model's
-stop, slow, numbers not fit, no radar lead, the lead or the model braking past -0.3). ② following the lead off (launch_profile.py
+stop, slow, numbers not fit, no lead, the lead or the model braking past -0.3;
+③ below, kova_boostgo2_1224: the radar mark alone missing goes out at FOLLOW_BOOST_OUT_JERK). ② following the lead off (launch_profile.py
 lead_go_follow_departure) also
 counts a lead that rolls on without standing: from its distance in the frame we first stood, 1.5 m beyond at 1.0 m/s for 0.25 s
 (lead_restart.LeadDeparture rolling_baseline). The scenes are numbers: seconds, metres, m/s, m/s^2. Every other evidence (the alert,
@@ -209,6 +210,12 @@ SAFETY = [
 def test_every_other_door_drops_it_in_that_frame(kw, state):
   fb = boosted() if state == "on" else releasing()
   a = kw.get("a_e2e", 0.0)
+  if kw.get("lead") is not None and kw["lead"].present and not kw["lead"].radar:
+    # KOVA kova_boostgo2_1224 (janpoo 12/24 12:12:43 '2. B'): the radar mark alone missing now goes out at FOLLOW_BOOST_OUT_JERK (was:
+    # in that frame). KOVA: 레이더 표시만 빠짐 = 1.0 m/s³ 로 내림(전: 그 장 0)
+    before = fb.boost
+    assert step(fb, **kw) == pytest.approx(a + before - fbm.FOLLOW_BOOST_OUT_JERK * DT) and not fb.active
+    return
   assert step(fb, **kw) == a and fb.boost == 0.0 and not fb.active
 
 
@@ -558,3 +565,125 @@ def test_the_creep_is_as_before():
   keys = ("t", "v", "d", "a", "stop", "lg", "creep", "end", "why")
   assert [tuple(r[k] for k in keys) for r in new] == [tuple(r[k] for k in keys) for r in old]
   assert any(r["creep"] for r in new)
+
+
+# ======================================= ③ kova_boostgo2_1224: the radar mark alone missing ===================================
+# janpoo 12/24 12:12:43 message 1585495411886526590 '2. B': the camera still sees the lead (present) but the radar mark alone is missing
+# (radar False, the numbers fit, dRel over 0, probability 0.5 or more) - on or going out, out at FOLLOW_BOOST_OUT_JERK (was: in that
+# frame); another out door in that frame wins; it never starts on such a frame. KOVA: 레이더 표시만 빠짐 = ㄴ(1.0 m/s³), 다른 ㄷ 이 이김.
+
+OUT_STEP = fbm.FOLLOW_BOOST_OUT_JERK * DT  # 0.05 m/s^2 a frame
+
+
+def radar_only(**kw):
+  """The lead still seen (present) with the radar mark alone missing."""
+  return fb_lead(radar=False, **kw)
+
+
+def test_the_radar_mark_alone_missing_a_frame_goes_down_at_the_out_jerk():
+  fb = boosted()
+  assert step(fb, lead=radar_only()) == pytest.approx(0.15 - OUT_STEP) and fb.boost > 0.0 and not fb.active
+  assert 0.15 - fb.boost <= fbm.FOLLOW_BOOST_OUT_JERK * DT + 1e-12
+
+
+@pytest.mark.parametrize("level,seconds", [(P.aggressive, 0.2), (P.standard, 0.15), (P.relaxed, 0.15), (P.moreRelaxed, 0.1)])
+def test_the_radar_mark_alone_missing_on_goes_out_within_0_25_s(level, seconds):
+  """On (the bias at a_e2e 0.0), the radar mark missing frame after frame: FOLLOW_BOOST_OUT_JERK x dt less every frame, 0 in 0.2 s
+  (aggressive 0.20) / 0.15 s (standard 0.15, relaxed 0.12) / 0.1 s (moreRelaxed 0.10)."""
+  bias, _ = follow_boost_values(level)
+  fb = boosted(level)
+  outs = [step(fb, lead=radar_only(), personality=level) for _ in range(8)]
+  assert outs == pytest.approx([max(0.0, bias - OUT_STEP * (k + 1)) for k in range(8)], abs=1e-9)
+  gone = next(k for k, o in enumerate(outs) if o <= 1e-9)
+  assert (gone + 1) * DT == pytest.approx(seconds, abs=1e-9) and seconds <= 0.25 and not fb.active
+
+
+def test_the_radar_back_after_a_frame_with_the_start_door_rises_from_where_it_is():
+  fb = boosted()
+  assert step(fb, lead=radar_only()) == pytest.approx(0.10)
+  assert step(fb) == pytest.approx(0.10 + FOLLOW_BOOST_JERK * DT) and fb.active  # the start door open: up from 0.10 at the jerk limit
+
+
+def test_the_radar_back_after_a_frame_with_the_hold_door_alone_goes_on_down():
+  fb = boosted()
+  assert step(fb, lead=radar_only()) == pytest.approx(0.10)
+  outs = [step(fb, lead=fb_lead(v=10.3, a=0.05)) for _ in range(5)]  # the hold's 0.2 m/s passes, the start's 0.5 does not
+  assert outs == pytest.approx([0.075, 0.05, 0.025, 0.0, 0.0], abs=1e-9) and not fb.active
+
+
+def test_the_radar_mark_alone_missing_to_0_then_no_start_for_a_second():
+  n = int(round(fbm.RESTART_WAIT_S / DT))
+  fb = boosted()
+  while fb.boost > 0.0 or fb.active:  # out to 0 with the radar mark missing
+    step(fb, lead=radar_only())
+  outs = [step(fb) for _ in range(n + 1)]
+  assert outs[:-1] == [0.0] * n and outs[-1] == pytest.approx(FOLLOW_BOOST_JERK * DT)
+
+
+RADAR_ONLY_OUT = [
+  {"lead": fb_lead(radar=False, present=False)},  # no lead at all
+  {"lead": radar_only(prob=0.4)},
+  {"lead": radar_only(a=-0.35)},                  # the lead brakes (past LEAD_BRAKE_ACCEL)
+  {"lead": radar_only(), "a_e2e": -0.35},         # the model brakes (past MODEL_BRAKE_ACCEL)
+  {"lead": radar_only(), "should_stop_e2e": True},
+  {"lead": radar_only(), "held": True},
+  {"lead": radar_only(), "enabled": False},
+  {"lead": radar_only(d=nan)},
+  {"lead": radar_only(v=nan)},
+  {"lead": radar_only(a=nan)},
+  {"lead": radar_only(prob=nan)},
+  {"lead": radar_only(d=0.0)},
+  {"lead": radar_only(), "v_ego": 1.5},
+]
+
+
+@pytest.mark.parametrize("kw", RADAR_ONLY_OUT)
+@pytest.mark.parametrize("state", ["on", "releasing"])
+def test_the_radar_mark_alone_missing_with_another_out_door_drops_it_in_that_frame(kw, state):
+  fb = boosted() if state == "on" else releasing()
+  a = kw.get("a_e2e", 0.0)
+  assert step(fb, **kw) == a and fb.boost == 0.0 and not fb.active
+
+
+@pytest.mark.parametrize("kw", [{"lead": radar_only(a=-0.2)}, {"lead": radar_only(a=-0.1)}, {"lead": radar_only(), "a_e2e": -0.1},
+                                {"lead": radar_only(), "a_e2e": -0.3}, {"lead": "close"}])
+def test_the_radar_mark_alone_missing_with_a_slight_slowing_or_close_is_the_out_jerk(kw):
+  kw = dict(kw)
+  if kw["lead"] == "close":
+    kw["lead"] = fb_lead(d=following_distance(10.0, 10.6, P.standard) - 0.5, v=10.6, radar=False)
+  fb = boosted()
+  a = kw.get("a_e2e", 0.0)
+  bias, share = follow_boost_values(P.standard)
+  assert step(fb, **kw) == pytest.approx(a + min(bias + share * a, 0.15 - OUT_STEP)) and not fb.active
+
+
+def test_the_radar_mark_alone_missing_never_starts_it():
+  fb = FollowBoost(DT)
+  assert all(step(fb, lead=radar_only()) == 0.0 for _ in range(50)) and fb.boost == 0.0 and not fb.active
+  fb = releasing()  # going out, the radar mark missing is not the start door open again: on down at the out jerk
+  assert step(fb, lead=radar_only()) == pytest.approx(0.125 - OUT_STEP) and not fb.active
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_never_below_the_model_nor_over_its_share_with_the_radar_mark_flickering(level):
+  """A walk (seed 12241, 4000 frames) with the radar mark and the lead flickering: always a_e2e <= out <= a_e2e + bias + share x
+  a_e2e, the rise at most the jerk; on a frame with the radar mark alone missing never up nor on (off stays off), down at the out jerk
+  (or the target, or 0 at another out door)."""
+  rng = random.Random(12241)
+  bias, share = follow_boost_values(level)
+  fb = FollowBoost(DT)
+  seen = 0
+  for _ in range(4000):
+    prev = fb.boost
+    a_e2e = rng.choice([-0.35, -0.1, -0.06, -0.04, -0.01, 0.0, 0.02, 0.3])
+    lead = fb_lead(d=rng.choice([5.0, 40.0, 40.0, 40.0]), v=10.0 + rng.choice([0.1, 0.3, 0.6, 2.0]),
+                   a=rng.choice([-0.35, -0.3, -0.12, -0.05, 0.1, 0.3]), radar=rng.random() > 0.15, present=rng.random() > 0.03)
+    out = step(fb, a_e2e=a_e2e, lead=lead, personality=level, held=rng.random() < 0.02)
+    assert a_e2e <= out <= a_e2e + bias + share * a_e2e + 1e-12
+    assert fb.boost - prev <= FOLLOW_BOOST_JERK * DT + 1e-12
+    if lead.present and not lead.radar:
+      assert fb.boost <= prev + 1e-12 and not fb.active
+      if prev > 0.0 and fb.boost > 0.0:
+        seen += 1
+        assert fb.boost == pytest.approx(min(bias + share * a_e2e, prev - OUT_STEP), abs=1e-12)
+  assert seen > 0
