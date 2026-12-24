@@ -139,8 +139,35 @@ KOVA kova_egpub1_1224(장푸님 12/24 06:42 '1과 2를 먼저'): 넘길 수 있�
  자식을 곧바로 불러오기 자리로·그 시동 작은 모델. 쉰 장 없음(pre_run_paused·pose_still_after_pause 안 켜짐). 넘긴 뒤 첫 10장 시간은 joined 줄에
  (먼저 되돌아가면 fell_back 줄에) first 칸으로.
  끄면(False)·kova_place 없는 대리 객체·그 실 없음 = e0dfacd41 그대로(장 루프 안 가짜 입력).
+kova_egpu3ga_1224 (janpoo 12/24 08:25:40 글 1585438273130467440 'carrot에서 적용해서 쓰고 있으니 어느정도 검증된 방법이라 판단하고 3.가 까지
+적용해보자', 08:31:58 글 1585439859038752821 '1. B / 2. 1 / carrot 방식의 빅 모델 전환까지 적용하고 차량에서 실제 테스트를 해보자' = the parent's
+06:38:46 글 1585411370596311155 3(가): carrot's way while driving - the hand-over when the driver puts a force on the wheel; with B1 above,
+kova_egpub1_1224, not on its own): (1) MOVING_PRESS_HANDOVER (moving_press_reason, seen before handover_reason - its source and answers
+stay 287ea6e9e's) - engaged (steering or acceleration) and moving (not standstill()) with the
+driver's force on the wheel the hand-over comes at that frame ('steering'; carrot's model_join.may_join takes steeringPressed), the hand
+takes what the switch moves; not with a turn signal on (PRESS_WAIT_BLINKER: 'blinker' - a lane change's push is a force on the wheel too;
+not in carrot); R and N moving wait as before (the gear rule first, still 'steering'), standing or with nothing engaged the force still
+waits ('steering') and the rest as before, the 2 s join as before. (2) PRE_RUN_AHEAD - carrot's egpu_recovery: the pre-runs behind the
+frame loop start right after the load (the first frame that sees it), a round that passed is used READY_S (carrot's READY_SECONDS): a
+frame the rule allows within it hands over at that frame; unused it expires and a new round starts behind (not a failure); a slow or
+disturbed round failed alone - the next ROUND_DELAYS_S later (carrot's DELAYS), ROUNDS of them the small model this start; an error,
+NaN, no answer or the clearing failing: the small model this start at once. Each round its own thread: the first the watcher's, the
+next ones made by the frame loop, each first dropping to the watcher's scheduling (carrot's background_scheduling). (3) QUIET_FIRST -
+the first frame of a hand-over while moving: its answer at most MOVING_FIRST_WAIT_S (FRAME_WAIT_S, not the 0.5 s of a standstill); late
+or failed, the quiet way back (the big model
+never drove, the stock 'Big Model Failed' soft disable not for that): that frame no output, the small model from the next, ChestnutActive
+never on (it goes on at the first good big frame), the child back then ended, the small model this start, one line (big_failed:
+first_frame_late / first_frame_failed); from the second frame the stock fallback as before. All off: 287ea6e9e.
+KOVA kova_egpu3ga_1224(장푸님 12/24 08:25:40 '3.가 까지 적용', 08:31:58 '1. B · carrot 방식의 빅 모델 전환까지 적용하고 차량에서 실제 테스트'):
+ ① 맞물려(조향 또는 가속) 움직이는 중 핸들 힘 = 그 장에 넘김('steering', 넘기는 순간 튀는 것을 손이 받음), 깜빡이 켜짐이면 기다림('blinker', 차선 변경 밀기),
+ R·N 움직임·정차·꺼짐 중 핸들 힘은 기다림 그대로('steering'), 2초 이어 붙이기 그대로.
+ ② 불러온 직후 배경 판(B1 길) → 통과는 30초 동안만, 그 안 넘겨도 되는 장에서 바로 넘김 · 30초 지나면 새 판(실패 아님) · 느림·도는 동안 늦음은
+ 그 판만 실패 → 10·30초 뒤 다시, 3판 실패면 그 시동 작은 모델 · NaN·예외·답 없음·RESET 실패는 곧바로.
+ ③ 움직이며 넘긴 첫 장 상한 0.1초, 늦거나 실패면 조용한 되돌림(그 장 출력 없음·다음 장부터 작은 모델·ChestnutActive 안 켬·Big Model Failed 없음),
+ 둘째 장부터는 순정 되돌림 그대로. 정차 넘김은 0.5초·순정 그대로. 다 끄면 287ea6e9e.
 """
 import math
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -224,6 +251,35 @@ RESET_STOPS = ("reset_budget", "reset_error")  # the pre-run line's stop when th
 # 판정 = CPU 차례 기다림을 뺀 한 번 시간(끝 3번 50 ms), 도는 동안 작은 모델이 늦으면 멈춤. 끄면(False) e0dfacd41 그대로.
 PRE_RUN_BEHIND = True
 FIRST_FRAMES = 10  # kova_egpub1_1224: the big model's first frames after the hand-over in the joined line / 넘긴 뒤 첫 장들(joined 줄)
+# kova_egpu3ga_1224 (janpoo 12/24 08:25:40 글 1585438273130467440 '3.가 까지 적용', 08:31:58 글 1585439859038752821 'carrot 방식의 빅 모델 전환까지
+# 적용하고 차량에서 실제 테스트' = the parent's 06:38:46 글 1585411370596311155 3(가)): engaged (steering or acceleration) and moving
+# (not standstill()) with the driver's force on the wheel the hand-over comes at that frame ('steering' - carrot's model_join.may_join);
+# R and N moving still wait (the gear rule first), standing or with nothing engaged the force still waits ('steering'). False: 287ea6e9e.
+# KOVA: 맞물려 움직이는 중 핸들 힘 = 그 장에 넘김(끄면 287ea6e9e 규칙 그대로)
+MOVING_PRESS_HANDOVER = True
+# ... but not with a turn signal on (carState.leftBlinker or rightBlinker): a lane change's push is a force on the wheel too - the big
+# model with its memory empty never takes over in the middle of one ('blinker'). Not in carrot (the parent's). False: the force alone.
+# KOVA: 깜빡이 켜짐이면 핸들 힘이어도 기다림(차선 변경 밀기, carrot 에 없음 — 부모가 더함)
+PRESS_WAIT_BLINKER = True
+# kova_egpu3ga_1224 (carrot's egpu_recovery): with PRE_RUN_BEHIND the rounds of pre-runs start right after the load (the first frame the
+# frame loop sees it), not at the first frame the hand-over may happen; a round that passed is used READY_S (carrot READY_SECONDS): a
+# frame the rule allows within it hands over at that frame; unused, it expires and a new round starts behind (not a failure); a round
+# slow (a judged probe over PRE_RUN_MAX_S) or disturbed (a small model frame late meanwhile) failed alone - the next one ROUND_DELAYS_S
+# [n - 1] after the n-th (carrot's DELAYS), ROUNDS of them the small model this start; an error, a NaN, no answer or the clearing
+# failing: the small model this start at once, as before. False: 183792dbe's (the first frame the hand-over may happen starts the only one).
+# KOVA: 불러온 직후 배경 판 · 통과 30초 유효(그 안 맞는 장에 바로 넘김) · 만료면 새 판 · 느림·늦음 10·30초 뒤 다시, 3판 실패면 작은 모델
+PRE_RUN_AHEAD = True
+READY_S = 30.  # carrot READY_SECONDS: a passed round is used this long / 통과 결과를 쓰는 초
+ROUND_DELAYS_S = (10., 30., 60.)  # carrot DELAYS: after the n-th failed round the next this much later / n번째 실패 뒤 다음 판까지
+ROUNDS = 3  # slow or disturbed rounds that keep the big model out of this start (the first right after the load) / 실패 판 수 상한
+# kova_egpu3ga_1224: the first frame of a hand-over while moving (not standstill()) waits MOVING_FIRST_WAIT_S (= big_model_proc.FRAME_WAIT_S,
+# not FIRST_FRAME_WAIT_S 0.5 s - the child is at its frame core since its round, only its policy moves at the RT); late or failed (no
+# answer, a NaN, an error) the quiet way back: the big model never drove - no output that frame, the small model from the next one,
+# ChestnutActive never on (set at the first good big frame of such a hand-over), so no bigModelFailed; the child back then ended, none
+# again this start, one big_failed line (first_frame_late / first_frame_failed). From its second frame the stock fallback as before; a
+# standstill hand-over as before. False: 183792dbe's. KOVA: 움직이며 넘긴 첫 장 0.1초 상한·조용한 되돌림(끄면 183792dbe)
+QUIET_FIRST = True
+MOVING_FIRST_WAIT_S = 0.100  # = big_model_proc.FRAME_WAIT_S / 움직이며 넘긴 첫 장 상한
 JOIN_SECONDS = 2.0  # the model curvature and acceleration joined over this (0: no join) / 이어 붙이는 초
 JOIN_ACCEL = True  # janpoo B (the parent 09:1x): the acceleration and shouldStop joined too / 목표 가속·정차 판단도 이어 붙임
 JOIN_ACCEL_DONE = 0.005  # m/s^2: the acceleration join ends once its part is under this after JOIN_SECONDS
@@ -298,6 +354,23 @@ def handover_reason(*, lat_active: bool, long_active: bool, v_ego: float, car_st
   if standstill(v_ego, car_standstill):
     return "standstill", []
   return None, ["driving"]
+
+
+def moving_press_reason(*, lat_active: bool, long_active: bool, v_ego: float, car_standstill: bool, steering_pressed: bool,
+                        gear_shifter=None, blinker: bool = False) -> tuple[str | None, list[str]] | None:
+  """kova_egpu3ga_1224 (janpoo 12/24 08:25:40 '3.가 까지 적용', 08:31:58 'carrot 방식의 빅 모델 전환까지'; MOVING_PRESS_HANDOVER): the one
+  cell of the rule that changed, seen before handover_reason (its source and answers stay 287ea6e9e's): the driver's force on the wheel
+  with steering or acceleration engaged, the car moving (not standstill()) and not in R or N is the moment ('steering' - carrot's
+  model_join.may_join takes steeringPressed; the hand takes what the switch moves) - but with a turn signal on (blinker: carState
+  leftBlinker or rightBlinker; PRESS_WAIT_BLINKER) it waits ('blinker': a lane change's push). Any other frame, the switch off too: None
+  - handover_reason's answer (the force standing, with nothing engaged or moving in R or N still waits there, 'steering').
+  KOVA: 바뀐 칸 하나만 — 맞물려 움직이는 중(R·N 아님) 핸들 힘 = 넘김('steering', 깜빡이면 'blinker' 기다림), 그 밖(끔 포함) None =
+  handover_reason 답 그대로(정차·꺼짐·R·N 움직임 중 핸들 힘은 지금처럼 'steering' 기다림, 287ea6e9e)."""
+  if not (MOVING_PRESS_HANDOVER and steering_pressed and (lat_active or long_active)):
+    return None
+  if standstill(v_ego, car_standstill) or gear_shifter in MOVING_BLOCKED_GEARS:
+    return None
+  return (None, ["blinker"]) if PRESS_WAIT_BLINKER and blinker else ("steering", [])
 
 
 def stale_inputs(sm, now_ns: int) -> list[str]:
@@ -432,6 +505,21 @@ class SmallFirst:
     self._out_t: float | None = None  # the last modelV2 (join's clock) - the new way only
     self._out_fid: int | None = None  # ... and its camera frame id
     self._first: dict | None = None  # the big model's first frames after the hand-over (FIRST_FRAMES) - the new way only
+    # kova_egpu3ga_1224: the rounds ahead (PRE_RUN_AHEAD) and the quiet way back of a first frame while moving (QUIET_FIRST)
+    self._ahead = False  # the rounds start right after the load (set when the frame loop sees it with the watcher's thread there)
+    self._round_no = 0  # rounds started
+    self._round_why: str | None = None  # why the last one started: 'load' / 'expired' / 'again'
+    self._round_sched: dict | None = None  # what a round thread made by the frame loop did to its scheduling first
+    self._fails = 0  # slow or disturbed rounds
+    self._ready_at: float | None = None  # when the frame loop took a passed round (clock): used READY_S
+    self._next_round_at: float | None = None  # a failed round's next one (clock)
+    self._ahead_logged: dict = {}  # the expiry / another round lines: when last written, per reason
+    self._ahead_unlogged: dict = {}  # ... and how many not written since
+    self._watch_cpus: set | None = None  # the watcher's cores (a round thread made by the frame loop takes them)
+    self._small_hold = None  # the model modeld had at a hand-over while moving (the small one): the quiet way back to it
+    self._gpu_hold = None  # modeld's ChestnutGpuState at that hand-over
+    self._small_back = None  # set the quiet way back: pick hands it back for the proxy modeld still holds
+    self._active_pending = False  # ChestnutActive (and the record's hand-over) at the first good big frame of that hand-over
 
   @classmethod
   def from_params(cls, params, chestnut: bool, models=None, long_smooth_s: float = 0.3, timeout: float = 60.) -> "SmallFirst":
@@ -714,6 +802,10 @@ class SmallFirst:
     normal scheduling and never modeld's realtime place. A thread that does not start: the frame loop's pre-runs as before.
     KOVA: 지켜보는 실에서 배경 실을 만듦(실시간 자리를 안 물려받음), 못 만들면 장 루프 안 가짜 입력."""
     try:
+      self._watch_cpus = os.sched_getaffinity(0)  # kova_egpu3ga_1224: the cores a later round's thread takes (the frame loop makes it)
+    except Exception:
+      self._watch_cpus = None
+    try:
       t = threading.Thread(target=self._behind_serve, args=(model,), name="kova-smallfirst-behind", daemon=True)
       t.start()
       self._behind_thread = t
@@ -732,12 +824,59 @@ class SmallFirst:
     self._behind_started = self._behind_running = True
     self._behind_go.set()
 
-  def _behind_serve(self, model) -> None:
+  def _round_start(self, why: str) -> None:
+    """kova_egpu3ga_1224 (PRE_RUN_AHEAD): the frame loop starts a round behind it - nothing waited for. The first ('load': the frame that
+    saw the load) is the watcher's thread, let go (one Event); a later one ('expired' / 'again') a thread made here that drops to the
+    watcher's scheduling before anything (carrot's background_scheduling: this frame loop is modeld's realtime place). A thread that does
+    not start: that round failed as an error would (the small model this start). KOVA: 판 시작 — 첫 판은 지켜보는 실의 실, 다음부터는
+    여기서 만든 실이 맨 먼저 지켜보는 실의 스케줄로 내림(기다림 0)."""
+    self._round_no += 1
+    self._round_why, self._round_sched = why, None
+    self._behind_reason = None
+    self._behind_small = {"frames": 0, "work_ms_max": 0., "gap_ms_max": 0., "dropped": 0, "late": None}
+    if not self._cancel.is_set():
+      self._behind_stop.clear()  # the round before's stop (a late small model frame) is not this one's
+    self._behind_started = self._behind_running = True
+    if self._round_no == 1:
+      self._behind_go.set()
+      return
+    try:
+      t = threading.Thread(target=self._behind_serve, args=(self.big, False), name="kova-smallfirst-behind", daemon=True)
+      self._behind_thread = t
+      t.start()
+    except Exception as e:
+      cloudlog.exception("kova_smallfirst: a round's thread did not start")
+      self._behind_running = False
+      self._behind_done = {"ok": False, "reason": "pre_run_failed", "extra": {"stop": "error", "run_error": type(e).__name__}}
+
+  def _behind_sched(self) -> dict:
+    """kova_egpu3ga_1224: a round's thread the frame loop made (modeld's SCHED_FIFO at its core) to the watcher's scheduling first -
+    SCHED_OTHER, the watcher's cores (carrot's background_scheduling). Never raises: what it did. KOVA: 장 루프가 만든 실 → OTHER·지켜보는 실 코어."""
+    got: dict = {}
+    try:
+      if os.sched_getscheduler(0) != os.SCHED_OTHER:
+        os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+      got["policy"] = os.sched_getscheduler(0)
+    except Exception as e:
+      got["policy_error"] = type(e).__name__
+    try:
+      if self._watch_cpus:
+        os.sched_setaffinity(0, self._watch_cpus)
+      got["cores"] = sorted(os.sched_getaffinity(0))
+    except Exception as e:
+      got["cores_error"] = type(e).__name__
+    return got
+
+  def _behind_serve(self, model, wait: bool = True) -> None:
     """The pre-runs' thread: waits for the frame loop's start, runs them, hands their end over (_behind_done). Never raises.
+    kova_egpu3ga_1224: wait False - a later round's thread the frame loop made: its scheduling dropped first, then the round.
     KOVA: 배경 실 — 시작 신호를 기다렸다 가짜 입력, 끝을 장 루프에 넘김(예외 안 던짐)."""
     done = None
     try:
-      self._behind_go.wait()
+      if wait:
+        self._behind_go.wait()
+      else:
+        self._round_sched = self._behind_sched()
       if self._cancel.is_set():
         return  # modeld left the big model (_stop_big): nothing to run
       done = self._behind_round(model)
@@ -815,10 +954,14 @@ class SmallFirst:
     fields = {"ms": rt_ms, "run_error": error, "ok": ok, "max_ms": PRE_RUN_MAX_S * 1e3, "checked": PRE_RUN_CHECKED,
               "child_ms": child_ms, "answer_ms": answer_ms, "call": "probe", "judged": "alone",
               "alone_ms": [round(s * 1e3, 1) for s in seconds], "alone_by": by, "rq_ms": rq_ms, "loop_ms": loop_ms, "cpu_ms": cpu_ms,
-              "where": where, **reset, "at": "behind", "handover_reason": self._behind_reason,
+              "where": where, **reset, "at": "ahead" if self._ahead else "behind", "handover_reason": self._behind_reason,
               "round_ms": round((self.timer() - t_begin) * 1e3, 1), "stop": stop, "small": dict(self._behind_small or {})}
     if back is not None:
       fields["child_back"] = back
+    if self._ahead:  # kova_egpu3ga_1224: which round, why it started, the failed ones before it, a later round thread's scheduling
+      fields.update({"round": self._round_no, "why": self._round_why, "fails": self._fails})
+      if self._round_sched is not None:
+        fields["sched"] = self._round_sched
     self.log_line("pre_run", fields)
     if ok:
       return {"ok": True, "reason": None, "extra": None}
@@ -882,6 +1025,8 @@ class SmallFirst:
   def pick(self, model, sm, DH, v_ego: float, chestnut_state=None):
     """The model for this frame: the big one from the hand-over on, else the one modeld has. (DH: modeld's DesireHelper, not used
     by the B rule.)"""
+    if self._small_back is not None and model is self.big:
+      return self._small_back  # kova_egpu3ga_1224: the quiet way back - modeld still holds the proxy: the small model from here
     if self.state == DONE:
       return model
     if self.state == BIG:
@@ -894,6 +1039,8 @@ class SmallFirst:
       self._loaded()
       if self.state != READY:
         return model
+    if self.pre_pending and self._ahead:
+      return self._pick_ahead(model, sm, v_ego, chestnut_state)  # kova_egpu3ga_1224: the rounds ahead (PRE_RUN_AHEAD)
     if self.pre_pending and self._behind_done is not None:
       # kova_egpub1_1224: the pre-runs behind the frame loop ended - failed: the small model this start, whatever this frame is;
       # passed: from here the hand-over rule as after the paused frame before. KOVA: 배경 가짜 입력 끝 — 실패면 작은 모델, 통과면 맞는 장에 넘김
@@ -901,12 +1048,7 @@ class SmallFirst:
       if not done["ok"]:
         self._failed(done["reason"], self.result[1] if self.result else None, self.clock(), done.get("extra"))
         return model
-    cc, cs = sm['carControl'], sm['carState']
-    reason, waits = handover_reason(lat_active=bool(cc.latActive), long_active=bool(cc.longActive), v_ego=v_ego,
-                                    car_standstill=cs.standstill, steering_pressed=bool(cs.steeringPressed),  # kova_revgear2_1221: None as is
-                                    gear_shifter=getattr(cs, "gearShifter", None))  # kova_revgear_1221: R·N 움직임 기다림
-    if reason is not None and CHECK_FRESH_INPUTS and (stale := stale_inputs(sm, self.clock_ns())):
-      reason, waits = None, [f"stale_{s}" for s in stale]
+    reason, waits, cc, cs = self._rule(sm, v_ego)
     now = self.clock()
     if reason is None:
       self._deferred(waits, now)
@@ -918,8 +1060,76 @@ class SmallFirst:
         return model
       self._pre_run_handover(reason)  # kova_prerunrt_1218: first the pre-runs, the child at its frame place; this frame the small model's
       return model
-    self._hand_over(reason, now, v_ego, cc, chestnut_state)
+    self._hand_over(reason, now, v_ego, cc, chestnut_state, model, cs)
     return self.big
+
+  def _rule(self, sm, v_ego: float):
+    """The hand-over rule on this frame's car inputs: (its reason or None, the waits, carControl, carState). kova_egpu3ga_1224: the turn
+    signals too (PRESS_WAIT_BLINKER; a fake input without them: off). KOVA: 이 장 차 입력으로 넘김 규칙(깜빡이 포함)."""
+    cc, cs = sm['carControl'], sm['carState']
+    kw = {"lat_active": bool(cc.latActive), "long_active": bool(cc.longActive), "v_ego": v_ego,
+          "car_standstill": cs.standstill, "steering_pressed": bool(cs.steeringPressed),  # kova_revgear2_1221: None as is
+          "gear_shifter": getattr(cs, "gearShifter", None)}  # kova_revgear_1221: R·N 움직임 기다림
+    blinker = bool(getattr(cs, "leftBlinker", False)) or bool(getattr(cs, "rightBlinker", False))
+    got = moving_press_reason(**kw, blinker=blinker)  # kova_egpu3ga_1224: the one new cell first / 바뀐 칸 먼저, 그 밖은 원문 규칙
+    reason, waits = got if got is not None else handover_reason(**kw)
+    if reason is not None and CHECK_FRESH_INPUTS and (stale := stale_inputs(sm, self.clock_ns())):
+      reason, waits = None, [f"stale_{s}" for s in stale]
+    return reason, waits, cc, cs
+
+  def _pick_ahead(self, model, sm, v_ego: float, chestnut_state):
+    """kova_egpu3ga_1224 (PRE_RUN_AHEAD): each frame with the big model loaded and its rounds ahead - a round's end taken (passed: used
+    READY_S; slow or disturbed: the next one ROUND_DELAYS_S later, ROUNDS of them or any other failure: the small model this start), a
+    passed round expired (a new one, not a failure), a failed round's next one started - all behind the frame loop, nothing waited for -,
+    then the rule: a frame it allows with a passed round within READY_S hands over at once; without one the small model goes on (no line
+    of its own: the rounds' pre_run lines and the expiry / another round lines say why). KOVA: 판 끝 받기·만료·다시(기다림 0) → 통과 30초 안 맞는
+    장 = 그 장에 넘김."""
+    now = self.clock()
+    done = self._behind_done
+    if done is not None and not self._behind_running:
+      self._behind_done = None
+      if done["ok"]:
+        self._ready_at = now
+      else:
+        stop = (done.get("extra") or {}).get("stop")
+        retry = stop in ("slow", "disturbed")  # the round alone failed; any other failure keeps the big model out at once
+        self._fails += retry
+        if not retry or self._fails >= ROUNDS:
+          self.pre_pending = False
+          extra = {**(done.get("extra") or {}), "round": self._round_no, "fails": self._fails}
+          self._failed(done["reason"], self.result[1] if self.result else None, now, extra)
+          return model
+        self._next_round_at = now + ROUND_DELAYS_S[min(self._fails, len(ROUND_DELAYS_S)) - 1]
+    if self._ready_at is not None and now - self._ready_at >= READY_S:
+      self._ahead_line("ahead_expired", now, {"age_s": round(now - self._ready_at, 2)})
+      self._ready_at = None
+      self._round_start("expired")
+    elif self._ready_at is None and self._next_round_at is not None and now >= self._next_round_at and not self._behind_running:
+      self._ahead_line("ahead_again", now, {"fails": self._fails})
+      self._next_round_at = None
+      self._round_start("again")
+    reason, waits, cc, cs = self._rule(sm, v_ego)
+    if reason is None:
+      self._deferred(waits, now)
+      return model
+    if self._ready_at is None:
+      return model  # a round runs or waits for its delay: the small model (its pre_run line, the ahead lines say why)
+    self.pre_pending = False
+    self._hand_over(reason, now, v_ego, cc, chestnut_state, model, cs)
+    return self.big
+
+  def _ahead_line(self, why: str, now: float, fields: dict) -> None:
+    """kova_egpu3ga_1224: a passed round expired ('ahead_expired') or a failed round's next one ('ahead_again') - a deferred line (the
+    hand-over still waits, the event its reason), each reason at most once a DEFER_REPEAT_S, the ones not written since counted.
+    KOVA: 만료·다시 줄 — 까닭마다 1분에 한 번 이하(그사이 안 쓴 수 셈)."""
+    last = self._ahead_logged.get(why)
+    if last is not None and now - last < DEFER_REPEAT_S:
+      self._ahead_unlogged[why] = self._ahead_unlogged.get(why, 0) + 1
+      return
+    self._ahead_logged[why] = now
+    unlogged, self._ahead_unlogged[why] = self._ahead_unlogged.get(why, 0), 0
+    self.log_line("deferred", {"waits": [why], "waited_s": round(now - self.t_ready, 2) if self.t_ready is not None else None,
+                               "round": self._round_no + 1, "unlogged": unlogged, **fields})
 
   def timing(self, model, t_cam, mt1, mt2, frame_id) -> None:
     """kova_bigtiming_1221: modeld's loop end, each frame after its sends (t_cam: the camera frames got, mt1/mt2: around the model's
@@ -941,7 +1151,9 @@ class SmallFirst:
     after the frame its pre-runs at the hand-over held the frame loop (passed, slow, the budget or an error alike): the camera
     frames that came meanwhile are not dropped frames, modeld counts its next frames' drops from zero (run_count = 0, as after
     its own fallback). Off, PRE_RUN_AT_HANDOVER False or no child: never (no pre-run here); kova_egpub1_1224: the pre-runs behind the
-    frame loop (PRE_RUN_BEHIND) hold no frame - never either. KOVA: 가짜 입력으로 쉰 장이면 한 번만 참(장 루프 밖 가짜 입력은 쉰 장 0)."""
+    frame loop (PRE_RUN_BEHIND) hold no frame - never either. kova_egpu3ga_1224: True once after the quiet way back of a first frame
+    while moving (_quiet_back: that frame waited up to MOVING_FIRST_WAIT_S and sent nothing - modeld's frame drops from zero after it, as
+    after its own fallback). KOVA: 가짜 입력으로 쉰 장이면 한 번만 참(장 루프 밖 가짜 입력은 쉰 장 0, 조용한 되돌림 뒤 한 번 참)."""
     paused, self._paused = self._paused, False
     if paused:
       self._pose_next = True  # kova_prerunrt_1218 3부: the next frame's pose (pose_still_after_pause)
@@ -966,8 +1178,11 @@ class SmallFirst:
       fields = {"load_s": load_s, "t_s": round(now - self.t0, 2)}
       if self.pre_run_at_handover(model):  # kova_prerunrt_1218: its pre-runs still to come, at the hand-over
         self.pre_pending = True
-        fields["pre_run_at"] = "behind" if self._behind_on() else "handover"  # kova_egpub1_1224: behind the frame loop
+        self._ahead = PRE_RUN_AHEAD and self._behind_on()  # kova_egpu3ga_1224: the rounds from right here, behind the frame loop
+        fields["pre_run_at"] = "ahead" if self._ahead else "behind" if self._behind_on() else "handover"  # kova_egpub1_1224: behind
       self.log_line("big_loaded", fields)
+      if self._ahead:
+        self._round_start("load")
     else:
       self._failed(reason, load_s, now)
 
@@ -992,16 +1207,31 @@ class SmallFirst:
     self._defer_t, self._defer_waits = now, list(waits)
     self.log_line("deferred", {"waits": list(waits), "waited_s": round(now - self.t_ready, 2) if self.t_ready is not None else None})
 
-  def _hand_over(self, reason: str, now: float, v_ego: float, cc, chestnut_state) -> None:
+  def _hand_over(self, reason: str, now: float, v_ego: float, cc, chestnut_state, small=None, cs=None) -> None:
     self.state, self.n = BIG, 0
     self.handover = {"reason": reason, "t_s": round(now - self.t0, 2),
                      "waited_s": round(now - self.t_ready, 2) if self.t_ready is not None else None,
                      "v": round(float(v_ego), 3), "lat": bool(cc.latActive), "long": bool(cc.longActive)}
     if self.t_pre_end is not None:  # kova_prerunrt_1218: seconds from the end of the pre-runs at the hand-over
       self.handover["after_pre_run_s"] = round(now - self.t_pre_end, 2)
-    self._put("ChestnutActive", True)
+    if cs is not None:  # kova_egpu3ga_1224: the driver's force and a turn signal at that frame / 핸들 힘·깜빡이
+      self.handover.update({"press": bool(getattr(cs, "steeringPressed", False)),
+                            "blinker": bool(getattr(cs, "leftBlinker", False)) or bool(getattr(cs, "rightBlinker", False))})
+    if self._ahead:  # kova_egpu3ga_1224: the passed round's age, its number, the failed ones / 판 나이·번호·실패 수
+      self.handover.update({"ahead_age_s": round(now - self._ready_at, 2) if self._ready_at is not None else None,
+                            "round": self._round_no, "fails": self._fails})
+    # kova_egpu3ga_1224 (QUIET_FIRST): while moving its first frame waits MOVING_FIRST_WAIT_S and, late or failed, goes the quiet way back;
+    # ChestnutActive and the record's hand-over then at its first good frame (join). KOVA: 움직이며 — 첫 장 0.1초·조용한 되돌림
+    quiet = (QUIET_FIRST and small is not None and cs is not None and hasattr(self.big, "kova_quiet")
+             and not standstill(v_ego, getattr(cs, "standstill", None)))
+    if quiet:
+      self.big.kova_first_wait_s, self.big.kova_quiet = MOVING_FIRST_WAIT_S, self._quiet_back
+      self._small_hold, self._gpu_hold, self._active_pending = small, chestnut_state, True
+    else:
+      self._put("ChestnutActive", True)
     if hasattr(self.big, "kova_child"):  # kova_carrotproc_1217: the child's metrics for this send, modeld's place for the child
       from openpilot.kovapilot.models import big_model_proc
+      self.handover["first_wait_ms"] = round((MOVING_FIRST_WAIT_S if quiet else big_model_proc.FIRST_FRAME_WAIT_S) * 1e3, 1)
       self.big.kova_gpu = chestnut_state if chestnut_state is not None else self._gpu
       if big_model_proc.RT_AT_HANDOVER:
         self.big.kova_go_realtime()
@@ -1010,8 +1240,35 @@ class SmallFirst:
       chestnut_state.sends = 0  # the eGPU metrics read at its next send, as at a stock start
     if self._behind_thread is not None:  # kova_egpub1_1224: the first frames' times from here (first_frames)
       self._first = {"child_ms": [], "rt_ms": [], "gap_ms": [], "dropped": []}
-    if self.models is not None:
+    if self.models is not None and not quiet:
       self.models.handed_over()
+
+  def _quiet_back(self, why: str, error: str | None, waited_s: float | None, limit_s: float | None):
+    """kova_egpu3ga_1224 (QUIET_FIRST): the first frame of a hand-over while moving late or failed (the proxy's run calls it, in modeld's
+    frame loop, instead of raising into modeld's stock fallback - 'Big Model Failed'): the big model never drove. The small model for
+    pick from here (modeld still holds the proxy), the child off modeld's core first (kova_go_back, as a failed pre-run's), the proxy no
+    longer the big model (chestnut False, no memory backup or timing for this frame), modeld's chestnutGpuState back to the small one,
+    this frame no output (None, as OutputHold's held frame), modeld's frame drops from zero after it (pre_run_paused once), ChestnutActive
+    never on, the small model this start (_failed: ChestnutLoading off, one big_failed line, the child ended, none again). Never raises.
+    KOVA: 움직이며 넘긴 첫 장이 늦거나 실패 — 조용한 되돌림(그 장 출력 없음·다음 장부터 작은 모델·Big Model Failed 없음)."""
+    self._small_back = self._small_hold
+    self._active_pending = False
+    try:
+      big = self.big
+      back = self._child_back(big)
+      big.chestnut = False
+      big.kova_hold_backup = None
+      big.kova_timing = None
+      if self._gpu_hold is not None:
+        self._gpu_hold.big = False
+      self._paused = True
+      self._first = None
+      self._failed("first_frame_late" if why == "late" else "first_frame_failed", self.result[1] if self.result else None, self.clock(),
+                   {"why": why, "run_error": error, "waited_ms": _ms(waited_s), "limit_ms": _ms(limit_s), "child_back": back,
+                    "handover": {k: _round(v) for k, v in self.handover.items()}})
+    except Exception:
+      cloudlog.exception("kova_smallfirst: the quiet way back failed")
+    return None
 
   def _fell_back(self) -> None:
     self.state = DONE
@@ -1045,6 +1302,11 @@ class SmallFirst:
       return action
     k_big, a_big = float(action.desiredCurvature), float(action.desiredAcceleration)
     if self.n == 0:
+      if self._active_pending:  # kova_egpu3ga_1224: the first good big frame of a hand-over while moving - from here it drives
+        self._active_pending = False
+        self._put("ChestnutActive", True)
+        if self.models is not None:
+          self.models.handed_over()
       self.delta = (self.last_base - k_big) if self.last_base is not None and self.frames > 0 else 0.
       prev = self.last_accel if self.last_accel is not None else a_big
       # the smoothing's target stepped at the hand-over by (its output before - its new output) / alpha (the raw gap); joined, the

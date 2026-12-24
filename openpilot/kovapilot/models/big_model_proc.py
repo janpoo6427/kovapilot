@@ -51,6 +51,11 @@ kova_place asks the child (one way, never waits) to run its calls at the frame c
 frame loop there; kova_probe(measure=True) asks for and keeps what the child's answer adds then (last_rq_s: the run's wait for a CPU,
 None when not counted; last_cpu_s; last_where). The hand-over's kova_go_realtime and a failure's kova_go_back as before.
 KOVA: 장 루프 밖 가짜 입력 — kova_place(자식을 7번·SCHED_OTHER 로, 한 방향) · kova_probe 가 자식 답의 CPU 차례 기다림·CPU 시간·자리를 남김.
+kova_egpu3ga_1224 (janpoo 12/24 08:25:40 '3.가 까지 적용', 08:31:58 'carrot 방식의 빅 모델 전환까지'; small_first.PRE_RUN_AHEAD, QUIET_FIRST): the rounds
+of pre-runs may come again (a passed one expired, a slow one tried again) - kova_place and kova_go_back each once per round now (a place
+after a move back sends PLACE again); the first frame of a hand-over while moving waits kova_first_wait_s (small_first.MOVING_FIRST_WAIT_S,
+not FIRST_FRAME_WAIT_S) and, late or failed, calls kova_quiet (small_first's quiet way back) instead of raising - no output that frame.
+KOVA: 판을 다시 돌릴 수 있게 kova_place·kova_go_back 을 판마다 한 번 · 움직이며 넘긴 첫 장은 0.1초 상한, 늦거나 실패면 조용한 되돌림(그 장 출력 없음).
 """
 import importlib
 import json
@@ -339,6 +344,10 @@ class BigModelProxy:
     self.last_rq_s: float | None = None
     self.last_cpu_s: float | None = None
     self.last_where: dict | None = None
+    # kova_egpu3ga_1224 (small_first.QUIET_FIRST): a hand-over while moving - its first frame's wait (None: FIRST_FRAME_WAIT_S) and the
+    # quiet way back small_first gives it, called instead of raising when that first frame is late or fails (then None comes back)
+    self.kova_first_wait_s: float | None = None
+    self.kova_quiet: Callable | None = None
     self.backup: RemoteBackup | None = None
     # kova_bigtiming_1221: the 1 s timing line of this big model (None: big_timing.ON off) / 1초 단계 시간 줄
     self.kova_timing = big_timing.FrameTiming() if big_timing.ON else None
@@ -348,6 +357,24 @@ class BigModelProxy:
     return self.kova_child.proc.pid
 
   def run(self, bufs, transforms, inputs, after_enqueue=None):
+    """modeld's frame (the stock ModelState.run's way, in the child). kova_egpu3ga_1224: the first frame of a hand-over while moving
+    (kova_quiet given) - late, a NaN, an error or the child gone - goes the quiet way back (kova_quiet(why, error, waited, limit) -> None:
+    no output this frame) instead of raising into modeld's stock fallback; any later frame raises as before. KOVA: 움직이며 넘긴 첫 장만
+    실패를 조용한 되돌림으로(그 장 출력 없음), 둘째 장부터는 지금처럼 오류."""
+    quiet, self.kova_quiet = (self.kova_quiet if self.kova_frames == 0 else None), None
+    if quiet is None:
+      return self._run(bufs, transforms, inputs, after_enqueue)
+    limit = FIRST_FRAME_WAIT_S if self.kova_first_wait_s is None else self.kova_first_wait_s
+    self.last_wait_s = None
+    try:
+      return self._run(bufs, transforms, inputs, after_enqueue)
+    except Exception as e:
+      text = str(e)
+      why = "late" if text.startswith("the big model process late") else "nonfinite" if text == "model output not finite" else "error"
+      self.kova_nonfinite = None  # nothing for OutputHold: this frame is not raised
+      return quiet(why, f"{type(e).__name__}: {text}"[:200], self.last_wait_s, limit)
+
+  def _run(self, bufs, transforms, inputs, after_enqueue=None):
     bp = self.kova_child
     c0 = time.monotonic()  # kova_bigtiming_1221: the steps' marks (clock reads only)
     for i, key in enumerate(self.vision_input_names):
@@ -359,6 +386,8 @@ class BigModelProxy:
     args = {"tf": {k: np.asarray(transforms[k], dtype=np.float32) for k in self.vision_input_names},
             "in": {k: np.array(v) for k, v in inputs.items()}, "smu": smu}
     wait = FIRST_FRAME_WAIT_S if self.kova_frames == 0 else FRAME_WAIT_S
+    if self.kova_frames == 0 and self.kova_first_wait_s is not None:
+      wait = self.kova_first_wait_s  # kova_egpu3ga_1224: a hand-over while moving (small_first.MOVING_FIRST_WAIT_S)
     self.kova_frames += 1
     t0 = time.perf_counter()
     m0 = time.monotonic()
@@ -465,11 +494,13 @@ class BigModelProxy:
 
   def kova_place(self) -> None:
     """kova_egpub1_1224 (small_first.PRE_RUN_BEHIND): the child's calls to the frame core (RUN_CORE) at SCHED_OTHER for the pre-runs
-    behind modeld's frame loop - one way, never waits (the child applies it before the next call, big_model_worker.on_place). Once.
-    KOVA: 장 루프 밖 가짜 입력용 자리 요청(7번·SCHED_OTHER, 한 방향·한 번)."""
+    behind modeld's frame loop - one way, never waits (the child applies it before the next call, big_model_worker.on_place). Once
+    (kova_egpu3ga_1224: once per round - after a kova_go_back it is sent again).
+    KOVA: 장 루프 밖 가짜 입력용 자리 요청(7번·SCHED_OTHER, 한 방향·판마다 한 번)."""
     if self.kova_placed:
       return
     self.kova_placed = True
+    self.kova_back = None  # kova_egpu3ga_1224: placed again (another round) - a failure then moves it back again
     try:
       self.kova_child.send("PLACE", {"core": RUN_CORE})
     except Exception:
@@ -482,13 +513,15 @@ class BigModelProxy:
     thread, sched_*(0)), and a main thread's id is its process id: the Popen pid. What the child still does then - the rest of a warmup,
     its STOP, its exit - no longer holds modeld's core: SCHED_FIFO never takes the core from a thread of the same priority, so at
     RUN_CORE and RUN_PRIO modeld's frame loop waited for it (the sim: 119 ms of CPU at the child's exit, two modelV2 late, a camera frame
-    dropped). Once (later calls: what it did then); a child already ended (reaped): nothing. Never raises: each step's result or the
+    dropped). Once (later calls: what it did then; kova_egpu3ga_1224: once per kova_place - another round's failure moves it back again);
+    a child already ended (reaped): nothing. Never raises: each step's result or the
     name of its error. KOVA: 넘길 때 가짜 입력이 실패하면 끝내기 전에 자식 주 실을 불러오기 자리로(OTHER·0~3번·nice 10 이상) — 7번을 안 뺏게."""
     if self.kova_back is not None:
       return self.kova_back
     t0 = time.perf_counter()
     got: dict = {}
     self.kova_back = got
+    self.kova_placed = False  # kova_egpu3ga_1224: another round (small_first.PRE_RUN_AHEAD) places it again
     try:
       bp = self.kova_child
       tid = bp.proc.pid
