@@ -29,6 +29,14 @@ NORMAL = {level: 6.0 * GAP_SCALE[level] for level in LEVELS}  # the frame's MPC 
 V0 = 30.0 / 3.6
 
 
+# KOVA kova_creepgo4_1224: these scenes pin rolling in under CREEP_SPEED behind a standing lead; the glide (A, from GLIDE_SPEED down)
+# now stops for such a lead before that, so they run with it off - the rolling-in path as it was (the glide: test_creepgo4_1224.py).
+# KOVA: 장푸님 12/24 18:28:41 글 1585590026404896851 '가로 하자'(2-가) — 옛 굴러 켬 시험은 A 끈 채 그대로 돌림.
+@pytest.fixture(autouse=True)
+def _glide_off(monkeypatch):
+  monkeypatch.setattr(sc, "GLIDE_SPEED", 0.0)
+
+
 # --- the gates and the cap on StandCreep alone --------------------------------------------------------------------------------------
 
 def fake(d=6.3, *, v_lead=0.0, track=7001, present=True, radar=True, model_off=0.0, prob=0.9, model_stop=False, buttons=0):

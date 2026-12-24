@@ -398,7 +398,9 @@ class PlannerAddon:
     approach_enabled = self.CP.openpilotLongitudinalControl and not reset_state and not sm['controlsState'].forceDecel and not self.kova_stock_decel
     a_approach = self.update_approach(sm['radarState'], v_ego, personality, a_prev, approach_enabled,
                                       min(c[0] for c in candidates))
+    i_approach = None  # KOVA kova_creepgo4_1224: its place (gliding raises it too). KOVA: 먼 앞차 후보 자리
     if a_approach is not None:
+      i_approach = len(candidates)
       candidates.append((a_approach, LongitudinalPlanSource.lead0, False))
 
     # KOVA kova_stopaeb2_1206 E1: straight to the deceleration limit, past the MPC's gentle ramp, with openpilot longitudinal only
@@ -417,7 +419,16 @@ class PlannerAddon:
     # KOVA: 다가가는 동안 모델 후보(서라 포함)를 빼고 그 자리에 슬금 상한, 끝나면 서라 켴 끝 램프(다른 후보는 그대로 이김)
     self.kova_creep_model = None
     creep = self.kova_stand_creep
-    if creep.active:
+    if creep.active and creep.glide:
+      # KOVA kova_creepgo4_1224 (janpoo 12/24 15:55:39 '자연스럽게 … 다시 가속했다 줄이는 그런거 없이', A): gliding in to the target, the lead MPC, the
+      # model and the approach candidates are raised to the glide cap (max: never more braking than they ask, never over 0 while they
+      # brake), their stop off; the others (cruise, the speed caps, E1 and its release) win as they are. KOVA: A — MPC·모델·먼 앞차
+      # 후보를 A 감속까지만 덜 밟게(더 밟지 않음, 밟는 동안 0 위로 안 감, 서라 끔), 나머지(크루즈·상한·E1)는 그대로 이김
+      self.kova_creep_model = candidates[2]
+      for i in (0, 2) if i_approach is None else (0, 2, i_approach):
+        a_i, source_i, _ = candidates[i]
+        candidates[i] = (max(a_i, creep.cap), source_i, False)
+    elif creep.active:
       self.kova_creep_model = candidates[2]
       candidates[2] = (creep.cap, LongitudinalPlanSource.lead0, False)
       # the lead MPC counts while it slows down (its 0.1 m/s^2 stop line under 0.3 m/s would hold the creep). KOVA: MPC 는 줄일 때만

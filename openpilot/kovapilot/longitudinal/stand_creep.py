@@ -26,6 +26,21 @@ the target as its stop distance (long_mpc kova_stop_distance) and counts while i
 would hold a creep of 1-2 m: it asks +0.08-+0.16 there; rolled in, its braking is left out too, kova_creepgo_1224); cruise, the
 speed caps, the approach, E1 and its release win as they are.
 The launch state's start (the 0.5 s standing release confirm, the go cap +0.3 until the wheels roll) is as for any start.
+Gliding in (kova_creepgo4_1224, A): slowing down to stop (the last plan under 0 or the model saying stop) at CREEP_SPEED up to
+GLIDE_SPEED behind the radar lead standing as for rolling in (the same rolled timer, its share and ROLL_LEAD_STANDING_SHARE), dRel
+over the target + GLIDE_START_MARGIN_M and at most the frame's MPC stop distance + ROLL_NEAR_M + v^2 / (2 x GLIDE_FAR_DECEL), the
+other start doors as for rolling in: from then on the plan stops at the target at once - no stand at the MPC's place first, no rolled
+creep under CREEP_SPEED, never speeding up again. glide_accel(): to stop the distance left to the target + GLIDE_AIM_M (as it will
+be GLIDE_LOOKAHEAD_S ahead at our speed) - an even deceleration down to GLIDE_TAIL_SPEED keeping the tail's
+distance (GLIDE_TAIL_SPEED^2 / (2 x GLIDE_TAIL_DECEL)), at most twice the direct one (v^2 / (2 x the distance)), then the direct
+one (about GLIDE_TAIL_DECEL: the stop without a jolt), at least GLIDE_TAIL_MIN; its cap starts at the last plan (under 0), rises at
+most CREEP_RELEASE_JERK and goes down at most END_JERK. The planner raises the lead MPC, the model and the approach candidates to
+the cap (max: never more braking than they ask, never over 0 while they brake), their stop off; cruise, the speed caps, E1 and its
+release win as they are; the MPC keeps the frame's stop distance (the lead where it is, FCW as it is). It ends having stood
+(standing under GLIDE_STOOD_SPEED or for
+GLIDE_STOOD_S - 'reached': the stop after it as a rolled creep's first stand) or at the target moving ('reached'), else by the
+rolled creep's end doors (the speed door at GLIDE_SPEED) with its ramp. It never starts under CREEP_SPEED - rolling in there as
+before (the same bytes).
 Rolling in (kova_creepgo_1224, B): no stand first - the creep cap starts at the last plan (also under END_ACCEL) and rises at
 CREEP_RELEASE_JERK while under 0, at CREEP_JERK over it as after a stand, never under itself while under END_ACCEL (no step up
 or down); the end, its ramp and the stop after it as below. A rolled creep that stands short ends ('stood again') and the creep
@@ -59,6 +74,15 @@ KOVA: (kova_creepgo3_1224, 장푸님 12/24 15:19:10 글 1585542333284487290 '3.B
 '앞차 0.5초 서 있음'은 지난 0.5초 장 중 90 % 이상(20 Hz: 0.5초 안 10장 중 9장 — 띠 밖 1장까지)이 서 있고 그 장도 서 있으면 됨(같은
 번호가 0.5초 내내, 놓침·번호 바뀜은 처음부터) · 띠 밖 장이 0.5초 안 2장 이상(이어서 둘 포함)이면 지금처럼 처음부터 셈 · 선 뒤 켬·
 굴러 켠 뒤 끝 문·다른 차는 바이트 같음.
+KOVA: (kova_creepgo4_1224, 장푸님 12/24 15:55:39 글 1585551516582809703 '근데 정차시에 자연스럽게멈췄으면 좋겠는데 속도를 줄이다가 다시
+가속했다 줄이는 그런거 없이' → 부모 16:04:56 글 1585553850444812399 정할 것 A(추천), 16:40까지 답 없음 → A) 서 있는 앞차 확인되면
+처음부터 단 목표 자리를 보고 한 번에 고르게 줄여 섬 — 서려고 줄이는 중(앞 계획 < 0 또는 모델 서라) 시속 3~20 km, 같은 번호 레이더 앞차가
+굴러 켬과 같은 판단으로 서 있음(늦음 몫·90 %), 모델 앞차 1.5 m 안, 앞차 거리 - 목표 > 0.3 m, 앞차가 그 장 MPC 멈춤 거리 + 3 m +
+v²/(2 x 0.8) 안이면 켬 · 감속 = 남은 거리(앞차 거리 - 목표 - 0.1 - 0.3초 x v)에서 시속 1.6 km 까지 고르게(끝 몫 0.45²/(2 x 0.2) m
+남김, 바로 서는 감속의 2배까지), 그 밑은 바로 서는 감속 v²/(2 x 남은 거리)(약 0.2 — 서는 순간 꿀렁 없이), 최소 0.05 — 앞 계획에서 올림 3.0·
+내림 1.0 m/s³ · 계획은 MPC·모델·먼 앞차 후보를 이 값까지만 덜 밟음(더 밟지 않음, 밟는 동안 0 위로 안 감, 서라 끔) · MPC 멈춤 거리·
+FCW 는 진짜 앞차 그대로 · 서면 끝(시속 0 또는 0.25초 섬 — 그 뒤 굴러 켠 정차와 같음), 끝 문·램프는 굴러 켬과
+같음(속도 문만 시속 20 km) · 시속 3 km 밑에서는 안 켬(굴러 켬·선 뒤 다가감 바이트 같음) · 다른 차 바이트 같음.
 """
 from math import isfinite, sqrt
 
@@ -115,6 +139,20 @@ ROLL_LEAD_LAG_S = 0.25           # s: rolling in, vLead - this x min(aEgo, 0) un
 # 20 Hz: 9 of those 10 frames (one out of the band at most); two out of the band within LEAD_STOPPED_NS (two in a row too) start it
 # anew as before. KOVA: 굴러 켬 — 0.5초 안 장 중 90 % 이상(20 Hz 10장 중 9장, 띠 밖 1장까지)·그 장도 서 있음, 0.5초 안 띠 밖 2장부터 처음부터
 ROLL_LEAD_STANDING_SHARE = 0.9   # rolling in, this share of the frames of the last LEAD_STOPPED_NS standing. KOVA: 굴러 켬 서 있음 장 몫 90 %
+# KOVA kova_creepgo4_1224 (janpoo 12/24 15:55:39 message 1585551516582809703 '자연스럽게 … 다시 가속했다 줄이는 그런거 없이', the parent's
+# 16:04:56 A, no answer by 16:40 -> A): slowing down behind a standing radar lead from GLIDE_SPEED the plan stops at the target at once
+# (the closed loop of 2cac67857: the MPC's place 5.4-5.7 m at -1.0 to -1.2, the rolled creep under 3 km/h releasing it at 3.0 m/s^3 in
+# 0.4 s, the speed low 0.1-1.6 km/h and up again to 2.4-2.75 km/h, kova_creepgo3chk_1224 RESULT 3-2). KOVA: A — 처음부터 단 목표에 한 번에
+GLIDE_SPEED = 20.0 / 3.6         # m/s: under it (and at CREEP_SPEED or over) to start. KOVA: 시속 3~20 km 에서 켬
+GLIDE_FAR_DECEL = 0.8            # m/s^2: dRel at most the frame's MPC stop + ROLL_NEAR_M + v^2 / (2 x this). KOVA: 켬 거리 상한
+GLIDE_START_MARGIN_M = 0.3       # m: dRel over the target + this to start. KOVA: 켬 문(목표 + 0.3 m)
+GLIDE_AIM_M = 0.1                # m: it aims this far behind the target. KOVA: 목표 0.1 m 뒤 겨냥
+GLIDE_LOOKAHEAD_S = 0.3          # s: the distance left as it will be after this (the car's lag). KOVA: 0.3초 뒤 거리로
+GLIDE_TAIL_SPEED = 0.45          # m/s: under it the tail (the stop without a jolt). KOVA: 시속 1.6 km 밑 끝
+GLIDE_TAIL_DECEL = 0.2           # m/s^2: the tail's deceleration, its distance kept. KOVA: 끝 감속 0.2(그 거리 남김)
+GLIDE_TAIL_MIN = 0.05            # m/s^2: at least this to stand. KOVA: 끝 최소 감속
+GLIDE_STOOD_SPEED = 0.001        # m/s: standing and under it (or standing GLIDE_STOOD_S) it has stood. KOVA: 선 것 — 시속 0(또는 0.25초 섬)
+GLIDE_STOOD_S = 0.25             # s: standing this long it has stood. KOVA: 0.25초
 END_ACCEL = -0.5                 # m/s^2: the end ramp goes down to this. KOVA: 끝 램프 바닥
 STOP_DISTANCE_BACK_NS = 2_000_000_000  # once our speed passes CREEP_SPEED the MPC stop distance goes back over this. KOVA: 2초에 되돌림
 HELD_LOST_NS = 1_000_000_000  # the crept stop keeps its lead through a radar dropout this short. KOVA: 레이더 놓침 1초까지 같은 앞차
@@ -128,6 +166,19 @@ def roll_lead_standing(v_lead: float, a_ego: float) -> bool:
     return False
   a = min(a_ego, 0.0) if isfinite(a_ego) else 0.0
   return abs(v_lead) < LEAD_STOPPED_SPEED or abs(v_lead - ROLL_LEAD_LAG_S * a) < LEAD_STOPPED_SPEED
+
+
+def glide_accel(d_left: float, v_ego: float) -> float:
+  """KOVA kova_creepgo4_1224 (A): to stop d_left ahead (the distance left to the target + GLIDE_AIM_M, GLIDE_LOOKAHEAD_S ahead) - over
+  GLIDE_TAIL_SPEED an even deceleration to it keeping the tail's distance, at most twice the direct one; then the direct one v^2 / (2
+  d_left) (about GLIDE_TAIL_DECEL); at least GLIDE_TAIL_MIN. KOVA: 시속 1.6 km 까지 고르게(끝 몫 남김), 그 밑은 바로 서는 감속(약 0.2)."""
+  v = max(v_ego, 0.0) if isfinite(v_ego) else 0.0
+  direct = v * v / (2.0 * max(d_left, 0.05))
+  keep = GLIDE_TAIL_SPEED ** 2 / (2.0 * GLIDE_TAIL_DECEL)
+  a = direct
+  if v > GLIDE_TAIL_SPEED and d_left > keep:
+    a = min((v * v - GLIDE_TAIL_SPEED ** 2) / (2.0 * max(d_left - keep, 0.05)), 2.0 * direct)
+  return float(-max(a, GLIDE_TAIL_MIN))
 
 
 def creep_target(personality) -> float | None:
@@ -185,6 +236,8 @@ class StandCreep:
     # stood (a rolled stop: not yet). KOVA: 굴러 켬·앞 계획에서 올리는 중·이 정차에서 섬
     self.rolled = self.release = False
     self.stood = True
+    self.glide = False  # KOVA kova_creepgo4_1224 (A): gliding in to the target. KOVA: 처음부터 단 목표에 섬(켜진 동안)
+    self.glide_still = 0
     self.reason = "off"
 
   def _lead_standing(self, lead, now_ns: int) -> bool:
@@ -232,6 +285,24 @@ class StandCreep:
       return True
     return bool(getattr(getattr(sm["modelV2"], "action", None), "shouldStop", False))
 
+  def _glide_start(self, sm, lead, *, standing: bool, v_ego: float, target, buttons: bool, lead_go_state: int, restoring: bool,
+                   a_prev: float, normal_stop_distance: float, standing_lead_rolled: bool, matches: bool) -> bool:
+    """KOVA kova_creepgo4_1224 (A): slowing down to stop at CREEP_SPEED up to GLIDE_SPEED behind the radar lead standing as for rolling in,
+    the model lead on it, dRel over the target + GLIDE_START_MARGIN_M and at most the frame's MPC stop + ROLL_NEAR_M + v^2 / (2 x
+    GLIDE_FAR_DECEL), no button, kovaLeadGo 0, no restore. KOVA: A 켬 문 — 시속 3~20 km·굴러 켬과 같은 서 있음·거리·허용."""
+    if target is None or standing or not (CREEP_SPEED <= v_ego < GLIDE_SPEED) or buttons or lead_go_state != 0 or restoring:
+      return False
+    if not (lead.present and lead.radar and isfinite(lead.dRel) and isfinite(normal_stop_distance) and standing_lead_rolled and matches):
+      return False
+    d = float(lead.dRel)
+    if not (target + GLIDE_START_MARGIN_M < d <= normal_stop_distance + ROLL_NEAR_M + v_ego ** 2 / (2.0 * GLIDE_FAR_DECEL)):
+      return False
+    if self.count >= MAX_PER_STOP:
+      return False
+    if isfinite(a_prev) and a_prev < 0.0:
+      return True
+    return bool(getattr(getattr(sm["modelV2"], "action", None), "shouldStop", False))
+
   def update(self, sm, *, allowed: bool, standing: bool, v_ego: float, personality, lead_go_state: int, restoring: bool,
              a_prev: float, normal_stop_distance: float, now_ns: int) -> None:
     """KOVA: 그 장 다가가기 판단(MPC 앞) — 켬·이어 감·끝·끝 램프·MPC 멈춤 거리·출발 증거용 간 거리."""
@@ -257,6 +328,7 @@ class StandCreep:
 
     if self.active:
       why = None
+      self.glide_still = self.glide_still + 1 if (self.glide and standing) else 0  # KOVA kova_creepgo4_1224: frames standing gliding
       if buttons:
         why = "button"
       elif not (lead.present and lead.radar):
@@ -268,17 +340,25 @@ class StandCreep:
         why = "lead moves"
       elif not matches:
         why = "model lead apart"
-      elif v_ego >= CREEP_SPEED:
+      elif v_ego >= (GLIDE_SPEED if self.glide else CREEP_SPEED):  # KOVA kova_creepgo4_1224: gliding, at GLIDE_SPEED
         why = "speed"
       elif lead_go_state != 0:
         why = "lead go"
       elif restoring:
         why = "restore"
-      elif float(lead.dRel) <= self.target + END_MARGIN_M:
+      elif (((standing and (abs(v_ego) < GLIDE_STOOD_SPEED or self.glide_still * self.dt >= GLIDE_STOOD_S - 1e-9)) or  # KOVA kova_creepgo4_1224:
+             float(lead.dRel) <= self.target) if self.glide else float(lead.dRel) <= self.target + END_MARGIN_M):  # gliding, stood or at it
         why = "reached"
-      elif self.moved and standing:
+      elif self.moved and standing and not self.glide:  # KOVA kova_creepgo4_1224: gliding, the stood door above
         why = "stood again"
-      if why is None:
+      if why is None and self.glide:
+        # KOVA kova_creepgo4_1224 (A): the even deceleration to the target, from the last plan up at most CREEP_RELEASE_JERK and down at most
+        # END_JERK, never over 0. KOVA: 단 목표까지 고른 감속 — 올림 3.0·내림 1.0 m/s³, 0 위로 안 감
+        left = float(lead.dRel) - (self.target + GLIDE_AIM_M) - max(v_ego, 0.0) * GLIDE_LOOKAHEAD_S
+        want = glide_accel(left, v_ego)
+        self.cap = float(min(0.0, max(self.cap - END_JERK * self.dt, min(want, self.cap + CREEP_RELEASE_JERK * self.dt))))
+        self.reason = "gliding"
+      elif why is None:
         self.moved = self.moved or v_ego >= 0.3
         left = float(lead.dRel) - (self.target + CREEP_AIM_M) - max(v_ego, 0.0) * CREEP_LOOKAHEAD_S
         v_aim = min(CREEP_SPEED_AIM, sqrt(2.0 * CREEP_DECEL * max(left, 0.0)))
@@ -300,11 +380,27 @@ class StandCreep:
         elif not standing:
           self.ending = True
           self.end_accel = float(min(a_prev, 0.0))
+        if self.glide and standing and why == "reached" and lead.present and lead.radar:
+          # KOVA kova_creepgo4_1224 (A): stood at the end, the stop after it as a rolled creep's first stand (this frame a stop anew)
+          # KOVA: 서서 끝 — 그 뒤는 굴러 켠 정차의 처음 선 장과 같음
+          self.in_stop, self.travel, self.back_since, self.stood = True, 0.0, None, False
+          self.held_track, self.held_d, self.held_lost_since = int(lead.radarTrackId), float(lead.dRel), None
+        self.glide = False
     elif self.ending:
       if standing:
         self.ending = False
       else:
         self.end_accel = max(END_ACCEL, self.end_accel - END_JERK * self.dt)
+    if not self.active and not self.ending and self._glide_start(
+        sm, lead, standing=standing, v_ego=v_ego, target=target, buttons=buttons, lead_go_state=lead_go_state, restoring=restoring,
+        a_prev=a_prev, normal_stop_distance=normal_stop_distance, standing_lead_rolled=standing_lead_rolled, matches=matches):
+      # KOVA kova_creepgo4_1224 (A): gliding in from the last plan (under 0, no step); the MPC keeps the frame's stop distance, the stop
+      # after it starts at the stand. KOVA: A 켬 — 앞 계획(0 밑)에서, MPC 멈춤 거리 그대로, 정차 셈은 선 장부터
+      self.active, self.moved, self.rolled, self.glide, self.release = True, True, True, True, False
+      self.cap = float(min(a_prev, 0.0)) if isfinite(a_prev) else 0.0
+      self.track, self.target = int(lead.radarTrackId), float(target)
+      self.count += 1
+      self.reason = "start gliding"
     if not self.active and not self.ending:
       why = None
       # KOVA kova_creepgo_1224 (B): or rolling in to stop near the lead, the other gates as they are. KOVA: 또는 굴러 켬(나머지 문 그대로)

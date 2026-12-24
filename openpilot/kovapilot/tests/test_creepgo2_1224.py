@@ -21,6 +21,14 @@ K_TRUE = 0.25                         # s: the radar's vLead off by aEgo x this 
 DA_MAX = 0.55                         # m/s^2 a frame at most from 1 s before the start to the last stop (aa84e8f9e: 0.50)
 
 
+# KOVA kova_creepgo4_1224: these scenes pin rolling in under CREEP_SPEED behind a standing lead; the glide (A, from GLIDE_SPEED down)
+# now stops for such a lead before that, so they run with it off - the rolling-in path as it was (the glide: test_creepgo4_1224.py).
+# KOVA: 장푸님 12/24 18:28:41 글 1585590026404896851 '가로 하자'(2-가) — 옛 굴러 켬 시험은 A 끈 채 그대로 돌림.
+@pytest.fixture(autouse=True)
+def _glide_off(monkeypatch):
+  monkeypatch.setattr(sc, "GLIDE_SPEED", 0.0)
+
+
 def drive(*a, rolling=True, lag=None, **kw):
   """stop_drive with the rolling door shut (rolling=False: before B, bda5a6896) or the share taken out set to `lag` (0: aa84e8f9e)."""
   mp = pytest.MonkeyPatch()

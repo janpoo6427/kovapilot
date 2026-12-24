@@ -21,6 +21,14 @@ D0 = cg2.D0
 NS = int(round(DT_MDL * 1e9))
 
 
+# KOVA kova_creepgo4_1224: these scenes pin rolling in under CREEP_SPEED behind a standing lead; the glide (A, from GLIDE_SPEED down)
+# now stops for such a lead before that, so they run with it off - the rolling-in path as it was (the glide: test_creepgo4_1224.py).
+# KOVA: 장푸님 12/24 18:28:41 글 1585590026404896851 '가로 하자'(2-가) — 옛 굴러 켬 시험은 A 끈 채 그대로 돌림.
+@pytest.fixture(autouse=True)
+def _glide_off(monkeypatch):
+  monkeypatch.setattr(sc, "GLIDE_SPEED", 0.0)
+
+
 def old(fn, *a, **kw):
   """7cdc455af's gate: no frame out of the band (ROLL_LEAD_STANDING_SHARE 1.0)."""
   mp = pytest.MonkeyPatch()
