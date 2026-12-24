@@ -79,6 +79,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"KovaLinkGatewayEnabled", {PERSISTENT, BOOL, "0"}},
     // what modeld loaded and runs, for the KovaLink vehicle info (kovapilot/vehicle/model_provenance.py)
     {"KovaModelProvenance", {CLEAR_ON_MANAGER_START, JSON}},
+    // KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): this device measured the OBD port side flooding
+    // panda bus 1 (interruptRateCan2 at a start's fingerprint); card asks get_car without OBD multiplexing (kovapilot/addon/card.py)
+    {"KovaObdMuxSkip", {PERSISTENT, JSON}},
     {"KovaParams", {PERSISTENT, JSON}},
     // KOVA kova_sorentolongimpl_1207: the radar rewiring check result (radar on bus 2 or not), kept until a check finds the
     // other (kovapilot/vehicle/radar_scc_check.py); card passes 'moved' to get_car at the next start

@@ -141,7 +141,8 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
                 undo_small_model_first=False,  # KOVA kova_smallfirst_1217: + undo_small_model_first
                 undo_latdelay=False,  # KOVA kova_latdelay_1219: + undo_latdelay
                 undo_teslatick=False,  # KOVA kova_teslatick_1219: + undo_teslatick
-                undo_lcgapab=False):  # KOVA kova_lcgapab_1223: + undo_lcgapab
+                undo_lcgapab=False,  # KOVA kova_lcgapab_1223: + undo_lcgapab
+                undo_autocruise_noset=False):  # KOVA kova_seltosobd_1224: + undo_autocruise_noset
   """The 4b091e360 catalog: today's with the hold back in its place (order 121, the automatic turn signal 2 before the lane change 2)
   and its old title (also in the labs switch's dependency on it); OLD_CATALOG_SHA256 holds it to those bytes."""
   old = deepcopy(RAW)
@@ -189,6 +190,13 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
       text = _by_key(old)["cruise.lane_change_speed"]["description"][lang]
       assert text.count(new_text) == 1, lang
       _by_key(old)["cruise.lane_change_speed"]["description"][lang] = text.replace(new_text, old_text)
+  # KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): also undo the CAN stock cruise sentence of the
+  # automatic cruise description. KOVA: 자동 크루즈 설명의 CAN 순정 크루즈 한 문장도 되돌림
+  if undo_autocruise_noset:
+    for lang, (old_text, new_text) in AUTOCRUISE_TEXT_1224.items():
+      text = _by_key(old)["engagement.auto_cruise"]["description"][lang]
+      assert text.count(new_text) == 1, lang
+      _by_key(old)["engagement.auto_cruise"]["description"][lang] = text.replace(new_text, old_text)
   return old
 
 
@@ -222,6 +230,17 @@ LCGAPAB_TEXT_1223 = {
                   "larger of 10 m and 0.7 s × your speed, plus 3 m: about 19 m at 80 km/h)."))),
 }
 
+# KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): the CAN stock cruise sentence of the automatic cruise
+# description as (the text of before, the text now), undone for the hash. KOVA: 자동 크루즈 설명 한 문장(옛 글, 새 글) — 해시 때 되돌림.
+AUTOCRUISE_TEXT_1224 = {
+  "ko": ("현대·기아 CAN 차량(순정 크루즈)도 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 같은 규칙으로 SET을 누릅니다.",
+         "".join(("현대·기아 CAN 차량(순정 크루즈)은 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 MAIN이 꺼져 있으면 ",
+                  "가속 페달 때 MAIN을 누르며, 크루즈는 운전자가 SET·RES로 켭니다."))),
+  "en": ("Hyundai/Kia CAN vehicles with stock cruise too: MAIN is turned on after ignition and in Park and SET is pressed in Drive by the same rules.",
+         "".join(("Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed ",
+                  "at the accelerator when it is off, and you turn cruise on with SET or RES."))),
+}
+
 
 OLD = old_catalog()
 SUBSET = (LANE, SPEED, BLINKER, HOLD, LABS, TAP)  # what the hold and the labs switch are judged with (names, dependents)
@@ -236,7 +255,8 @@ def test_0_the_old_catalog_is_4b091e360():
   # KOVA kova_teslatick_1219: and the Tesla sentence of the accelerator sync undone. KOVA: 악셀 동기화 테슬라 문장도 되돌려 같은 해시
   assert _sha(old_catalog(undo_road_limit_sync=True, undo_tesla_text=True, undo_mobile_camera=True,
                           undo_small_model_first=True, undo_latdelay=True, undo_teslatick=True,
-                          undo_lcgapab=True)) == OLD_CATALOG_SHA256  # KOVA kova_lcgapab_1223: + 차선 변경 속도 한 문장 되돌려 같은 해시
+                          undo_lcgapab=True,  # KOVA kova_lcgapab_1223: + 차선 변경 속도 한 문장 되돌려 같은 해시
+                          undo_autocruise_noset=True)) == OLD_CATALOG_SHA256  # KOVA kova_seltosobd_1224: + 자동 크루즈 한 문장 되돌려 같은 해시
   assert _sha(RAW) != OLD_CATALOG_SHA256
   assert RAW == CATALOG  # the bundled catalog is the file as it is
 

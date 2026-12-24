@@ -48,8 +48,55 @@ from openpilot.kovapilot.vehicle.radar_scc_check import RadarSccCheck, radar_scc
 from openpilot.selfdrive.pandad import can_list_to_can_capnp
 from openpilot.selfdrive.car.radartracksd import publish_radar_tracks, radar_in_card
 from opendbc.can import native as can_native
+from opendbc.car.hyundai.radar_scc_moved import car_fw_table  # KOVA kova_seltosobd_1224: the ECU answer table (C안)
+from opendbc.car.vin import VIN_UNKNOWN  # KOVA kova_seltosobd_1224
 
 REPLAY = "REPLAY" in os.environ
+
+# KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): the OBD multiplexing skip. A start whose fingerprint
+# (OBD multiplexing on) turned on panda 0's interruptRateCan2 (none before get_car, on after it), got nothing from the OBD port side
+# (VIN unknown, no carFw item on bus 1 with OBD multiplexing) and an ECU answer table (C안 car_fw_table) keeps {table, count, why};
+# the next starts ask get_car without OBD multiplexing (opendbc car_helpers/fw_versions kova_obd_off). A kept start whose table
+# differs or that finds no car (mock) clears it and asks get_car once more as it was. No kept skip: get_car as it was.
+# KOVA: OBD 쪽 오류(interruptRateCan2)를 잰 장치는 다음 시동부터 OBD 다중화를 안 씀 — 표가 다르거나 차를 못 알아보면 지우고 그 시동은 다시.
+OBD_MUX_SKIP_PARAM = "KovaObdMuxSkip"
+OBD_MUX_SKIP_VERSION = 1
+OBD_SIDE_FAULT = "interruptRateCan2"  # panda 0 FaultType (FDCAN2 = panda bus 1)
+PANDA_STATES_WAIT_S = 0.3  # the newest pandaStates before get_car (10 Hz): at most this long, then unknown (no keep)
+
+
+def read_obd_mux_skip(params) -> dict | None:
+  """The kept skip, or None (never measured, cleared, a params library without the key, or not one this version wrote)."""
+  try:
+    data = params.get(OBD_MUX_SKIP_PARAM)
+  except Exception:  # a params library without the key: as never measured
+    return None
+  if not isinstance(data, dict) or data.get("version") != OBD_MUX_SKIP_VERSION:
+    return None
+  fw, count = data.get("fw"), data.get("fwCount")
+  if not (isinstance(fw, str) and len(fw) == 64 and all(c in "0123456789abcdef" for c in fw)):
+    return None
+  if not (isinstance(count, int) and not isinstance(count, bool) and count > 0):
+    return None
+  return data
+
+
+def obd_side_answers(CP) -> int:
+  """carFw items from the OBD port side: bus % 4 == 1 with OBD multiplexing (opendbc fw_versions.kova_obd_port)."""
+  return sum(1 for f in CP.carFw if f.bus % 4 == 1 and f.obdMultiplexing)
+
+
+def obd_mux_measure(faults_before, faults_after, CP):
+  """The four of one fingerprint with OBD multiplexing, all needed to keep the skip: ① no interruptRateCan2 before get_car ② it after
+  ③ nothing from the OBD port side (VIN unknown, no OBD side carFw item) ④ an ECU answer table. faults_* = panda 0 fault names, None
+  = no pandaStates (unknown: not held). Returns ({before, after, noObdAnswer, table}, the table or None).
+  KOVA: 넷 — ① get_car 전 오류 없음 ② 뒤 있음 ③ OBD 쪽 답 0(VIN 모름·OBD 쪽 carFw 0) ④ ECU 표 있음."""
+  table = car_fw_table(CP.carFw)
+  measure = {"before": faults_before is not None and OBD_SIDE_FAULT not in faults_before,
+             "after": faults_after is not None and OBD_SIDE_FAULT in faults_after,
+             "noObdAnswer": CP.carVin == VIN_UNKNOWN and obd_side_answers(CP) == 0,
+             "table": table is not None}
+  return measure, table
 
 
 class CarAddon:
@@ -71,12 +118,90 @@ class CarAddon:
   # publisher (_kova_start); a Car made without __init__ and every other car have none. KOVA: 순정 자동 크루즈 길만 누름 시각·보내기
   auto_cruise_presses: AutoCruisePresses | None = None
   auto_cruise_press_pm: messaging.PubMaster | None = None
+  # KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): the kept OBD multiplexing skip of this start
+  # (_kova_get_car reads it); a Car made without __init__ has none
+  obd_mux_skip: dict | None = None
 
   def _kova_get_car_kwargs(self) -> dict:
     # KOVA kova_sorentolongimpl_1207 (janpoo 12/07 14:04:50, 15:11:13): the radar rewiring an earlier start's check found
     # (radar_scc_check.py); the Hyundai interface takes it only on the cars it is for (opendbc hyundai/radar_scc_moved.py)
     # KOVA: 앞 시동의 확인값(레이더가 버스 2)을 get_car에 넘김, 그 차가 아니면 인터페이스가 안 씀.
-    return dict(kova_radar_scc_moved=read_radar_scc_moved(self.params))  # noqa: C408  (the get_car keyword as it was)
+    kwargs = dict(kova_radar_scc_moved=read_radar_scc_moved(self.params))  # noqa: C408  (the get_car keyword as it was)
+    # KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): with a kept OBD multiplexing skip get_car
+    # goes without OBD multiplexing; without one the keywords as they were. KOVA: 저장값이 있으면 OBD 끔 인자, 없으면 그대로.
+    if self.obd_mux_skip is not None:
+      kwargs["kova_obd_off"] = True
+    return kwargs
+
+  def _kova_get_car(self, get_car, *args):
+    """KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): card's get_car (args as card gives them) with
+    the keywords of earlier starts, then the OBD multiplexing skip: none kept -> this fingerprint is measured (obd_mux_measure) and
+    kept when all four hold; one kept -> it stays when this start's ECU table is the kept one (interruptRateCan2 again: logged only),
+    else (another table, none, mock) it is cleared and get_car is asked once more as it was (measured like a start without one).
+    One cloudlog event kova_obd_mux per start. KOVA: get_car + OBD 다중화 건너뜀 잼·저장·둠·지움, 시동마다 기록 한 줄."""
+    self.obd_mux_skip = kept = read_obd_mux_skip(self.params)
+    event = {"kept": kept is not None, "obdMux": [kept is None], "faults": [], "faultAgain": None, "cleared": None, "measure": None,
+             "saved": False}
+    before = self._kova_panda_faults(PANDA_STATES_WAIT_S)
+    CI = get_car(*args, **self._kova_get_car_kwargs())
+    after = self._kova_panda_faults()
+    event["faults"].append([before, after])
+    if kept is not None:
+      table = car_fw_table(CI.CP.carFw)
+      if CI.CP.brand != "mock" and table is not None and [table.sha256, table.count] == [kept["fw"], kept["fwCount"]]:
+        event["faultAgain"] = after is not None and OBD_SIDE_FAULT in after
+        self._kova_obd_mux_log(event, CI.CP, table)
+        return CI
+      event["cleared"] = "mock" if CI.CP.brand == "mock" else ("noTable" if table is None else "table")
+      self._kova_obd_mux_clear()
+      self.obd_mux_skip = None
+      before = after
+      CI = get_car(*args, **self._kova_get_car_kwargs())
+      after = self._kova_panda_faults()
+      event["obdMux"].append(True)
+      event["faults"].append([before, after])
+    measure, table = obd_mux_measure(before, after, CI.CP)
+    event["measure"] = measure
+    if all(measure.values()):
+      event["saved"] = self._kova_obd_mux_keep(table, CI.CP, measure)
+    self._kova_obd_mux_log(event, CI.CP, table)
+    return CI
+
+  def _kova_panda_faults(self, wait_s: float = 0.) -> list[str] | None:
+    """KOVA kova_seltosobd_1224: panda 0's fault names of the newest pandaStates card's SubMaster holds (waiting up to wait_s for
+    one, 10 Hz), or None: none came, or no SubMaster to read (the tests' card). KOVA: 판다 0 오류 이름(못 받으면 None)."""
+    try:
+      deadline = time.monotonic() + wait_s
+      self.sm.update(0)
+      while not self.sm.seen['pandaStates'] and time.monotonic() < deadline:
+        self.sm.update(max(1, int((deadline - time.monotonic()) * 1000)))
+      pandas = self.sm['pandaStates']
+      if not self.sm.seen['pandaStates'] or len(pandas) == 0:
+        return None
+      return sorted(str(fault) for fault in pandas[0].faults)
+    except Exception:
+      return None
+
+  def _kova_obd_mux_keep(self, table, CP, measure) -> bool:
+    """KOVA kova_seltosobd_1224: keep the skip of this start: the ECU table, its count, and why (the fault, the four)."""
+    record = {"version": OBD_MUX_SKIP_VERSION, "fw": table.sha256, "fwCount": table.count, "car": str(CP.carFingerprint),
+              "why": {"fault": OBD_SIDE_FAULT, **measure}}
+    try:
+      self.params.put(OBD_MUX_SKIP_PARAM, record, block=True)
+      return True
+    except Exception:
+      cloudlog.exception("kova_obd_mux: keep failed")
+      return False
+
+  def _kova_obd_mux_clear(self) -> None:
+    try:
+      self.params.remove(OBD_MUX_SKIP_PARAM)
+    except Exception:
+      cloudlog.exception("kova_obd_mux: clear failed")
+
+  def _kova_obd_mux_log(self, event, CP, table) -> None:
+    # KOVA kova_seltosobd_1224: one line per start in the car logs (kept or not, OBD multiplexing used, the measure, why cleared)
+    cloudlog.event("kova_obd_mux", **event, car=str(CP.carFingerprint), table=None if table is None else [table.sha256[:12], table.count])
 
   def _kova_dashcam_mode(self) -> bool:
     # KOVA kova_cancel5sfix_1204: also the dashcam mode the driver chose with cancel held 5 s in Park (park_cancel_hold.py)

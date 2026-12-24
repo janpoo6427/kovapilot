@@ -419,7 +419,11 @@ def test_setting_texts():
   always_on, auto_cruise = settings["steering.always_on"], settings["engagement.auto_cruise"]
   assert "현대·기아 CAN 차량(순정 크루즈)은 MAIN이 조향 스위치입니다" in always_on["description"]["ko"]
   assert "MAIN is the steering switch" in always_on["description"]["en"]
-  assert "현대·기아 CAN 차량(순정 크루즈)도" in auto_cruise["description"]["ko"]
-  assert "Hyundai/Kia CAN vehicles with stock cruise too" in auto_cruise["description"]["en"]
+  # KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): the CAN stock cruise sentence as the code
+  # after 2 B (no SET; MAIN at the accelerator when off) — was "…(순정 크루즈)도" / "…with stock cruise too". KOVA: 2 B 동작대로 고친 문장.
+  auto_ko, auto_en = auto_cruise["description"]["ko"], auto_cruise["description"]["en"]
+  assert "현대·기아 CAN 차량(순정 크루즈)은 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 MAIN이 꺼져 있으면" in auto_ko
+  assert "가속 페달 때 MAIN을 누르며, 크루즈는 운전자가 SET·RES로 켭니다." in auto_ko
+  assert "Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed" in auto_en
   assert always_on["description"]["ko"].endswith("다음 시동부터 적용됩니다.")
   assert always_on["description"]["en"].endswith("Applies from the next start.")

@@ -46,6 +46,17 @@ LATER_TEXTS = (
             "car ahead in that lane, also when it speeds up for the car behind, than the gap a lane change start allows plus 3 m (the ",
             "larger of 10 m and 0.7 s × your speed, plus 3 m: about 19 m at 80 km/h)."))),
 )
+# KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): the CAN stock cruise sentence of this description (ko, en)
+# changed after 2f440d113 - (the 2f440d113 words, the new words), put back before the hashes. KOVA: CAN 순정 크루즈 한 문장(옛 글, 새 글)
+# 되돌리고 해시.
+AUTOCRUISE_TEXTS_1224 = {
+  "ko": ("현대·기아 CAN 차량(순정 크루즈)도 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 같은 규칙으로 SET을 누릅니다.",
+         "".join(("현대·기아 CAN 차량(순정 크루즈)은 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 MAIN이 꺼져 있으면 ",
+                  "가속 페달 때 MAIN을 누르며, 크루즈는 운전자가 SET·RES로 켭니다."))),
+  "en": ("Hyundai/Kia CAN vehicles with stock cruise too: MAIN is turned on after ignition and in Park and SET is pressed in Drive by the same rules.",
+         "".join(("Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed ",
+                  "at the accelerator when it is off, and you turn cruise on with SET or RES."))),
+}
 
 
 def _sha(data: bytes) -> str:
@@ -79,6 +90,9 @@ def test_2_undoing_the_two_spots_gives_the_2f440d113_text():
     assert _sha(text.encode("utf-8")) != BASE_TEXT_SHA256[lang], lang
     for old, new in spots:
       text = text.replace(new, old)
+    old, new = AUTOCRUISE_TEXTS_1224[lang]  # KOVA kova_seltosobd_1224: the CAN stock cruise sentence put back / 한 문장 되돌림
+    assert text.count(new) == 1, lang
+    text = text.replace(new, old)
     assert _sha(text.encode("utf-8")) == BASE_TEXT_SHA256[lang], lang
 
 
@@ -92,6 +106,9 @@ def test_3_undoing_the_spots_in_the_file_gives_the_2f440d113_file():
     assert raw.count(start) == 1, start
     raw = raw[:raw.index(start)] + back + raw[raw.index(end, raw.index(start)):]
   for old, new in LATER_TEXTS:  # KOVA kova_lcgapab_1223: the lane change speed sentence put back / 차선 변경 속도 한 문장 되돌림
+    assert raw.count(new) == 1 and raw.count(old) == 0, new
+    raw = raw.replace(new, old)
+  for old, new in AUTOCRUISE_TEXTS_1224.values():  # KOVA kova_seltosobd_1224: the CAN stock cruise sentence put back / 한 문장 되돌림
     assert raw.count(new) == 1 and raw.count(old) == 0, new
     raw = raw.replace(new, old)
   assert _sha(raw.encode("utf-8")) == BASE_FILE_SHA256
