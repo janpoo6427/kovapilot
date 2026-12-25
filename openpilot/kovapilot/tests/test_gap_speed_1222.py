@@ -15,16 +15,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from opendbc.car.hyundai.interface import CarInterface as HyundaiInterface
-from opendbc.car.hyundai.values import CAR as HYUNDAI
-from opendbc.car.tesla.interface import CarInterface as TeslaInterface
-from opendbc.car.tesla.values import CAR as TESLA
-from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
-from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.longitudinal import gap_scale as gs
+from openpilot.kovapilot.tests.gap_car_params import car_params
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LEAD_DANGER_FACTOR, STOP_DISTANCE, get_T_FOLLOW
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.radard import KalmanParams, Track
@@ -38,18 +33,6 @@ SPEEDS_KPH = (0.0, 30.0, 59.0, 60.0, 70.0, 80.0, 90.0, 100.0, 130.0)
 # 87 % of it under -1.5 m/s^2. KOVA: 반응 늦은 현대 꼴(0.5 초 늦음·센 감속 87 %)
 LATE_DELAY = 0.5
 LATE_RATIO_BP, LATE_RATIO_V = [-1.5, -1.0], [0.87, 1.0]
-
-
-def car_params(brand, op_long=True):
-  if brand == "tesla":
-    CP = TeslaInterface.get_non_essential_params(getattr(TESLA, "TESLA_MODEL_Y_L", TESLA.TESLA_MODEL_Y))
-  elif brand == "hyundai":
-    CP = HyundaiInterface.get_non_essential_params(getattr(HYUNDAI, "HYUNDAI_IONIQ_9", HYUNDAI.HYUNDAI_IONIQ_5))
-  else:
-    CP = ToyotaInterface.get_non_essential_params(TOYOTA.TOYOTA_RAV4)
-  CP.brand = brand
-  CP.openpilotLongitudinalControl = op_long
-  return CP
 
 
 def lead(present=True, d=30.0, v_rel=0.0, a=0.0, v_lead=15.0):

@@ -5,11 +5,11 @@ from unittest.mock import Mock
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from openpilot.kovapilot.gateway.camera import CameraBusy, camera_offer
-from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.config.kova_params import KovaParamsStore
+from openpilot.kovapilot.gateway.app import create_app
+from openpilot.kovapilot.gateway.camera import CameraBusy, camera_offer
+from openpilot.kovapilot.tests.camera_timer import expire_teardown
 from openpilot.system.webrtc import webrtcd as rtc
-
 
 BODY = json.dumps(camera_offer({"sdp": "v=0", "cameras": ["road"]})).encode()
 
@@ -44,7 +44,7 @@ def test_second_offer_preserves_first_and_only_final_session_triggers_release(mo
     await asyncio.sleep(0)
     assert not state.streams
     params.put_bool.assert_not_called()
-    await asyncio.sleep(5.1)
+    await expire_teardown(state, monkeypatch)
     params.put_bool.assert_called_once_with("IsLiveStreaming", False)
   asyncio.run(check())
 
@@ -56,7 +56,7 @@ def test_teardown_preserves_reconnected_viewer(monkeypatch):
     monkeypatch.setattr(rtc, "Params", lambda: params)
     rtc.schedule_teardown(state)
     state.streams["new"] = Mock()
-    await asyncio.sleep(5.1)
+    await expire_teardown(state, monkeypatch)
     params.put_bool.assert_not_called()
   asyncio.run(check())
 
@@ -74,6 +74,7 @@ def test_gateway_busy_contract():
 
 def test_busy_daemon_does_not_roll_back_existing_owner(monkeypatch):
   from aiohttp import ClientSession, web
+
   from openpilot.kovapilot.gateway import camera
 
   async def check():
@@ -108,8 +109,9 @@ def test_busy_daemon_does_not_roll_back_existing_owner(monkeypatch):
 
 
 def test_failed_answer_schedules_empty_session_cleanup(monkeypatch):
-  import pytest
   from unittest.mock import AsyncMock
+
+  import pytest
 
   async def check():
     state = rtc.ServerState()
@@ -121,7 +123,7 @@ def test_failed_answer_schedules_empty_session_cleanup(monkeypatch):
       await rtc.handle_get_stream(state, BODY, "application/json", preserve_viewer=True)
     session.stop.assert_awaited_once()
     assert not state.streams
-    await asyncio.sleep(5.1)
+    await expire_teardown(state, monkeypatch)
     params.put_bool.assert_called_once_with("IsLiveStreaming", False)
   asyncio.run(check())
 
