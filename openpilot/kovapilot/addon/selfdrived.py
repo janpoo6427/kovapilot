@@ -34,6 +34,7 @@ from openpilot.kovapilot.config.longitudinal_personality import (CruiseGapLevels
                                                               normalize_longitudinal_personality)
 from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.settings_not_applied import boot_settings_not_applied  # KOVA kova_kovaweb_1216_fix3b (D9 A)
+from openpilot.kovapilot.engagement.restart_car import restart_car_alerts, restart_car_needed  # KOVA kova_seltosrestart_1225
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
                                                              dashcam_mode_after_hold)
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -130,6 +131,10 @@ class SelfdriveDAddon:
   # KOVA kova_leadalert_1223: '앞차 출발' 규칙(_kova_init 에서 만듦, 없으면 옛 알림 그대로) · 이번 걸음 carState 의 vEgo
   lead_departed: LeadDepartedAlert | None = None
   car_state_v_ego = 0.0
+  # KOVA kova_seltosrestart_1225 (janpoo 12/25 11:40:46 · 11:52:27 '추천대로' — 정할 것 9 A·10 A·11 A): this start's KovaObdMuxSkip record asks
+  # for a restart (read once in _kova_init; a SelfdriveD made without __init__ has none = "Getting Ready" as it is)
+  # KOVA kova_seltosrestart_1225: OBD 쉼을 새로 저장한 시동 = 'Getting Ready' 자리에 "Restart the Car"(시작 때 한 번 읽음)
+  restart_car = False
 
   def _kova_init(self) -> None:
     """Right after the stock StateMachine (as these were in SelfdriveD.__init__)."""
@@ -164,6 +169,8 @@ class SelfdriveDAddon:
     # (bridges/lead_go_alert.py) / '앞차 출발' 은 떠남 칸이 3초 이어지고 그동안 서 있을 때만, '앞차 따라 출발' 은 안 띄움
     self.lead_departed = LeadDepartedAlert()
     self.car_state_v_ego = 0.0
+    # KOVA kova_seltosrestart_1225: read once at the start, after CarParams (card put the restart field in or took it out before that)
+    self.restart_car = restart_car_needed(self.params)
 
   def _kova_small_first_loading(self, loading: bool) -> bool:
     """KOVA kova_smallfirst_1217 (janpoo 12/17 08:08:24 D1, D4): ChestnutLoading as update_events takes it. With the small model first
@@ -392,6 +399,11 @@ class SelfdriveDAddon:
       alerts = without_brake_sounds(alerts, runtime.brake_alert_types if ours else QUIET_BRAKE_ALERT_TYPES)
     if quiet_engage:
       alerts = without_engage_sound(alerts, runtime.engage_alert_types if ours else QUIET_ENGAGE_ALERT_TYPES)
+    # KOVA kova_seltosrestart_1225 (정할 것 9 A·10 A): the start that kept the OBD multiplexing skip shows "Getting Ready" (commaPreparing)
+    # as "Restart the Car" - the same small alert, only its text (engagement/restart_car.py); every other alert as it is
+    # KOVA kova_seltosrestart_1225: 그 시동만 'Getting Ready' 글을 "Restart the Car" 로(크기·순위·소리 0·종류 그대로), 다른 알림 그대로
+    if self.restart_car:
+      alerts = restart_car_alerts(alerts)
     return alerts
 
   def _kova_selfdrive_state(self) -> None:

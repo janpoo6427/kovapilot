@@ -50,6 +50,7 @@ from openpilot.selfdrive.car.radartracksd import publish_radar_tracks, radar_in_
 from opendbc.can import native as can_native
 from opendbc.car.hyundai.radar_scc_moved import car_fw_table  # KOVA kova_seltosobd_1224: the ECU answer table (C안)
 from opendbc.car.vin import VIN_UNKNOWN  # KOVA kova_seltosobd_1224
+from openpilot.kovapilot.engagement.restart_car import RESTART_CAR_FIELD  # KOVA kova_seltosrestart_1225: the restart field of the record
 
 REPLAY = "REPLAY" in os.environ
 
@@ -121,6 +122,9 @@ class CarAddon:
   # KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): the kept OBD multiplexing skip of this start
   # (_kova_get_car reads it); a Car made without __init__ has none
   obd_mux_skip: dict | None = None
+  # KOVA kova_seltosrestart_1225 (janpoo 12/25 11:52:27 '추천대로' — 정할 것 9 A·11 A): this start kept the skip (_kova_get_car), read by
+  # _kova_obd_mux_restart; a Car made without __init__ (also one given its CI) has not. KOVA kova_seltosrestart_1225: 이 시동에 저장했나
+  obd_mux_saved: bool = False
 
   def _kova_get_car_kwargs(self) -> dict:
     # KOVA kova_sorentolongimpl_1207 (janpoo 12/07 14:04:50, 15:11:13): the radar rewiring an earlier start's check found
@@ -140,6 +144,7 @@ class CarAddon:
     else (another table, none, mock) it is cleared and get_car is asked once more as it was (measured like a start without one).
     One cloudlog event kova_obd_mux per start. KOVA: get_car + OBD 다중화 건너뜀 잼·저장·둠·지움, 시동마다 기록 한 줄."""
     self.obd_mux_skip = kept = read_obd_mux_skip(self.params)
+    self.obd_mux_saved = False  # KOVA kova_seltosrestart_1225: kept at this start (_kova_obd_mux_restart)
     event = {"kept": kept is not None, "obdMux": [kept is None], "faults": [], "faultAgain": None, "cleared": None, "measure": None,
              "saved": False}
     before = self._kova_panda_faults(PANDA_STATES_WAIT_S)
@@ -164,6 +169,7 @@ class CarAddon:
     event["measure"] = measure
     if all(measure.values()):
       event["saved"] = self._kova_obd_mux_keep(table, CI.CP, measure)
+      self.obd_mux_saved = event["saved"]  # KOVA kova_seltosrestart_1225
     self._kova_obd_mux_log(event, CI.CP, table)
     return CI
 
@@ -203,12 +209,42 @@ class CarAddon:
     # KOVA kova_seltosobd_1224: one line per start in the car logs (kept or not, OBD multiplexing used, the measure, why cleared)
     cloudlog.event("kova_obd_mux", **event, car=str(CP.carFingerprint), table=None if table is None else [table.sha256[:12], table.count])
 
+  def _kova_obd_mux_restart(self) -> None:
+    """KOVA kova_seltosrestart_1225 (janpoo 12/25 11:40:46 글 1585849761783881819, 11:52:27 '추천대로' — 정할 것 9 A·10 A·11 A): at the top
+    of _kova_start, before CarParams (so before selfdrived reads the record): a start that kept the skip puts the record again with
+    RESTART_CAR_FIELD True (at that start the fault stays: selfdrived shows "Restart the Car" where "Getting Ready" is,
+    engagement/restart_car.py); a start that kept a record with the field puts it again without it (the restart came: "Getting Ready"
+    as before, also with the fault again). Every other start (none kept, a kept one without the field, a cleared one, a card given its
+    CI) makes no Params call. A failed write is only logged (the start goes on); one cloudlog event when the field is put in or taken out.
+    KOVA: 저장한 시동 = 기록에 재시동 칸 더함 · 칸 있는 기록을 둔 시동 = 칸 뺌 · 그 밖 Params 0 · 실패는 기록만."""
+    kept = self.obd_mux_skip
+    if self.obd_mux_saved:
+      action = "set"
+      record = read_obd_mux_skip(self.params)
+      new = None if record is None else {**record, RESTART_CAR_FIELD: True}
+    elif kept is not None and RESTART_CAR_FIELD in kept:
+      action = "cleared"
+      new = {key: value for key, value in kept.items() if key != RESTART_CAR_FIELD}
+    else:
+      return
+    ok = False
+    if new is not None:
+      try:
+        self.params.put(OBD_MUX_SKIP_PARAM, new, block=True)
+        ok = True
+      except Exception:
+        cloudlog.exception("kova_obd_mux: restart field failed")
+    cloudlog.event("kova_obd_mux_restart", restartCar=action, ok=ok)
+
   def _kova_dashcam_mode(self) -> bool:
     # KOVA kova_cancel5sfix_1204: also the dashcam mode the driver chose with cancel held 5 s in Park (park_cancel_hold.py)
     return self.params.get_bool(DASHCAM_MODE_PARAM)
 
   def _kova_start(self, decode_radar: bool | None) -> None:
     """The CarParams of this session, right after the passive check (as it was in card.__init__)."""
+    # KOVA kova_seltosrestart_1225 (정할 것 9 A·11 A): first, before CarParams - the restart field of the OBD multiplexing skip record
+    # KOVA kova_seltosrestart_1225: CarParams 보다 먼저 — 저장한 시동은 재시동 칸을 넣고, 칸 있는 기록을 둔 시동은 뺌
+    self._kova_obd_mux_restart()
     # KOVA kova_cpu50impl_1202: the radar is decoded by radartracksd from CarParams; card keeps it (RI made above, from the
     # CarParams before the change) only for a passive car, whose radar bus came from the safety configs just replaced
     self.decode_radar = radar_in_card(self.CP) if decode_radar is None else decode_radar
