@@ -58,6 +58,13 @@ AUTOCRUISE_TEXTS_1224 = {
          "".join(("Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed ",
                   "at the accelerator when it is off, and you turn cruise on with SET or RES."))),
 }
+# KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the clock sentence of the onroad screen description
+# (ko, en) changed by the clock time zone setting (kova_clocktz_1225) - (the old words, the new words), put back before the hash.
+# KOVA: 주행 중 화면 설명의 시계 한 문장(옛 글, 새 글) 되돌리고 해시.
+CLOCKTZ_TEXTS_1225 = (
+  ("시계는 comma의 시간대를 따릅니다.", "시계는 '시계 시간대' 설정을 따릅니다."),
+  ("The clock follows the comma's time zone.", "The clock follows the Clock time zone setting."),
+)
 
 
 def _sha(data: bytes) -> str:
@@ -113,6 +120,9 @@ def test_3_undoing_the_spots_in_the_file_gives_the_2f440d113_file():
     assert raw.count(new) == 1 and raw.count(old) == 0, new
     raw = raw.replace(new, old)
   for old, new in AUTOCRUISE_TEXTS_1224.values():  # KOVA kova_seltosobd_1224: the CAN stock cruise sentence put back / 한 문장 되돌림
+    assert raw.count(new) == 1 and raw.count(old) == 0, new
+    raw = raw.replace(new, old)
+  for old, new in CLOCKTZ_TEXTS_1225:  # KOVA kova_clocktzpush_1225: the onroad screen clock sentence put back / 한 문장 되돌림
     assert raw.count(new) == 1 and raw.count(old) == 0, new
     raw = raw.replace(new, old)
   assert _sha(raw.encode("utf-8")) == BASE_FILE_SHA256

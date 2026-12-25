@@ -20,6 +20,7 @@
   {"key": "navigation.road_speed_limit_lower", "groupId": "cruise", "order": 122, "bundleId": "navigation.speed_limits", "parent": null, "defaultValue": 0},
   {"key": "navigation.speed_bump_profile", "groupId": "cruise", "order": 123, "bundleId": "navigation.speed_limits", "parent": null, "defaultValue": 0},
   {"key": "display.onroad_screen_mode", "groupId": "display", "order": 90, "bundleId": null, "parent": null, "defaultValue": 0},
+  {"key": "display.clock_timezone", "groupId": "display", "order": 95, "bundleId": null, "parent": "display.onroad_screen_mode", "defaultValue": 0},
   {"key": "display.onroad_brightness_mode", "groupId": "display", "order": 100, "bundleId": null, "parent": null, "defaultValue": 0},
   {"key": "display.onroad_brightness_fixed", "groupId": "display", "order": 110, "bundleId": null, "parent": null, "defaultValue": 100},
   {"key": "cruise.accelerator_sync", "groupId": "cruise", "order": 100, "bundleId": null, "parent": null, "defaultValue": 0},

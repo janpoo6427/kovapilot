@@ -143,7 +143,8 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
                 undo_latdelay=False,  # KOVA kova_latdelay_1219: + undo_latdelay
                 undo_teslatick=False,  # KOVA kova_teslatick_1219: + undo_teslatick
                 undo_lcgapab=False,  # KOVA kova_lcgapab_1223: + undo_lcgapab
-                undo_autocruise_noset=False):  # KOVA kova_seltosobd_1224: + undo_autocruise_noset
+                undo_autocruise_noset=False,  # KOVA kova_seltosobd_1224: + undo_autocruise_noset
+                undo_clocktz=False):  # KOVA kova_clocktzpush_1225: + undo_clocktz
   """The 4b091e360 catalog: today's with the hold back in its place (order 121, the automatic turn signal 2 before the lane change 2)
   and its old title (also in the labs switch's dependency on it); OLD_CATALOG_SHA256 holds it to those bytes."""
   old = deepcopy(RAW)
@@ -198,6 +199,13 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
       text = _by_key(old)["engagement.auto_cruise"]["description"][lang]
       assert text.count(new_text) == 1, lang
       _by_key(old)["engagement.auto_cruise"]["description"][lang] = text.replace(new_text, old_text)
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): also undo the clock sentence of the onroad
+  # screen description. KOVA: 주행 중 화면 설명의 시계 한 문장도 되돌림
+  if undo_clocktz:
+    for lang, (old_text, new_text) in CLOCKTZ_TEXT_1225.items():
+      text = _by_key(old)["display.onroad_screen_mode"]["description"][lang]
+      assert text.count(new_text) == 1, lang
+      _by_key(old)["display.onroad_screen_mode"]["description"][lang] = text.replace(new_text, old_text)
   return old
 
 
@@ -245,6 +253,12 @@ AUTOCRUISE_TEXT_1224 = {
          "".join(("Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed ",
                   "at the accelerator when it is off, and you turn cruise on with SET or RES."))),
 }
+# KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the clock sentence of the onroad screen
+# description as (the text of before, the text now), undone for the hash. KOVA: 주행 중 화면 설명의 시계 한 문장(옛 글, 새 글) — 해시 때 되돌림.
+CLOCKTZ_TEXT_1225 = {
+  "ko": ("시계는 comma의 시간대를 따릅니다.", "시계는 '시계 시간대' 설정을 따릅니다."),
+  "en": ("The clock follows the comma's time zone.", "The clock follows the Clock time zone setting."),
+}
 
 
 OLD = old_catalog()
@@ -261,7 +275,8 @@ def test_0_the_old_catalog_is_4b091e360():
   assert _sha(old_catalog(undo_road_limit_sync=True, undo_tesla_text=True, undo_mobile_camera=True,
                           undo_small_model_first=True, undo_latdelay=True, undo_teslatick=True,
                           undo_lcgapab=True,  # KOVA kova_lcgapab_1223: + 차선 변경 속도 한 문장 되돌려 같은 해시
-                          undo_autocruise_noset=True)) == OLD_CATALOG_SHA256  # KOVA kova_seltosobd_1224: + 자동 크루즈 한 문장 되돌려 같은 해시
+                          undo_autocruise_noset=True,  # KOVA kova_seltosobd_1224: + 자동 크루즈 한 문장 되돌려 같은 해시
+                          undo_clocktz=True)) == OLD_CATALOG_SHA256  # KOVA kova_clocktzpush_1225: + 시계 한 문장 되돌려 같은 해시
   assert _sha(RAW) != OLD_CATALOG_SHA256
   assert RAW == CATALOG  # the bundled catalog is the file as it is
 

@@ -68,6 +68,8 @@ KEY_TEXT = {
   "steering.low_speed_curvature": {"openpilot/kovapilot/lateral/low_speed_curvature.py"},  # KOVA kova_lowspeedsteer_1222: the new key (its constant)
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key (its constant). KOVA: 새 키(그 모듈 상수)
   "engagement.hill_rollback_hold": {"openpilot/kovapilot/longitudinal/standstill_hold.py"},
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key (its constant). KOVA: 새 키(그 모듈 상수)
+  "display.clock_timezone": {"openpilot/kovapilot/display/screen_mode.py"},
 }
 
 
@@ -117,7 +119,8 @@ def test_t1_keys_are_unique_and_written_only_where_they_were():
   # KOVA kova_lowspeedlead_1220: + engagement.auto_cruise_no_lead_speed (31)
   # KOVA kova_lowspeedsteer_1222: + steering.low_speed_curvature (32)
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (32 + 1). KOVA: 새 키 하나 더함(옛 32 그대로)
-  assert len(KEYS) == len(set(KEYS)) == 32 + 1
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): + display.clock_timezone (32 + 2). KOVA: 새 키 하나 더함
+  assert len(KEYS) == len(set(KEYS)) == 32 + 2
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -179,6 +182,8 @@ def _readers():
   from openpilot.kovapilot.lateral.low_speed_curvature import read_low_speed_curvature  # KOVA kova_lowspeedsteer_1222
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key's reader. KOVA: 새 키 읽기
   from openpilot.kovapilot.longitudinal.standstill_hold import read_hill_rollback
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key's reader. KOVA: 새 키 읽기
+  from openpilot.kovapilot.display.screen_mode import load_clock_timezone
 
   def store(params):
     from openpilot.kovapilot.config.kova_params import ParamsKovaParamsBackend
@@ -219,6 +224,8 @@ def _readers():
     "steering.low_speed_curvature": read_low_speed_curvature,  # KOVA kova_lowspeedsteer_1222: the new key
     # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key. KOVA: 새 키
     "engagement.hill_rollback_hold": read_hill_rollback,
+    # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key. KOVA: 새 키
+    "display.clock_timezone": load_clock_timezone,
     "navigation.road_speed_limit_lower": stored(read_road_limit_sync),  # KOVA kova_limitlower_1208: the new key
     "display.onroad_screen_mode": load_screen_mode,
     "display.onroad_brightness_mode": lambda p: load_display_brightness(p).mode,
@@ -327,7 +334,9 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
                                                               # kova_adrvhold2_1209: the parent value of the labs one-touch switch
                                                               "steering.lane_change_one_touch_hold": 1,
                                                               # KOVA kova_lowspeedlead_1220: the parent value of the speed to start without a lead
-                                                              "engagement.auto_cruise": 1}
+                                                              "engagement.auto_cruise": 1,
+                                                              # KOVA kova_clocktzpush_1225: the parent value of the clock time zone
+                                                              "display.onroad_screen_mode": 1}
   shown = sc.evaluate(SETTINGS, values, _all_met(), CATALOG["conditions"])
   assert {key for key, item in shown.items() if item["visibility"] != sc.SHOWN} == set()
   for setting in SETTINGS:

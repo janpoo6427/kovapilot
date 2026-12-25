@@ -166,6 +166,16 @@
       "guide": null
     },
     {
+      "id": "display.clock_timezone",
+      "name": "시계 시간대",
+      "state": "supported",
+      "reason": null,
+      "guide": {
+        "ko": "'시계 시간대' 설정이 보이려면: ① '주행 중 화면' 설정을 '시계' 값으로 하기",
+        "en": "To show 'Clock time zone': 1. set 'Onroad screen' to 'Clock'"
+      }
+    },
+    {
       "id": "display.onroad_brightness_mode",
       "name": "주행 중 화면 밝기",
       "state": "supported",
