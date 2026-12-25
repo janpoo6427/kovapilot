@@ -186,7 +186,13 @@ def running_hill_rollback(params, CP) -> bool:
 
 class HillRollbackSetting:
   """KOVA kova_stopgo3_1223: controlsd's reader of HILL_ROLLBACK_KEY (made with the StandstillHold): read on the first frame and
-  then every SETTING_READ_EVERY frames; a failed read runs off (logged once). KOVA: 첫 장과 1초마다 읽음, 못 읽으면 끔."""
+  then every SETTING_READ_EVERY frames; a failed read runs off (logged once). KOVA: 첫 장과 1초마다 읽음, 못 읽으면 끔.
+  KOVA kova_codeclean_1225 (janpoo 12/25 18:01:19 '1안 진행해줘'): each read looks at the stamps (inode, mtime, size) of the saved
+  KovaParams file and of kova_params.json first and judges again only when one of them changed since the last good judgement (as
+  LiveProfiles and CurveSlowdownPreference: kova_params_cache saved_stamp / file_stamp). The judgement reads nothing else: its one
+  condition hillRollbackHold is this start's CarParams only. A stamp that cannot be seen (no saved file) or a failed read: judged
+  again at the next read, as before. Before: the whole judgement every second, about 0.48 ms on the worker.
+  KOVA: (kova_codeclean_1225) 1초마다 저장 파일·정의 파일 도장만 보고 바뀐 때만 다시 판단 — 값·늦음(1초 안)·못 읽음 처리 같음."""
 
   def __init__(self, CP, params):
     self.CP = CP
@@ -195,18 +201,25 @@ class HillRollbackSetting:
     self.frame = 0  # controlsd frames since the last read (read when 0)
     self.reads = 0  # reads so far (tests)
     self.read_failed = False
+    self.stamp = None  # KOVA kova_codeclean_1225: the stamps of the last good judgement
 
   def update(self) -> bool:
     if self.frame == 0:
       self.reads += 1
-      try:
-        self.on = bool(running_hill_rollback(self.params, self.CP))
-      except Exception:
-        self.on = False
-        if not self.read_failed:
-          self.read_failed = True
-          from openpilot.common.swaglog import cloudlog
-          cloudlog.exception("kova_hill_rollback: the setting could not be read, runs off")
+      from openpilot.kovapilot.config.kova_params import CATALOG_PATH
+      from openpilot.kovapilot.config.kova_params_cache import file_stamp, saved_stamp
+      stamp = (saved_stamp(self.params), file_stamp(CATALOG_PATH))
+      if None in stamp or stamp != self.stamp:
+        self.stamp = None
+        try:
+          self.on = bool(running_hill_rollback(self.params, self.CP))
+          self.stamp = stamp
+        except Exception:
+          self.on = False
+          if not self.read_failed:
+            self.read_failed = True
+            from openpilot.common.swaglog import cloudlog
+            cloudlog.exception("kova_hill_rollback: the setting could not be read, runs off")
     self.frame = (self.frame + 1) % SETTING_READ_EVERY
     return self.on
 

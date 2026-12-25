@@ -130,10 +130,15 @@ def rear_closing(history) -> float | None:
 
 
 def read_lane_change_speed(params) -> bool:
-  """Never raises: a missing or broken store means SPEED_DEFAULT."""
+  """Never raises: a missing or broken store means SPEED_DEFAULT.
+  KOVA kova_codeclean_1225 (janpoo 12/25 18:01:19 '1안 진행해줘'): read through the one cache of this Params (kova_params_cache.
+  kova_values, as the other readers): the same values, the store and its catalog copy made again only when kova_params.json changed
+  and the saved values decoded again only when their bytes changed (plannerd made a new store every second before: a deepcopy of
+  the 100 KB catalog, 0.83 ms on the worker). KOVA: 1초마다 새로 만들던 설정 가게(카탈로그 100 KB 복사) 대신 Params 하나의 캐시 —
+  값·기본값·못 읽음 처리 같음, 저장 값이 바뀌면 다음 읽기에."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LANE_CHANGE_SPEED_KEY]
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LANE_CHANGE_SPEED_KEY]
     return value == 1 if type(value) is int and value in (0, 1) else SPEED_DEFAULT
   except Exception:
     return SPEED_DEFAULT
