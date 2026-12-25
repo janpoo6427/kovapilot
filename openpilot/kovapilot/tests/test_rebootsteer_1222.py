@@ -69,12 +69,8 @@ def test_after_the_restart_any_other_gear_fills_the_wait_again():
   assert not wait.update(in_drive=True, now_ns=21_010_000_000, v_ego=KPH_50, can_valid=True)
 
 
-def test_without_the_speed_as_before():
-  # the callers that pass no speed keep the old timer (test_drive_start_wait_1207.py)
-  wait = DriveStartWait()
-  assert wait.update(in_drive=True, now_ns=5_000_000_000)
-  assert wait.update(in_drive=True, now_ns=24_990_000_000)
-  assert not wait.update(in_drive=True, now_ns=25_000_000_000)
+# KOVA kova_testfix_1225: the callers that pass no speed keep the old timer - test_drive_start_wait_1207.py
+# test_from_the_start_in_drive_it_is_full (the same body letter for letter; this copy removed). KOVA: 같은 몸 시험은 그쪽 하나만
 
 
 def test_unreadable_steps_never_decide():
