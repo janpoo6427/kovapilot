@@ -136,12 +136,13 @@ def test_1_catalog_entry():
   # the same grade as the other display settings: changes while driving, at once
   for key in ("display.onroad_screen_mode", "display.onroad_brightness_mode"):
     other = settings[key]
-    for field in ("access", "risk", "applyPolicy", "applyTiming", "savePolicy", "availability", "offValue"):
+    for field in ("access", "risk", "applyPolicy", "applyTiming", "savePolicy", "availability"):
       assert item[field] == other[field], field
   assert (item["risk"], item["applyPolicy"]) == ("display", "immediate")
   assert item["readers"] == ["openpilot.kovapilot.display.screen_mode"]
-  # no dependency, like the other display settings
-  assert "dependencies" not in item and "bundleId" not in item
+  # kova_clocktz2_1225 (janpoo 12/25 17:41:59): shown only on the clock screen - the dependency and its off value in
+  # test_clock_timezone2_1225.py
+  assert [d["setting"] for d in item["dependencies"]] == [SCREEN_MODE_KEY] and "bundleId" not in item
   # right after the onroad screen, before the brightness
   assert settings[SCREEN_MODE_KEY]["order"] < item["order"] < settings["display.onroad_brightness_mode"]["order"]
   # the onroad screen's description now points to the setting

@@ -743,8 +743,11 @@
     {
       "key": "display.clock_timezone",
       "statusTitle": {"ko": "시계 시간대", "en": "Clock time zone"},
-      "offValue": "none",
+      "offValue": 1,
       "readers": ["openpilot.kovapilot.display.screen_mode"],
+      "dependencies": [
+        {"setting": "display.onroad_screen_mode", "equals": 1, "title": {"ko": "주행 중 화면 '시계'", "en": "Onroad screen 'Clock'"}}
+      ],
       "groupId": "display",
       "order": 95,
       "type": "enum",
@@ -756,8 +759,8 @@
       },
       "title": {"ko": "시계 시간대", "en": "Clock time zone"},
       "description": {
-        "ko": "주행 중 화면이 시계일 때 시각·날짜·요일을 어느 시간대로 보여 줄지 고릅니다. 한국은 comma의 시간대 설정과 상관없이 늘 한국 시각(UTC+9)으로 보여 줍니다. comma 시스템 시간대는 comma에 설정된 시간대를 그대로 따릅니다. 시계 화면만 바뀌고 comma의 시스템 시간과 기록 시각은 바뀌지 않습니다. 시각은 GPS나 인터넷으로 맞춰진 뒤에 보입니다. 바로 적용됩니다(1초 안). 차량 제어에는 영향을 주지 않습니다.",
-        "en": "Chooses the time zone of the time, date and weekday when the onroad screen is the clock. Korea always shows Korea time (UTC+9), whatever the comma's time zone is. comma system time zone follows the time zone set on the comma. Only the clock screen changes: the comma's system time and the times in its logs do not. The time shows once it is set by GPS or the internet. Applies at once (within a second). It does not affect vehicle control."
+        "ko": "주행 중 화면이 시계일 때 시각·날짜·요일을 어느 시간대로 보여 줄지 고릅니다. 한국은 comma의 시간대 설정과 상관없이 늘 한국 시각(UTC+9)으로 보여 줍니다. comma 시스템 시간대는 comma에 설정된 시간대를 그대로 따릅니다. 시계 화면만 바뀌고 comma의 시스템 시간과 기록 시각은 바뀌지 않습니다. 시각은 GPS나 인터넷으로 맞춰진 뒤에 보입니다. 주행 중 화면이 '시계'일 때만 보이고, '주행'일 때는 숨지만 고른 값은 그대로 저장됩니다. 바로 적용됩니다(1초 안). 차량 제어에는 영향을 주지 않습니다.",
+        "en": "Chooses the time zone of the time, date and weekday when the onroad screen is the clock. Korea always shows Korea time (UTC+9), whatever the comma's time zone is. comma system time zone follows the time zone set on the comma. Only the clock screen changes: the comma's system time and the times in its logs do not. The time shows once it is set by GPS or the internet. It shows only while the onroad screen is Clock; on Driving it is hidden and the chosen value stays saved. Applies at once (within a second). It does not affect vehicle control."
       },
       "access": "readWrite",
       "risk": "display",
