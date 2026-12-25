@@ -18,6 +18,7 @@ from opendbc.car.hyundai.values import CANFD_ANGLE_LONGITUDINAL_PROFILE, CANFD_A
 from opendbc.car.structs import CarParams
 
 from openpilot.kovapilot.config.setting_conditions import car_facts, facts
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.gateway.native_longitudinal import vehicle_capability, vehicle_dependency_conditions
 # KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
 from opendbc.car.hyundai.values import HyundaiKovaFlags
@@ -48,6 +49,8 @@ DASHCAM_FACTS = {
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + the condition hillRollbackHold (dashcam). KOVA: 새 조건 칸
   "hillRollbackHold": "unsupported",
 }
+# KOVA kova_testfix_1225: + the conditions added after 297117652 at this car's state (the pin file). KOVA: 12/25 뒤 새 조건(핀 파일)
+DASHCAM_FACTS |= kova_pins.new_condition_states("ev9_dashcam")
 
 
 class FakeParams:

@@ -21,6 +21,7 @@ from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, RETIRED_KEY
                                                    load_bundled_catalog)
 from openpilot.kovapilot.gateway import apply_states
 from openpilot.kovapilot.tests.test_paramstree_1208 import LFA_SHA256, _sha
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.vehicle.stock_hda_road import apply_stock_hda_road, keep_camera_hda_road
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
 from openpilot.kovapilot.vehicle.stock_lfa_green import apply_stock_lfa_green
@@ -186,7 +187,7 @@ def test_4_no_session_key_document_row_or_vehicle_feature_for_them():
 # ---- ⑤ the steering tree: unique places, the parents ---------------------------------------------------------------
 def test_5_the_steering_tree():
   rows = sorted((s for s in CATALOG["settings"] if s["groupId"] == "steering"), key=lambda s: s["order"])
-  assert [(s["key"], s["order"], sc.parent_of(s)) for s in rows] == [
+  assert [(s["key"], s["order"], sc.parent_of(s)) for s in rows] == sorted([
     ("steering.lane_centering", 100, None), ("steering.lane_centering_low", 101, None),
     ("steering.lane_change_mode", 110, None),  # kova_frontcell_1209: - steering.lane_camera_nav_edge 111 (retired)
     ("cruise.lane_change_speed", 112, "steering.lane_change_mode"),
@@ -195,7 +196,9 @@ def test_5_the_steering_tree():
     ("steering.lateral_delay", 130, None),  # KOVA kova_latdelay_1219: the new steering delay
     ("steering.torque_limit", 131, None),  # KOVA kova_latdelay_1219: the new steering torque limit
     ("steering.low_speed_gain", 132, None),  # KOVA kova_lowsteer_1219: the new low speed steering strength
-    ("steering.stock_hands_off_clear", 140, None)]
+    ("steering.stock_hands_off_clear", 140, None),
+    # KOVA kova_testfix_1225: + the steering settings added after 297117652 (the pin file). KOVA: 12/25 뒤 새 조향 설정(핀 파일)
+    *[(key, order, parent) for key, order, _, parent in kova_pins.new_tree_rows("steering")]], key=lambda row: row[1])
   for group in {s["groupId"] for s in CATALOG["settings"]}:
     orders = [s["order"] for s in CATALOG["settings"] if s["groupId"] == group]
     assert len(orders) == len(set(orders)), group

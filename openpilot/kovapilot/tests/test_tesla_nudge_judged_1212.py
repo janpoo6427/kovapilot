@@ -33,6 +33,7 @@ from openpilot.kovapilot.tests.test_tesla_alc_near_gate_1212 import NEAR, V, Cur
 from openpilot.kovapilot.tests.test_tesla_auto_lane_change_1212 import TDrive, judge, model_ahead, run_full
 from openpilot.kovapilot.tests.test_tesla_steer_hold_1211 import HoldLane
 from openpilot.kovapilot.tests.test_tesla_steer_yield_1211 import RIGHT_HARD, RIGHT_NUDGE
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_TIME_MAX
 
 CLEAR_FRAMES = round(BLINDSPOT_CLEAR_TIME / DT_MDL)  # 60 model frames
@@ -366,8 +367,11 @@ NEW_1219_CONDITIONS = ("torqueSteering", "steerTorqueLimitRaisable", "angleSteer
 
 def _without_new_1215(judged):
   new = (NEW_1215, NEW_1217, *NEW_1219)  # KOVA kova_smallfirst_1217: + NEW_1217; KOVA kova_latdelay_1219: + NEW_1219
+  # KOVA kova_testfix_1225: + the settings and conditions added after 297117652 (the pin file). KOVA: 12/25 뒤 새 칸·조건도 빼고 해시
+  new = (*new, *kova_pins.new_settings())
+  conditions = (*NEW_1219_CONDITIONS, *kova_pins.new_conditions())
   def kept(states):  # KOVA kova_latdelay_1219: without the new conditions
-    return {k: v for k, v in states.items() if k not in NEW_1219_CONDITIONS}
+    return {k: v for k, v in states.items() if k not in conditions}
   return {saved: (kept(states), {key: {**item, "dependents": [d for d in item["dependents"] if d not in new]} for key, item in result.items()
                            if key not in new}) for saved, (states, result) in judged.items()}
 

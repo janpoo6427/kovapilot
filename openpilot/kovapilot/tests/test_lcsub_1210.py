@@ -25,6 +25,7 @@ from openpilot.kovapilot.config.kova_params import CATALOG_PATH, KovaParamsStore
 from openpilot.kovapilot.gateway.setting_dependencies import add_judgement
 from openpilot.kovapilot.lateral.auto_lane_change import running_one_touch_hold, running_one_touch_tap_off
 from openpilot.kovapilot.tests.test_settings_structure import Backend, FakeParams
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.vehicle.auto_blinker import FLAG
 
 HOLD, TAP = "steering.lane_change_one_touch_hold", "steering.lane_change_one_touch_tap_off"
@@ -209,6 +210,10 @@ LATDELAY_CONDITIONS = {"torqueSteering", "steerTorqueLimitRaisable",  # KOVA kov
                        "angleSteering",  # KOVA kova_lowspeedsteer_1222: + angleSteering
                        # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + hillRollbackHold. KOVA: + 오르막 밀림 잡기 차 조건
                        "hillRollbackHold"}
+# KOVA kova_testfix_1225: + every setting and condition added after 297117652 (12/25), from the pin file (tests/kova_pins.py).
+# KOVA: 12/25 뒤 더해진 설정·조건은 핀 파일에서(손으로 더하지 않음)
+LATDELAY_KEYS |= set(kova_pins.new_settings())
+LATDELAY_CONDITIONS |= set(kova_pins.new_conditions())
 # KOVA kova_teslatick_1219 (janpoo 12/19 17:27:18): the Tesla sentence added to the accelerator sync description (undone for the hash).
 # KOVA kova_teslatick_1219: 악셀 동기화 설명에 더한 테슬라 한 문장(해시 때 되돌림).
 TESLATICK_TEXT_1219 = {

@@ -11,6 +11,7 @@ import hashlib
 import json
 
 from openpilot.kovapilot.config.kova_params import CATALOG_PATH
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 
 KEY = "engagement.auto_cruise"
 # (the 2f440d113 words, the new words) of each language in the order of the text / 바탕 낱말, 새 낱말 - 글 차례대로
@@ -102,6 +103,9 @@ def test_3_undoing_the_spots_in_the_file_gives_the_2f440d113_file():
     for old, new in spots:
       assert raw.count(new) == 1 and raw.count(old) == 0, new
       raw = raw.replace(new, old)
+  # KOVA kova_testfix_1225: the settings and conditions added after 297117652 (12/25, the pin file tests/kova_pins.py) taken out
+  # first, as LATER_BLOCKS below. KOVA: 12/25 뒤 더해진 설정·조건 덩이는 핀 파일 목록대로 먼저 뺌
+  raw = kova_pins.cut_new_blocks(raw)
   for start, end, back in LATER_BLOCKS:  # KOVA kova_lowspeedsteer_1222
     assert raw.count(start) == 1, start
     raw = raw[:raw.index(start)] + back + raw[raw.index(end, raw.index(start)):]

@@ -16,6 +16,7 @@ from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.structs import CarParams
 
 from openpilot.kovapilot.config.setting_conditions import facts
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.gateway.native_longitudinal import vehicle_capability, vehicle_dependency_conditions
 # KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
 from opendbc.car.hyundai.values import HyundaiKovaFlags
@@ -51,10 +52,13 @@ STOCK_CRUISE_FACTS = {
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + the condition hillRollbackHold (the LKA torque K8). KOVA: 새 조건 칸
   "hillRollbackHold": "unsupported",
 }
+# KOVA kova_testfix_1225: + the conditions added after 297117652 at this car's state (the pin file). KOVA: 12/25 뒤 새 조건(핀 파일)
+STOCK_CRUISE_FACTS |= kova_pins.new_condition_states("k8_stock_cruise")
 # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): + roadLimitSyncCapable = openpilotCruiseSpeedOwner (unknown). KOVA: 새 조건 칸
 DASHCAM_FACTS = {**STOCK_CRUISE_FACTS, "openpilotCruiseSpeedOwner": "unknown", "roadLimitSyncCapable": "unknown", "stockCruiseSpeedOwner": "unknown",
                  "independentLateralControl": "unsupported", "blindSpotMonitor": "unsupported",
                  "torqueSteering": "unsupported"}  # KOVA kova_latdelay_1219: a dashcam car steers nothing. KOVA: 새 조건 칸
+DASHCAM_FACTS |= kova_pins.new_condition_states("k8_dashcam")  # KOVA kova_testfix_1225: + the pin file's new conditions
 
 
 class FakeParams:

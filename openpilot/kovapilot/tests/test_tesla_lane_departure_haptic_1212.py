@@ -24,6 +24,7 @@ from openpilot.kovapilot.lateral.lane_departure_haptic import (LANE_DEPARTURE_HA
                                                                lane_departure_haptic_available, lane_departure_haptic_enabled)
 from openpilot.kovapilot.tests import test_lane_departure_haptic_1209 as ldw09  # the module: its tests are not collected here
 from openpilot.kovapilot.vehicle.stock_hda_road import _session_supported
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 
 FLAG = ALTERNATIVE_EXPERIENCE.LANE_DEPARTURE_HAPTIC
 SYNC = "cruise.accelerator_sync"
@@ -194,7 +195,7 @@ def test_the_tesla_hw45_shows_two_settings_differently():
   # KOVA kova_lowspeedlead_1220: + engagement.auto_cruise_no_lead_speed
   # KOVA kova_lowspeedsteer_1222: + steering.low_speed_curvature (the Tesla steers by angle: both sides the same)
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (unsupported on the Tesla, both sides the same). KOVA: 32 + 1
-  assert len(SETTINGS) == 32 + 1
+  assert len(SETTINGS) == 32 + 1 + len(kova_pins.new_settings())  # KOVA kova_testfix_1225: + the pin file's new settings
   for alpha, saved in ((False, False), (False, True), (True, True), (True, False)):
     cp = tesla(alpha)
     new = states(cp, saved=saved)
