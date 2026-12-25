@@ -118,10 +118,6 @@ class FollowBoost:
     self.boost = 0.0
     self.wait = 0  # KOVA kova_boostgo_1224: frames left before it may start again (after going out to 0)
 
-  def _gate(self, lead, v_ego: float, personality, t_follow_scale: float = 1.0, stop_dist: float = STOP_DISTANCE) -> bool:
-    """The lead's door of before for this state (the model candidate apart). KOVA kova_boostgo_1224: _door below."""
-    return self._door(lead, v_ego, START_MODEL_ACCEL, personality, self.active, t_follow_scale, stop_dist) == DOOR_OPEN
-
   def _door(self, lead, v_ego: float, a_e2e: float, personality, hold: bool, t_follow_scale: float = 1.0,
             stop_dist: float = STOP_DISTANCE) -> int:
     """KOVA kova_boostgo_1224: the door of this frame. Off (hold False): DOOR_OPEN on the start's thresholds, else DOOR_OUT. On or

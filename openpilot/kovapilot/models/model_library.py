@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import tempfile
 from pathlib import Path
+
+from openpilot.kovapilot.models.catalog import is_sha256  # KOVA kova_codeclean_1225: one is_sha256 (stdlib only module)
 
 MODEL_FILE = "big_driving_tinygrad.pkl"
 VERIFIED_FILE = "verified.json"
@@ -25,7 +26,6 @@ ACTIVE_VERSION = 1
 MAX_STORED_MODELS = 3
 # the loggerd deleter keeps 5 GiB free (system/loggerd/deleter.py); a model download leaves that plus 256 MiB
 RESERVE_BYTES = 5 * 1024 ** 3 + 256 * 1024 ** 2
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _MAX_SMALL_FILE = 64 * 1024
 
 
@@ -41,10 +41,6 @@ def default_root() -> Path:
     from openpilot.common.hardware.hw import Paths
     return Path(Paths.comma_home()) / "kova_models"
   return Path("/data/kova_models")
-
-
-def is_sha256(value) -> bool:
-  return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
 def atomic_write_json(path: Path, document) -> None:

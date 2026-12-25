@@ -551,9 +551,6 @@ class BigModelProxy:
     got["ms"] = round((time.perf_counter() - t0) * 1e3, 3)
     return got
 
-  def kova_stop(self, reason: str) -> None:
-    self.kova_child.stop(reason)
-
 
 class RemoteBackup:
   """output_hold.StateBackup as OutputHold uses it, its buffers in the child (saved there after each good frame)."""
