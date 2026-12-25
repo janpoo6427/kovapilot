@@ -17,6 +17,7 @@ from aiohttp.test_utils import TestServer
 from openpilot.kovapilot.addon import webrtcd as kova
 from openpilot.kovapilot.gateway import camera
 from openpilot.kovapilot.gateway.camera import camera_offer
+from openpilot.kovapilot.tests.camera_timer import expire_teardown
 from openpilot.system.webrtc import webrtcd as rtc
 
 HOST = "100.64.0.9"
@@ -162,13 +163,14 @@ def test_vpn_answer_without_loopback_candidate_fails_closed_and_releases(monkeyp
     assert made == [{"vpn_host": HOST}]
     session.stop.assert_awaited_once()
     assert not state.streams
-    await asyncio.sleep(5.1)
+    await expire_teardown(state, monkeypatch)
     params.put_bool.assert_called_once_with("IsLiveStreaming", False)
   asyncio.run(check())
 
 
 def test_stream_session_rebuilds_the_peer_only_for_vpn(monkeypatch):
   import teleoprtc.builder
+
   from openpilot.system.webrtc.device import video
 
   built, rebuilt = [], []
