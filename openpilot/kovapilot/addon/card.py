@@ -18,8 +18,8 @@ from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitSyncBridge, rea
 from openpilot.kovapilot.longitudinal.stock_plan import ROAD_LIMIT_NONE, road_limit_path  # KOVA kova_teslanavlimitimpl_1211
 from openpilot.kovapilot.longitudinal.resume_set_speed import ResumeSetSpeed
 from openpilot.kovapilot.config.cruise_sync_settings import publish_applied_cruise_sync, read_cruise_sync_settings
-from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues
+from openpilot.kovapilot.config.kova_params import CATALOG_PATH, KovaParamsStore, ParamsKovaParamsBackend
+from openpilot.kovapilot.config.kova_params_cache import CachedKovaValues, OnceValues, file_stamp  # KOVA kova_cardlight_1225: + file_stamp
 from openpilot.kovapilot.vehicle.always_lateral import apply_always_on_lateral, apply_canfd_lateral_departure, read_always_on_steering
 from openpilot.kovapilot.vehicle.can_main_steer import apply_can_main_steer  # KOVA kova_canmain_1209
 from openpilot.kovapilot.lateral.lane_departure_haptic import apply_lane_departure_haptic, read_lane_departure_haptic
@@ -100,6 +100,18 @@ def obd_mux_measure(faults_before, faults_after, CP):
   return measure, table
 
 
+def _same_values(a: dict, b: dict) -> bool:
+  """KOVA kova_cardlight_1225: the same saved values, each of the same type too (1, 1.0 and True differ: the condition code reads
+  str(value)); a value that is not a plain number, text or None counts as changed. KOVA: 같은 값·같은 형(1·1.0·True 는 다름)."""
+  if a.keys() != b.keys():
+    return False
+  for key, value in a.items():
+    other = b[key]
+    if type(value) is not type(other) or type(value) not in (int, float, bool, str, type(None)) or value != other:
+      return False
+  return True
+
+
 class CarAddon:
   # KOVA kova_cpu50impl_1202: __init__ sets these (radartracksd decodes the radar unless this card does); a Car made without
   # __init__ keeps the earlier behaviour: the radar here, radarTracks on self.pm
@@ -122,6 +134,9 @@ class CarAddon:
   # KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): the kept OBD multiplexing skip of this start
   # (_kova_get_car reads it); a Car made without __init__ has none
   obd_mux_skip: dict | None = None
+  # KOVA kova_cardlight_1225 (janpoo 12/25 21:31:11 'A'): the last answer of read_cruise_sync_settings in the 0.1 s pass with what it was
+  # worked out from (catalog stamp, saved values, answer) - _cruise_sync_values; a Car made without __init__ has none
+  _cruise_sync_read: tuple | None = None
   # KOVA kova_seltosrestart_1225 (janpoo 12/25 11:52:27 '추천대로' — 정할 것 9 A·11 A): this start kept the skip (_kova_get_car), read by
   # _kova_obd_mux_restart; a Car made without __init__ (also one given its CI) has not. KOVA kova_seltosrestart_1225: 이 시동에 저장했나
   obd_mux_saved: bool = False
@@ -495,13 +510,35 @@ class CarAddon:
       controller.stock_set_speed_tick_allowed = self.cruise_sync_settings[0] and not self.cruise_sync_settings[2]
 
   def _read_cruise_sync_settings(self, *, starting: bool = False, store=None):
-    enabled, stock_shadow = read_cruise_sync_settings(self.kova_params if store is None else store)
+    # KOVA kova_cardlight_1225: the pass (store = its OnceValues) through _cruise_sync_values; the start and a call without a store as before
+    enabled, stock_shadow = read_cruise_sync_settings(self.kova_params) if store is None else self._cruise_sync_values(store)
     if not starting and enabled != self.cruise_sync_settings[0] and self._accelerator_pressed():
       # KOVA kova_settingsapply_1203 (janpoo 12/03 21:50): cruise.accelerator_sync applies while driving (until then it
       # was taken at the card start, 7f0389c55, with no panda flag or other reason found), but not in the middle of an
       # accelerator press the sync may be following: the new value from the release on
       enabled = self.cruise_sync_settings[0]
     self.cruise_sync_settings = enabled, stock_shadow, self.params.get_bool("DisengageOnAccelerator")
+
+  def _cruise_sync_values(self, store) -> tuple[bool, bool]:
+    """KOVA kova_cardlight_1225 (janpoo 12/25 21:31:11 'A'): read_cruise_sync_settings(store) of this pass. It is worked out from the
+    saved values and the catalog only (the stock ACC sync diagnostics under the labs condition, setting_conditions), so with the same
+    values (each of the same type) and the same catalog file (inode, modification time, size: the stamp bundled_setting reads it again
+    by) it is the answer of the last pass, the one read_cruise_sync_settings gives again (worker replay: about 44 of the 187 us pass).
+    Other values, another catalog, a catalog that cannot be seen or values that cannot be read (another schemaVersion, a value out of
+    range: the error) - asked as before. The saved settings are still read every pass (OnceValues), and the accelerator press hold and
+    DisengageOnAccelerator after this stay every pass (_read_cruise_sync_settings).
+    KOVA: 저장 값(형까지)·카탈로그 도장이 지난 바퀴와 같으면 지난 답(같은 값), 그 밖은 지금처럼 다시 — 설정 읽기·페달 미룸·DisengageOnAccelerator 는 매 바퀴."""
+    try:
+      values = store.values()
+    except Exception:  # read_cruise_sync_settings handles it as before
+      values = None
+    stamp = file_stamp(CATALOG_PATH) if values is not None else None
+    last = self._cruise_sync_read
+    if stamp is not None and last is not None and last[0] == stamp and _same_values(last[1], values):
+      return last[2]
+    answer = read_cruise_sync_settings(store)
+    self._cruise_sync_read = (stamp, values, answer) if stamp is not None else None
+    return answer
 
   def _read_road_limit_sync(self, store=None):
     self.road_limit_sync_mode = (read_road_limit_sync(self.kova_params if store is None else store)
