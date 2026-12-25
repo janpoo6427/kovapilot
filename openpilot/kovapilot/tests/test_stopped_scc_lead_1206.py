@@ -305,7 +305,9 @@ def controls_cc(plan_flag, override=False, enabled=True):
   c.sm = MagicMock()
   c.sm.__getitem__.side_effect = sm.__getitem__
   c.sm.valid = {"lateralManeuverPlan": False}
-  c.sm.alive = {"modelV2": True}
+  # KOVA kova_testfix_1225: the plan the speed feedback reads (kovapilot/longitudinal/velocity_feedback.py plan_speed_now, kova_velfbc_1219)
+  # is not alive in this stand-in: nothing added, LongControl mocked as before. KOVA: 속도 오차 보탬이 읽는 계획은 여기 없음(보탬 0, 기대 그대로)
+  c.sm.alive = {"modelV2": True, "longitudinalPlan": False}
   c.VM = MagicMock()
   c.VM.calc_curvature.return_value = 0.0
   c.LaC = MagicMock()

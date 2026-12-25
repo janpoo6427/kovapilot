@@ -309,7 +309,10 @@ def test_numbers_never_over_the_cap_or_the_set_speed_and_none_without_a_target()
   for _ in range(10):
     display.update(inputs(), v_cruise=38 * KPH, **camera)
   assert (display.kph, display.reason) == (38, ld.CAMERA)
-  assert limit_targets(None, None, None, None) == {"camera": None, "bump": None, "curve": None, "nav_turn": None, "climbing": ()}
+  # KOVA kova_testfix_1225: + camera_cluster_ratio (21a9c3bb4 12/17, the camera cap's cluster ratio) - None without a runtime as the others.
+  # KOVA: 12/17 에 생긴 칸 camera_cluster_ratio 도 런타임 없으면 None(다른 칸과 같음)
+  assert limit_targets(None, None, None, None) == {"camera": None, "bump": None, "camera_cluster_ratio": None, "curve": None,
+                                                   "nav_turn": None, "climbing": ()}
   climbing = SimpleNamespace(limiter=SimpleNamespace(target_mps=None, climbing=True))
   assert limit_targets(None, None, climbing, climbing)["climbing"] == ("curve", "nav_turn")
   assert limit_targets(None, None, SimpleNamespace(limiter=SimpleNamespace(climbing=1)), None)["climbing"] == ()  # only True
