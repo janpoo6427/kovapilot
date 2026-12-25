@@ -60,6 +60,23 @@ def _children() -> list[int]:
   return out
 
 
+def _named_shm_held(pid: int) -> set[str]:
+  held: set[str] = set()
+  with open(f"/proc/{pid}/maps") as f:
+    for line in f:
+      cols = line.rstrip("\n").split(maxsplit=5)
+      if len(cols) == 6 and cols[5].startswith("/dev/shm/"):
+        held.add(cols[5])
+  for fd in os.listdir(f"/proc/{pid}/fd"):
+    try:
+      target = os.readlink(f"/proc/{pid}/fd/{fd}")
+    except OSError:  # closed meanwhile
+      continue
+    if target.startswith("/dev/shm/"):
+      held.add(target)
+  return held
+
+
 def _gone(pid: int, start: int | None, wait: float = 5.) -> bool:
   end = time.monotonic() + wait
   while time.monotonic() < end:
@@ -125,10 +142,13 @@ def test_spawn_loaded_answers_stop_no_zombie_no_shm(pidfile, lines):
     want = ref.run(frames, tf, inputs)
     assert got.keys() == want.keys() and all(np.array_equal(got[k], want[k]) and got[k].dtype == want[k].dtype for k in want)
   assert bp.seq == 30
+  assert _named_shm_held(pid) == set()  # alive: nothing named under /dev/shm mapped or open (its memory is the memfd)
   assert _stop_and_wait(bp) == 0
   assert _gone(pid, start) and pid not in _children()  # reaped: no zombie
   assert not os.path.exists(pidfile)  # removed with the reap
-  assert sorted(os.listdir("/dev/shm")) == shm_before  # memfd: nothing named
+  # Not the whole list as before: msgq queues of tests running alongside (xdist) come and go in it (kova_shmtest_1226).
+  # KOVA: 같이 도는 시험(xdist)의 msgq_ 칸이 통째 견줌에 끼어 흔들림 → 멈춘 뒤 새로 생긴 이름 중 msgq_ 뺀 것만 봄(kova_shmtest_1226).
+  assert {n for n in set(os.listdir("/dev/shm")) - set(shm_before) if not n.startswith("msgq_")} == set()  # memfd: nothing named
   assert [p for p, _ in lines] == ["spawned", "loaded", "ended"]
 
 
