@@ -11,7 +11,7 @@ import raylib_nb as rl
 
 from opendbc.car.structs import car
 from openpilot.cereal import log
-from openpilot.kovapilot.display.screen_mode import CLOCK_BOTTOM_CLEAR, CLOCK_RIGHT_CLEAR
+from openpilot.kovapilot.display.screen_mode import CLOCK_BOTTOM_CLEAR, CLOCK_RIGHT_CLEAR, LocalClock
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.clock_route_view import ClockRouteView
 from openpilot.selfdrive.ui.mici.onroad.clock_view import ClockView
@@ -21,7 +21,9 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 class MiciRoadViewAddon:
   def _kova_init(self):
     """The clock and its route view (kova_clockimpl_1203, kova_clockui_1203), made at the end of the stock __init__."""
-    self._clock_view = ClockView()
+    # KOVA kova_clocktz_1225 (janpoo 12/25 17:03:49 'A'): the clock's time zone follows display.clock_timezone as the UI reads it
+    # (ui_state.clock_timezone, 5 times a second): 0 Korea (UTC+9, the default), 1 the comma's. KOVA: 시계 시간대 설정을 따름.
+    self._clock_view = ClockView(clock=LocalClock(timezone=lambda: ui_state.clock_timezone))
     self._clock_route_view = ClockRouteView(self._navigation)
 
   def _render_clock(self):

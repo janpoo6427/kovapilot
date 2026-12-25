@@ -11,6 +11,7 @@ from openpilot.kovapilot.config.longitudinal_personality import FOUR_GAP_LEVELS,
   get_longitudinal_personality
 from openpilot.kovapilot.display.brightness import DEFAULT_SETTINGS as DEFAULT_DISPLAY_BRIGHTNESS, load_display_brightness, onroad_brightness
 from openpilot.kovapilot.display.screen_mode import DEFAULT_SCREEN_MODE, load_screen_mode
+from openpilot.kovapilot.display.screen_mode import DEFAULT_CLOCK_TIMEZONE, load_clock_timezone  # KOVA kova_clocktz_1225: 시계 시간대
 from openpilot.kovapilot.display.navigation_off import navigation_enabled  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
@@ -132,6 +133,7 @@ class UIState:
     self.light_sensor: float = -1.0
     self.display_brightness = DEFAULT_DISPLAY_BRIGHTNESS
     self.screen_mode: int = DEFAULT_SCREEN_MODE  # display.onroad_screen_mode: 0 driving view, 1 clock
+    self.clock_timezone: int = DEFAULT_CLOCK_TIMEZONE  # KOVA kova_clocktz_1225 display.clock_timezone: 0 Korea (UTC+9), 1 the comma's
 
     self._params_thread: threading.Thread | None = None
 
@@ -292,6 +294,7 @@ class UIState:
     self.personality_levels_param = FOUR_GAP_LEVELS if four else GAP_LEVELS
     self.display_brightness = load_display_brightness(self.params)
     self.screen_mode = load_screen_mode(self.params)
+    self.clock_timezone = load_clock_timezone(self.params)  # KOVA kova_clocktz_1225: 시계 시간대(0 한국·1 콤마 시스템)
     self.navigation_enabled = navigation_enabled(self.params)  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
     self.nav_destination_set = self.params.get("NavDestination") is not None
     self.chestnut_active = self.params.get("ChestnutActive")
