@@ -34,6 +34,7 @@ from openpilot.kovapilot.longitudinal.stand_creep import StandCreep
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only  # KOVA kova_teslalongimpl_1210: 테슬라는 순정 계획기만
 from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 쪽은 콤마 종방향 차 전부
+from openpilot.kovapilot.longitudinal.release_carry import ReleaseCarry  # KOVA kova_teslasyncfix_1226: 뗄 때 가속 이어주기(테슬라 악셀 동기화)
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, get_T_FOLLOW
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_jerk_factor  # KOVA kova_teslalongimpl_1210: 순정 MPC 무게
@@ -156,6 +157,10 @@ class PlannerAddon:
     # stay. Every other car: False, as kova_stock_plan.
     # KOVA: 감속 쪽(상한·성향 감속 한도·E1·먼 앞차)은 콤마 종방향 차 전부 — 테슬라도 MPC 무게·가속 한도 순정·빈 길 가속 0 은 그대로.
     self.kova_stock_decel = self.kova_stock_plan and not decel_targets(CP)
+    # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 1 A): the carry
+    # after an accelerator release on a Tesla with the accelerator sync on (kovapilot/longitudinal/release_carry.py), inert elsewhere.
+    # KOVA kova_teslasyncfix_1226: 뗄 때 가속 이어주기(테슬라 ∧ 악셀 동기화 켬만, 그 밖 차는 셈 0)
+    self.kova_release_carry = ReleaseCarry(CP, dt)
 
   def _kova_lane_change_plan(self, sm, lane_change_speed, now_ns, v_cruise, personality, reset_state):
     # KOVA: fit the speed to the gap in the target lane while the turn signal waits (kovapilot/longitudinal/lane_change_speed.py)
@@ -468,6 +473,15 @@ class PlannerAddon:
       self.kova_lead_go = launch.lead_go_state
     else:
       self.kova_lead_go = 0
+    # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 = decision 1 A): after the launch (it never runs
+    # with PCM cruise, so not on Tesla) the floor of the carry after an accelerator release - over the cruise candidate only, under every
+    # other candidate (release_carry.py); a frame without it returns the output as it is. KOVA kova_teslasyncfix_1226: 뗄 때 가속 이어주기
+    # 바닥 — 크루즈 후보만 올림·다른 후보 밑, 바닥 0 이면 출력 그대로(테슬라는 출발 길 0)
+    carry = getattr(self, "kova_release_carry", None)
+    if carry is not None and carry.enabled:
+      output_a_target = carry.apply(sm, candidates, output_a_target, a_prev, now_ns=now_ns, reset_state=reset_state, fcw=self.fcw,
+                                    should_stop=self.output_should_stop, limit_reason=self.kova_limit_display.reason,
+                                    cap_followed=self.speed_cap_followed)
     return output_a_target
 
   def update_lane_change_raise(self, v_ego, a_e2e):
