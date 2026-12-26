@@ -4,6 +4,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.kovapilot.longitudinal.cluster_speed import ClusterSpeedRatio, cluster_speed
+from openpilot.kovapilot.longitudinal.cluster_speed import pcm_set_speed_on_cluster  # KOVA kova_teslasyncfix_1226
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -46,7 +47,11 @@ class VCruiseHelper:
   @property
   def planner_v_cruise_kph(self) -> float:
     """carState.vCruise: the set speed in wheel speed units (the PCM already reports cruiseState.speed in them)."""
-    if self.CP.pcmCruise:
+    # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+    # but Tesla's TACC number is a cluster number
+    # (cluster_speed.pcm_set_speed_on_cluster): the planner gets it through the same ratio as the non-PCM set speed below.
+    # KOVA kova_teslasyncfix_1226: 테슬라 TACC 숫자 = 계기판 숫자 → 아래 비 PCM 길과 같은 비율로 계획기(바퀴) 속도
+    if self.CP.pcmCruise and not pcm_set_speed_on_cluster(self.CP):  # KOVA kova_teslasyncfix_1226
       return self.v_cruise_kph
     return self.cluster_ratio.planner_kph(self.v_cruise_kph)
 

@@ -7,6 +7,12 @@ wheel speed units (vCruise) through the measured ratio wheel / cluster speed, so
 cluster shows the set speed. IONIQ 9 rlog 0000079f segment 20 (2026-11-28): set 86, wheel 86, cluster 89-90.
 Since kova_limitexactimpl_1214 the speed camera, section and speed bump caps take the same ratio (set_speed_ratio): a limit holds
 the car where the cluster shows it. The road limit cap and the curve and navigation turn caps stay wheel speed caps, as before.
+KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+Tesla too - its carState.vEgoCluster is the cluster number
+(opendbc tesla/carstate.py cluster_speed) and its TACC number (cruiseState.speed, a PCM set speed) is a cluster number
+(pcm_set_speed_on_cluster): the planner gets it through the same ratio, so the car holds the speed at which the cluster shows the
+TACC number (rlogs 00000049 of 12/26: TACC 97, wheel 96.2-97.0, cluster 99-100 before).
+KOVA kova_teslasyncfix_1226: 테슬라도 — 계기판 숫자 vEgoCluster·TACC 숫자 = 계기판 숫자 → 같은 비율로 계획기(바퀴), 차는 계기판이 TACC 숫자를 보일 때 속도로.
 """
 import math
 
@@ -29,9 +35,20 @@ def cluster_speed(CS) -> float:
   return CS.vEgoCluster if CS.vEgoCluster > 0.0 else CS.vEgo
 
 
+def pcm_set_speed_on_cluster(CP) -> bool:
+  """KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+  the PCM set speed number (cruiseState.speed)
+  is a cluster number, so the planner takes it through the wheel / cluster ratio as a non-PCM set speed (selfdrive/car/cruise.py
+  planner_v_cruise_kph): Tesla (CarParams brand), whose wheel ticks set TACC to the cluster number (rlogs 00000049 of 12/26: 25 of
+  32 ticks the cluster number, 7 one off). Every other car as before (the PCM number in wheel speed units).
+  KOVA kova_teslasyncfix_1226: PCM 설정 숫자가 계기판 숫자인 차 = 테슬라 — 그 숫자도 비율로 계획기에(다른 차 그대로)."""
+  return CP.brand == "tesla"
+
+
 def set_speed_ratio(CS) -> float | None:
   """KOVA kova_limitexactimpl_1214: the wheel / cluster ratio of the planner's set speed this frame, carState.vCruise /
-  vCruiseCluster (exactly 1 where the planner's set speed is the cluster number: no cluster speed, Tesla); None without a valid
+  vCruiseCluster (exactly 1 where the planner's set speed is the cluster number: no cluster speed; KOVA kova_teslasyncfix_1226: on
+  Tesla now the cluster ratio as on Hyundai/Kia, pcm_set_speed_on_cluster); None without a valid
   set speed or outside [CAP_RATIO_MIN, CAP_RATIO_MAX] (the caps stay on the wheel speed, as before)."""
   planner, cluster = float(CS.vCruise), float(CS.vCruiseCluster)
   if not (math.isfinite(planner) and math.isfinite(cluster) and 0.0 < cluster < SET_SPEED_VALID_MAX_KPH and planner > 0.0):

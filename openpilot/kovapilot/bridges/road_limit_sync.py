@@ -24,6 +24,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.cruise_accelerator_sync import CRUISE_BUTTONS, stopped_or_braking
 from openpilot.kovapilot.config.kova_params import ROAD_LIMIT_SYNC_KEY, KovaParamsError
 from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed  # KOVA kova_teslanavlimitimpl_1211
+from openpilot.kovapilot.longitudinal.cluster_speed import pcm_set_speed_on_cluster  # KOVA kova_teslasyncfix_1226
 from openpilot.kovapilot.longitudinal.resume_set_speed import Start
 from openpilot.kovapilot.longitudinal.road_limit_sync import OFF, ON, SET_EPS_KPH, RoadLimitSync, RoadLimitTarget
 from openpilot.kovapilot.longitudinal.stock_plan import ROAD_LIMIT_SET_SPEED, ROAD_LIMIT_TARGET  # KOVA kova_teslanavlimitimpl_1211
@@ -139,7 +140,13 @@ class RoadLimitSyncBridge:
     cruise speed and the comma screen's set speed (the planner's speed is the lower of TACC and the target); the TACC number
     (cruiseState) stays. KOVA: 테슬라 = 계획기 vCruise·콤마 화면 vCruiseCluster 만 목표, TACC 숫자 손 0."""
     if self.target_kph is not None:
-      CS.vCruise = CS.vCruiseCluster = float(self.target_kph)
+      # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+      # on Tesla the comma target is a cluster number
+      # like the TACC number it is under: the planner's speed through the same ratio (VCruiseHelper.planner_v_cruise_kph), the
+      # comma screen's number as it is. KOVA kova_teslasyncfix_1226: 테슬라 = 콤마 목표도 계기판 숫자 → 계획기는 같은 비율, 화면 숫자 그대로
+      planner_kph = (self.cruise.cluster_ratio.planner_kph(self.target_kph) if pcm_set_speed_on_cluster(self.cruise.CP)
+                     else self.target_kph)  # KOVA kova_teslasyncfix_1226
+      CS.vCruise, CS.vCruiseCluster = float(planner_kph), float(self.target_kph)
 
   def message(self, mode: int):
     """kovaRoadLimitSync after update() on this step (kova_speedfix_1204): the setting as card runs it, the last valid limit

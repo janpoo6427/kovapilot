@@ -2,6 +2,7 @@ from opendbc.car.structs import car
 from opendbc.car.tesla.stock_set_speed_tick import ABOVE_KPH, tesla_set_speed_tick_enabled  # KOVA kova_teslatick_1219
 from openpilot.common.constants import CV
 from openpilot.kovapilot.longitudinal.cluster_speed import cluster_speed
+from openpilot.kovapilot.longitudinal.cluster_speed import pcm_set_speed_on_cluster  # KOVA kova_teslasyncfix_1226
 from openpilot.kovapilot.longitudinal.cruise_accelerator_sync import CruiseAcceleratorSync
 from openpilot.kovapilot.longitudinal.road_limit_sync import SET_EPS_KPH  # KOVA kova_teslalimitaccel_1220
 from openpilot.selfdrive.car.cruise import IMPERIAL_INCREMENT, VCruiseHelper, V_CRUISE_MAX
@@ -162,7 +163,14 @@ class CruiseAcceleratorSyncBridge:
     """KOVA kova_teslatick_1219: after card set carState.vCruise and vCruiseCluster (before the road limit target lowers them): the held
     target, if any, for the planner and hudControl.setSpeed (the car controller's ticks). KOVA: 든 목표를 계획기·hudControl 로."""
     if self.tesla_target_kph is not None:
-      CS.vCruise = max(float(CS.vCruise), self.tesla_target_kph)
+      # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+      # the held target is a cluster number (the
+      # release speed is carState.vEgoCluster, the cluster number on Tesla now, and TACC is one): the planner's speed through the
+      # same ratio as the TACC number (VCruiseHelper.planner_v_cruise_kph), vCruiseCluster (hudControl.setSpeed: the wheel ticks
+      # against TACC) as it is. KOVA kova_teslasyncfix_1226: 든 목표 = 계기판 숫자 → 계획기는 같은 비율(바퀴), vCruiseCluster(휠 칸)는 그대로
+      planner_kph = (self.cruise.cluster_ratio.planner_kph(self.tesla_target_kph) if pcm_set_speed_on_cluster(self.cruise.CP)
+                     else self.tesla_target_kph)  # KOVA kova_teslasyncfix_1226
+      CS.vCruise = max(float(CS.vCruise), planner_kph)
       CS.vCruiseCluster = max(float(CS.vCruiseCluster), self.tesla_target_kph)
 
   def drop_tesla_target(self) -> None:

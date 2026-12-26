@@ -83,7 +83,11 @@ class LimitDisplay:
     car_state, engaged = sm['carState'], bool(sm['carControl'].longActive)
     set_kph = float(car_state.vCruiseCluster)
     if self.path == ROAD_LIMIT_TARGET:
-      return set_kph if engaged and 0 < car_state.vCruise < car_state.cruiseState.speed * CV.MS_TO_KPH - EPS_KPH else None
+      # KOVA kova_teslasyncfix_1226 (janpoo 12/26 10:30:24 message 1586194440807252052 '추천대로 적용해줘' = decision 2 B):
+      # the comma number (vCruiseCluster) against the
+      # TACC number, both cluster numbers (vCruise is the planner's wheel speed number now, under TACC without a target).
+      # KOVA kova_teslasyncfix_1226: 콤마 숫자(vCruiseCluster)와 TACC 숫자 — 둘 다 계기판 숫자끼리(vCruise 는 이제 바퀴 숫자)
+      return set_kph if engaged and 0 < set_kph < car_state.cruiseState.speed * CV.MS_TO_KPH - EPS_KPH else None
     if self.follow is None:
       return None
     self.follow.poll()
