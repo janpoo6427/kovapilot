@@ -9,34 +9,41 @@ on:
     inputs:
       before:
         description: 'Previous release SHA (preview only)'
-        required: true
+        required: false
       after:
         description: 'New release SHA (preview only)'
-        required: true
+        required: false
 
 permissions:
   contents: read
-  actions: read
+
+concurrency:
+  group: discord-release-${{ github.event_name }}
+  cancel-in-progress: false
 
 jobs:
   announce:
     if: >-
       github.repository == 'janpoo6427/kovapilot' && github.ref == 'refs/heads/release' &&
       !github.event.deleted && !github.event.created && !github.event.forced
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
           sparse-checkout-cone-mode: false
           sparse-checkout: /.github/release-notes/
       - name: Test formatter
         run: python3 -m unittest discover -s .github/release-notes
       - name: Summarize release range
         env:
-          BEFORE: ${{ github.event.before || inputs.before }}
-          AFTER: ${{ github.event.after || inputs.after }}
+          BEFORE: ${{ inputs.before }}
+          AFTER: ${{ inputs.after }}
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/release-notes/notes.py prepare
       - name: Verify updates webhook
@@ -45,7 +52,15 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_UPDATES_WEBHOOK }}
         run: python3 .github/release-notes/notes.py verify
       - name: Post release notes
+        id: post
         if: github.event_name == 'push' && env.PUBLISH_NOTES == 'yes'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_UPDATES_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 .github/release-notes/notes.py publish
+      - name: Save confirmed release
+        if: steps.post.outputs.delivered != ''
+        env:
+          DELIVERED: ${{ steps.post.outputs.delivered }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/release-notes/notes.py checkpoint
