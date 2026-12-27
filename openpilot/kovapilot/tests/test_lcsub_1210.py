@@ -25,6 +25,7 @@ from openpilot.kovapilot.config.kova_params import CATALOG_PATH, KovaParamsStore
 from openpilot.kovapilot.gateway.setting_dependencies import add_judgement
 from openpilot.kovapilot.lateral.auto_lane_change import running_one_touch_hold, running_one_touch_tap_off
 from openpilot.kovapilot.tests.test_settings_structure import Backend, FakeParams
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.vehicle.auto_blinker import FLAG
 
 HOLD, TAP = "steering.lane_change_one_touch_hold", "steering.lane_change_one_touch_tap_off"
@@ -97,18 +98,25 @@ OLD_TESLA_TEXT_1212 = {
   "engagement.auto_cruise": {
     "ko": ("같은 규칙으로 켭니다(MAIN이 켜져 있을 때만). ",
            "".join(("같은 규칙으로 켭니다(MAIN이 켜져 있을 때만). 테슬라 모델 Y HW",
-             "4.5는 D에서 TACC가 대기(회색)이고 시속 25 km를 넘을 때 가",
-             "속 페달을 밟는 순간 콤마가 오른쪽 휠 누름을 한 번 보내 TACC를 켭",
-             "니다(다음 시동부터, 차 메뉴의 오토스티어 끔·브레이크 안 밟음·깜빡이 ",
-             "끔·핸들 70° 안일 때). 브레이크를 뗄 때 다시 켜기는 아직 없어 그",
-             " 뒤 가속 페달을 밟을 때 켜고, 오른쪽 휠로 TACC를 끄면 직접 다시",
+             "4.5는 D에서 TACC가 대기(회색)일 때 가",  # KOVA kova_teslalimitaccel_1220: the text of now ('앞차 없이 켜는 속도', 3425021ce)
+             # KOVA kova_autocruisetext_1220 (janpoo 12/20 21:28:15 'A'): the release as the code - '밟는 순간' -> '떼면', '밟을 때' -> '밟았다 뗄 때'
+             "속 페달을 떼면 콤마가 오른쪽 휠 누름을 한 번 보내 TACC를 켭",
+             "니다('앞차 없이 켜는 속도'(기본 시속 25 km) 밑에서는 콤마가 앞차를 볼 때만, ",
+             "다음 시동부터, 차 메뉴의 오토스티어 끔·브레이크 안 밟음·깜빡이 ",
+             # KOVA kova_teslabrakeresume_1220 (janpoo 12/20 22:02:37 '진행해'): the brake release while moving turns TACC on too
+             "끔·핸들 70° 안일 때). 달리다 브레이크를 떼도 같은 조건으로 켜고(서서 떼면 그",
+             " 뒤 가속 페달을 밟았다 뗄 때), 오른쪽 휠로 TACC를 끄면 직접 다시",
              " 켜거나 P에 둘 때까지 자동으로 켜지 않습니다. "))),
     "en": ("openpilot engages by the same rules (only with MAIN on). ",
            "".join(("openpilot engages by the same rules (only with MAIN on). On the Tesla Model Y HW4.5, with ",
-             "TACC on standby (gray) in Drive above 25 km/h, comma sends one right scroll wheel press th",
-             "e moment you press the accelerator, which turns TACC on (from the next start, with the car",
-             "'s Autosteer setting off, no brake, no turn signal and the wheel within 70°). It does not ",
-             "turn TACC on again when the brake is released yet (the next accelerator press does), and a",
+             # KOVA kova_autocruisetext_1220 (janpoo 12/20 21:28:15 'A'): the release as the code - 'the moment you press' -> 'when you release'
+             "TACC on standby (gray) in Drive, comma sends one right scroll wheel press",  # KOVA kova_teslalimitaccel_1220: now
+             " when you release the accelerator, which turns TACC on (below 'Speed to start without a lead', default 25 km/h, ",
+             "only while comma sees a car ahead; from the next start, with the car",
+             # KOVA kova_teslabrakeresume_1220: the brake release while moving turns TACC on too
+             "'s Autosteer setting off, no brake, no turn signal and the wheel within 70°). It also turns TACC on ",
+             "when you release the brake while moving, under the same conditions (released at a standstill, ",
+             "the next accelerator release does), and a",
              "fter you end TACC with the right scroll wheel it does not start by itself until you engage",
              " yourself or put the car in Park. "))),
   },
@@ -130,7 +138,13 @@ def _by_key(catalog):
 
 # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): undo_road_limit_sync: also undo this change (for the hash). KOVA: 해시 볼 때 되돌림
 def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_teslasettingsimpl_1212: + undo_tesla_text
-                undo_mobile_camera=False):  # KOVA kova_mobilecam_1215: + undo_mobile_camera
+                undo_mobile_camera=False,  # KOVA kova_mobilecam_1215: + undo_mobile_camera
+                undo_small_model_first=False,  # KOVA kova_smallfirst_1217: + undo_small_model_first
+                undo_latdelay=False,  # KOVA kova_latdelay_1219: + undo_latdelay
+                undo_teslatick=False,  # KOVA kova_teslatick_1219: + undo_teslatick
+                undo_lcgapab=False,  # KOVA kova_lcgapab_1223: + undo_lcgapab
+                undo_autocruise_noset=False,  # KOVA kova_seltosobd_1224: + undo_autocruise_noset
+                undo_clocktz=False):  # KOVA kova_clocktzpush_1225: + undo_clocktz
   """The 4b091e360 catalog: today's with the hold back in its place (order 121, the automatic turn signal 2 before the lane change 2)
   and its old title (also in the labs switch's dependency on it); OLD_CATALOG_SHA256 holds it to those bytes."""
   old = deepcopy(RAW)
@@ -159,7 +173,92 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
   if undo_mobile_camera:
     old["settings"] = [setting for setting in old["settings"] if setting["key"] != "navigation.mobile_camera_slowdown"]
     by_key["navigation.road_speed_limit_lower"]["order"], by_key["navigation.speed_bump_profile"]["order"] = 121, 122
+  # KOVA kova_smallfirst_1217: also undo the new small model first switch (for the hash). KOVA: 작은 모델 먼저 새 칸도 되돌림
+  if undo_small_model_first:
+    old["settings"] = [setting for setting in old["settings"] if setting["key"] != "labs.small_model_first"]
+  # KOVA kova_latdelay_1219: also undo the new steering delay setting and its condition (for the hash). KOVA: 조향 늦음 새 칸·조건도 되돌림
+  if undo_latdelay:
+    old["settings"] = [setting for setting in old["settings"] if setting["key"] not in LATDELAY_KEYS]
+    old["conditions"] = [condition for condition in old["conditions"] if condition["id"] not in LATDELAY_CONDITIONS]
+  # KOVA kova_teslatick_1219: also undo the Tesla sentence of the accelerator sync description. KOVA: 악셀 동기화 테슬라 문장도 되돌림
+  if undo_teslatick:
+    for lang, added in TESLATICK_TEXT_1219.items():
+      text = _by_key(old)["cruise.accelerator_sync"]["description"][lang]
+      assert text.count(added) == 1, lang
+      _by_key(old)["cruise.accelerator_sync"]["description"][lang] = text.replace(added, "")
+  # KOVA kova_lcgapab_1223: also undo the one sentence of the lane change speed description. KOVA: 차선 변경 속도 설명 한 문장도 되돌림
+  if undo_lcgapab:
+    for lang, (old_text, new_text) in LCGAPAB_TEXT_1223.items():
+      text = _by_key(old)["cruise.lane_change_speed"]["description"][lang]
+      assert text.count(new_text) == 1, lang
+      _by_key(old)["cruise.lane_change_speed"]["description"][lang] = text.replace(new_text, old_text)
+  # KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): also undo the CAN stock cruise sentence of the
+  # automatic cruise description. KOVA: 자동 크루즈 설명의 CAN 순정 크루즈 한 문장도 되돌림
+  if undo_autocruise_noset:
+    for lang, (old_text, new_text) in AUTOCRUISE_TEXT_1224.items():
+      text = _by_key(old)["engagement.auto_cruise"]["description"][lang]
+      assert text.count(new_text) == 1, lang
+      _by_key(old)["engagement.auto_cruise"]["description"][lang] = text.replace(new_text, old_text)
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): also undo the clock sentence of the onroad
+  # screen description. KOVA: 주행 중 화면 설명의 시계 한 문장도 되돌림
+  if undo_clocktz:
+    for lang, (old_text, new_text) in CLOCKTZ_TEXT_1225.items():
+      text = _by_key(old)["display.onroad_screen_mode"]["description"][lang]
+      assert text.count(new_text) == 1, lang
+      _by_key(old)["display.onroad_screen_mode"]["description"][lang] = text.replace(new_text, old_text)
   return old
+
+
+LATDELAY_KEYS = {"steering.lateral_delay", "steering.torque_limit", "steering.low_speed_gain",  # KOVA kova_latdelay_1219; kova_lowsteer_1219: + low_speed_gain
+                 "engagement.auto_cruise_no_lead_speed",  # KOVA kova_lowspeedlead_1220: + the speed to start without a lead
+                 "steering.low_speed_curvature",  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
+                 # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + the hill rollback brake. KOVA: + 오르막 밀림 잡기
+                 "engagement.hill_rollback_hold"}
+LATDELAY_CONDITIONS = {"torqueSteering", "steerTorqueLimitRaisable",  # KOVA kova_latdelay_1219
+                       "angleSteering",  # KOVA kova_lowspeedsteer_1222: + angleSteering
+                       # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + hillRollbackHold. KOVA: + 오르막 밀림 잡기 차 조건
+                       "hillRollbackHold"}
+# KOVA kova_testfix_1225: + every setting and condition added after 297117652 (12/25), from the pin file (tests/kova_pins.py).
+# KOVA: 12/25 뒤 더해진 설정·조건은 핀 파일에서(손으로 더하지 않음)
+LATDELAY_KEYS |= set(kova_pins.new_settings())
+LATDELAY_CONDITIONS |= set(kova_pins.new_conditions())
+# KOVA kova_teslatick_1219 (janpoo 12/19 17:27:18): the Tesla sentence added to the accelerator sync description (undone for the hash).
+# KOVA kova_teslatick_1219: 악셀 동기화 설명에 더한 테슬라 한 문장(해시 때 되돌림).
+TESLATICK_TEXT_1219 = {
+  "ko": "".join((" 테슬라 모델 Y HW4.5(openpilot 종방향)는 오른쪽 휠 한 칸 올림을 흉내 내 차 TACC 숫자를 올립니다(한 칸에 1 또는 5, ",
+                  "올림만). 테슬라에서는 켜는 것만 다음 시동부터이고, 끄는 것은 바로 적용됩니다.")),  # KOVA kova_teslalimitaccel_1220: now
+  "en": "".join((" On the Tesla Model Y HW4.5 (openpilot longitudinal) it raises the car's TACC number with copies of one ",
+                  "right scroll wheel tick up (1 or 5 a tick, up only). On the Tesla only turning it on waits for the next start; ",
+                  "turning it off applies at once.")),
+}
+# KOVA kova_lcgapab_1223 (janpoo 2026-12-23 16:40:30 '안1'): the one sentence of the lane change speed description as (the text of
+# before, the text now), undone for the hash. KOVA kova_lcgapab_1223: 차선 변경 속도 설명 한 문장(옛 글, 새 글) — 해시 때 되돌림.
+LCGAPAB_TEXT_1223 = {
+  "ko": ("높일 때도 크루즈 설정속도와 측전방 차·내 앞차와의 간격을 넘지 않습니다.",
+         "".join(("크루즈 설정속도와 내 앞차와의 차간은 넘지 않고, 측전방 차에는 측후방 차 때문에 높일 때도 ",
+                  "차선 변경 허용 거리 + 3 m(10 m와 내 속도×0.7초 중 큰 값에 3 m를 더한 거리, 시속 80 km에서 약 19 m)까지만 다가갑니다."))),
+  "en": ("It never goes above the cruise set speed or closer than the following gap to the car ahead in that lane and to your own lead.",
+         "".join(("It never goes above the cruise set speed or closer than the following gap to your own lead, and it comes no closer to the ",
+                  "car ahead in that lane, also when it speeds up for the car behind, than the gap a lane change start allows plus 3 m (the ",
+                  "larger of 10 m and 0.7 s × your speed, plus 3 m: about 19 m at 80 km/h)."))),
+}
+
+# KOVA kova_seltosobd_1224 (janpoo 12/24 22:24:25 '6. A' — 정할 것 6 A): the CAN stock cruise sentence of the automatic cruise
+# description as (the text of before, the text now), undone for the hash. KOVA: 자동 크루즈 설명 한 문장(옛 글, 새 글) — 해시 때 되돌림.
+AUTOCRUISE_TEXT_1224 = {
+  "ko": ("현대·기아 CAN 차량(순정 크루즈)도 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 같은 규칙으로 SET을 누릅니다.",
+         "".join(("현대·기아 CAN 차량(순정 크루즈)은 시동 뒤와 P에서 MAIN을 미리 켜 두고 D에서 MAIN이 꺼져 있으면 ",
+                  "가속 페달 때 MAIN을 누르며, 크루즈는 운전자가 SET·RES로 켭니다."))),
+  "en": ("Hyundai/Kia CAN vehicles with stock cruise too: MAIN is turned on after ignition and in Park and SET is pressed in Drive by the same rules.",
+         "".join(("Hyundai/Kia CAN vehicles with stock cruise: MAIN is turned on after ignition and in Park, in Drive MAIN is pressed ",
+                  "at the accelerator when it is off, and you turn cruise on with SET or RES."))),
+}
+# KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the clock sentence of the onroad screen
+# description as (the text of before, the text now), undone for the hash. KOVA: 주행 중 화면 설명의 시계 한 문장(옛 글, 새 글) — 해시 때 되돌림.
+CLOCKTZ_TEXT_1225 = {
+  "ko": ("시계는 comma의 시간대를 따릅니다.", "시계는 '시계 시간대' 설정을 따릅니다."),
+  "en": ("The clock follows the comma's time zone.", "The clock follows the Clock time zone setting."),
+}
 
 
 OLD = old_catalog()
@@ -170,7 +269,14 @@ def test_0_the_old_catalog_is_4b091e360():
   # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): the same 4b091e360 hash with the road limit sync change undone too. KOVA: 같은 해시
   # KOVA kova_teslasettingsimpl_1212: and the Tesla description lines undone. KOVA: 테슬라 설명 줄도 되돌려 같은 해시
   # KOVA kova_mobilecam_1215: and the mobile camera slowdown undone. KOVA: 이동식 카메라 감속도 되돌려 같은 해시
-  assert _sha(old_catalog(undo_road_limit_sync=True, undo_tesla_text=True, undo_mobile_camera=True)) == OLD_CATALOG_SHA256
+  # KOVA kova_smallfirst_1217: and the small model first switch undone. KOVA: 작은 모델 먼저도 되돌려 같은 해시
+  # KOVA kova_latdelay_1219: and the steering delay undone. KOVA: 조향 늦음도 되돌려 같은 해시
+  # KOVA kova_teslatick_1219: and the Tesla sentence of the accelerator sync undone. KOVA: 악셀 동기화 테슬라 문장도 되돌려 같은 해시
+  assert _sha(old_catalog(undo_road_limit_sync=True, undo_tesla_text=True, undo_mobile_camera=True,
+                          undo_small_model_first=True, undo_latdelay=True, undo_teslatick=True,
+                          undo_lcgapab=True,  # KOVA kova_lcgapab_1223: + 차선 변경 속도 한 문장 되돌려 같은 해시
+                          undo_autocruise_noset=True,  # KOVA kova_seltosobd_1224: + 자동 크루즈 한 문장 되돌려 같은 해시
+                          undo_clocktz=True)) == OLD_CATALOG_SHA256  # KOVA kova_clocktzpush_1225: + 시계 한 문장 되돌려 같은 해시
   assert _sha(RAW) != OLD_CATALOG_SHA256
   assert RAW == CATALOG  # the bundled catalog is the file as it is
 
@@ -400,9 +506,15 @@ def test_5_kovalink_draws_it_under_the_lane_change():
   new = kovalink_groups(gateway_items(CATALOG, values, met), CATALOG)
   old = kovalink_groups(gateway_items(OLD, values, met), OLD)
   head = [("steering.lane_centering", 0), ("steering.lane_centering_low", 0), (LANE, 0), (SPEED, 1)]
-  assert new["steering"] == head + [(HOLD, 1), (BLINKER, 0), ("steering.stock_hands_off_clear", 0)]
-  assert old["steering"] == head + [(BLINKER, 0), (HOLD, 1), ("steering.stock_hands_off_clear", 0)]
-  assert new["labs"] == old["labs"] == [(LABS, 0), ("cruise.accelerator_sync_stock_shadow", 1), (TAP, 1)]
+  # KOVA kova_latdelay_1219: + the steering delay (130) between the turn signal and the hands-off warning removal
+  # KOVA kova_lowsteer_1219: + the low speed steering strength (132) after the torque limit
+  tail = [("steering.lateral_delay", 0), ("steering.torque_limit", 0), ("steering.low_speed_gain", 0), ("steering.stock_hands_off_clear", 0)]
+  assert new["steering"] == head + [(HOLD, 1), (BLINKER, 0)] + tail
+  assert old["steering"] == head + [(BLINKER, 0), (HOLD, 1)] + tail
+  # KOVA kova_smallfirst_1217: + the small model first switch last in the labs group, drawn under the labs switch (1)
+  assert new["labs"] == old["labs"] == [(LABS, 0), ("cruise.accelerator_sync_stock_shadow", 1), (TAP, 1),
+                                       ("labs.small_model_first", 1),
+                                       ("steering.low_speed_curvature", 1)]  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
   assert set(new) == set(old) and all(new[group] == old[group] for group in new if group != "steering")
   # without the speed matching (no openpilot longitudinal) the hold comes right under the lane change
   no_long = kovalink_groups(gateway_items(CATALOG, values, {**met, sc.LONGITUDINAL: sc.UNSUPPORTED}), CATALOG)

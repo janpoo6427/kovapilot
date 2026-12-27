@@ -15,6 +15,7 @@ import stat
 import subprocess
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -747,11 +748,13 @@ def test_the_owner_over_the_vpn_and_never_loopback(tmp_path, monkeypatch):
   async def run():
     app = create_app(KovaParamsStore(MemoryBackend()), lambda: True, lan_access=access, lab_access=lab)
     app[TAILNET_KEY] = tailnet
+    app[TAILSCALE_KEY] = SimpleNamespace(daemon=SimpleNamespace(returncode=None), tailnet_address=lambda: "100.64.0.9",
+                                        tailscaled_only=lambda local, peer: True, lab_view=dict)
     app[LOOPBACK_GUARD_KEY] = lambda local, peer: False
     task = asyncio.create_task(lan.serve_lan(app, port, server_ssl, lambda: pytest.fail("bind failed")))
     try:
       vpn = f"https://127.0.0.1:{tailnet}"
-      async with ClientSession(timeout=ClientTimeout(total=5)) as client:
+      async with ClientSession(timeout=ClientTimeout(total=5), headers={"Host": f"100.64.0.9:{tailnet}"}) as client:
         for _ in range(100):
           with suppress(OSError):
             async with client.get(f"{vpn}/v1/health", ssl=client_ssl):
@@ -768,7 +771,7 @@ def test_the_owner_over_the_vpn_and_never_loopback(tmp_path, monkeypatch):
           assert response.status == 200 and (await response.json())["key"]["state"] == "missing"
         for headers in ({}, OWNER):
           for method, path in (("GET", "/v1/lab-access"), ("POST", "/v1/lab-access/install")):
-            async with client.request(method, f"http://127.0.0.1:{port}{path}", headers=headers) as response:
+            async with client.request(method, f"http://127.0.0.1:{port}{path}", headers={**headers, "Host": f"127.0.0.1:{port}"}) as response:
               assert response.status == (401 if method == "GET" else 403), "the plain loopback API never gets through"
         assert raw(params) == GITHUB
         async with client.post(f"{vpn}/v1/lab-access/install", ssl=client_ssl, headers=OWNER) as response:

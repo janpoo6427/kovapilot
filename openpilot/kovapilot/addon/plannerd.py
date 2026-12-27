@@ -18,6 +18,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_
                                                       read_profiles, road_limit_switch)
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
+from openpilot.kovapilot.longitudinal.stop_go import stop_go_available  # KOVA kova_stopgo2_1223 ②
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_limit_sync_supported
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
@@ -135,6 +136,10 @@ def _plannerd_addon(CP, params, sm):
   launch_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
   # The launch from a standstill (with or without a lead) follows the driving personality (kovapilot/config/personality_weights.py).
   launch_runtime = LaunchRuntime() if launch_supported else None
+  # KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'): the go cap (launch_profile.py) on Hyundai/Kia CAN-FD with openpilot
+  # longitudinal only. KOVA: 출발 묶음은 현대·기아 CAN-FD 만(그 밖 차는 지금 그대로).
+  if launch_runtime is not None:
+    launch_runtime.go_cap = stop_go_available(CP)
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None

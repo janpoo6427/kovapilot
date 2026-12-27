@@ -19,20 +19,27 @@ from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
-from openpilot.kovapilot.bridges.auto_engage_runtime import AutoEngageRuntime, without_brake_sounds, without_engage_sound
+from openpilot.kovapilot.bridges.auto_cruise_press import AutoCruisePressReader, driver_buttons  # KOVA kova_engagesound_1220
+from openpilot.kovapilot.bridges.auto_engage_runtime import (QUIET_BRAKE_ALERT_TYPES, QUIET_ENGAGE_ALERT_TYPES, AutoEngageRuntime,
+                                                             without_brake_sounds, without_engage_sound)
 from openpilot.kovapilot.bridges.driver_monitoring import monitoring_is_disabled
+from openpilot.kovapilot.bridges.steer_stop_warning import SteerStopWarning, end_stop_alerts  # KOVA kova_steerfix_1223, 1223c
+from openpilot.kovapilot.bridges.lead_go_alert import LeadDepartedAlert  # KOVA kova_leadalert_1223: '앞차 출발' 은 못 따라갔을 때만
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.longitudinal.launch_profile import LeadGoState, lead_go_event  # KOVA kova_leadgo_1207: 앞차 떠남 알림
+from openpilot.kovapilot.models.small_first import small_model_first_running  # KOVA kova_smallfirst_1217
+from openpilot.kovapilot.models.big_model_park_hold import BigModelParkHold, drop_event, panda_ignition_off, parked_still  # KOVA kova_offalert_1222
 from openpilot.kovapilot.bridges.steer_yield import steer_yield_alert, steer_yield_frames  # KOVA kova_teslasoftovimpl_1211
 from openpilot.kovapilot.config.longitudinal_personality import (CruiseGapLevels, clamp_personality, get_longitudinal_personality,
                                                               normalize_longitudinal_personality)
 from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.settings_not_applied import boot_settings_not_applied  # KOVA kova_kovaweb_1216_fix3b (D9 A)
+from openpilot.kovapilot.engagement.restart_car import restart_car_alerts, restart_car_needed  # KOVA kova_seltosrestart_1225
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
                                                              dashcam_mode_after_hold)
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
-from openpilot.selfdrive.selfdrived.events import ET
+from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 # KOVA kova_up10_1215 5부 B: our fields of modelV2, longitudinalPlan and driverMonitoringState arrive just before each; selfdrived reads them
 # but checks only those (they are left out of its commIssue checks, so these add no new reason to disengage)
@@ -45,6 +52,7 @@ LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
 EventName = log.OnroadEvent.EventName
 ButtonType = car.CarState.ButtonEvent.Type
+OpenpilotState = log.SelfdriveState.OpenpilotState  # KOVA kova_steerfix_1223
 
 # KOVA kova_lcfix_1203 (cruise fault B, janpoo 12/03 09:27): with openpilot longitudinal engaged, a fresh pandaStates (sent
 # after the carState of the engagement) without controlsAllowed for this many steps ends cruise at once (cruiseDisabled,
@@ -101,6 +109,32 @@ class SelfdriveDAddon:
   # KOVA kova_kovaweb_1216_fix3b (janpoo 12/16 D9 A): this boot's reserved settings were not applied - driving assistance refused (read once
   # in _kova_init). KOVA: 설정 반영 실패 부팅(시작 때 한 번 읽음)
   settings_not_applied = False
+  # KOVA kova_smallfirst_1217 (janpoo 12/17 08:08:24 D1, D4): the small model first switch (read once in _kova_init, also set there) and
+  # whether its small model was seen running while ChestnutLoading is set (from then on not loading, for this selfdrived)
+  # KOVA: 작은 모델 먼저 스위치(시작 때 한 번) · 그 작은 모델이 도는 것을 봤나
+  small_first_on = False
+  small_first_running = False
+  # KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22 A): the car events' own enables of this step (_kova_before_state) and card's
+  # automatic cruise press times (the stock automatic cruise path only, made in _kova_init). KOVA: 이 걸음 차 사건의 켜기 · card 누름 시각
+  car_enables: frozenset = frozenset()
+  auto_cruise_press: AutoCruisePressReader | None = None
+  # KOVA kova_offalert_1222 (janpoo 12/22 19:47:46 '4.A'): the wait of a big model failure in Park for the ignition off (update_events,
+  # made in _kova_init; a SelfdriveD made without __init__ has none = the stock alert as it is). KOVA: P 에서 큰 모델 실패는 시동 꺼짐을 기다림
+  big_model_park_hold: BigModelParkHold | None = None
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '2. A'): the one rule for a comma steering stop (made in _kova_init; a SelfdriveD made
+  # without __init__ has none = no rule) and the cruise state before this step's state machine (_kova_before_state)
+  # KOVA: 콤마 조향 멈춤 한 규칙(_kova_init 에서 만듦) · 이번 걸음 상태 기계 전 크루즈 상태
+  steer_stop: SteerStopWarning | None = None
+  kova_state_before = None
+  # KOVA kova_leadalert_1223 (janpoo 12/23 19:02:35 · 19:21:14 'B'): the 'Lead Car Departed' rule (made in _kova_init; a SelfdriveD made
+  # without __init__ has none = the alerts of lead_go_event as before) and the vEgo of this step's carState (data_sample, with its time)
+  # KOVA kova_leadalert_1223: '앞차 출발' 규칙(_kova_init 에서 만듦, 없으면 옛 알림 그대로) · 이번 걸음 carState 의 vEgo
+  lead_departed: LeadDepartedAlert | None = None
+  car_state_v_ego = 0.0
+  # KOVA kova_seltosrestart_1225 (janpoo 12/25 11:40:46 · 11:52:27 '추천대로' — 정할 것 9 A·10 A·11 A): this start's KovaObdMuxSkip record asks
+  # for a restart (read once in _kova_init; a SelfdriveD made without __init__ has none = "Getting Ready" as it is)
+  # KOVA kova_seltosrestart_1225: OBD 쉼을 새로 저장한 시동 = 'Getting Ready' 자리에 "Restart the Car"(시작 때 한 번 읽음)
+  restart_car = False
 
   def _kova_init(self) -> None:
     """Right after the stock StateMachine (as these were in SelfdriveD.__init__)."""
@@ -112,7 +146,8 @@ class SelfdriveDAddon:
     self.personality = clamp_personality(get_longitudinal_personality(self.params), self.gap_levels.levels)
     self.dm_disabled_prev = False
     self.auto_engage = None if REPLAY or SIMULATION else AutoEngageRuntime(self.CP, self.params)
-    self.always_lateral = None if self.CP.passive else AlwaysLateralRuntime(self.CP)
+    # KOVA kova_minspeed_1227: + the Params for '항시 조향 최저 속도' (the runtime reads it once a second). KOVA: 1초마다 읽음
+    self.always_lateral = None if self.CP.passive else AlwaysLateralRuntime(self.CP, self.params)
     # KOVA kova_cancel5sfix_1204: the dashcam mode this session started with (card read the same value) and its hold
     self.dashcam_mode = self.params.get_bool(DASHCAM_MODE_PARAM)
     self.dashcam_mode_saved = False
@@ -121,6 +156,63 @@ class SelfdriveDAddon:
     # manager_init's boot apply): a boot whose reserved settings were not applied refuses driving assistance - kovaSettingsNotApplied every
     # step (_kova_before_state); no apply journal (replay, tests, a PC, a finished apply): False (engagement/settings_not_applied.py)
     self.settings_not_applied = boot_settings_not_applied(self.params)
+    # KOVA kova_smallfirst_1217: read once at the start, like modeld (the next start takes a change)
+    self.small_first_on = small_model_first_running(self.params)
+    self.small_first_running = False
+    # KOVA kova_engagesound_1220: card's press times, read without waiting on the stock automatic cruise path only
+    self.car_enables = frozenset()
+    self.auto_cruise_press = AutoCruisePressReader() if self.auto_engage is not None and self.auto_engage.stock else None
+    # KOVA kova_offalert_1222: a big model failure in Park waits for the ignition off (models/big_model_park_hold.py)
+    self.big_model_park_hold = BigModelParkHold()
+    # KOVA kova_steerfix_1223: the comma steering stop rule (bridges/steer_stop_warning.py); a dashcam (passive) does not steer
+    self.steer_stop = None if self.CP.passive else SteerStopWarning()
+    # KOVA kova_leadalert_1223 (janpoo 12/23 19:02:35 · 19:21:14 'B'): 'Lead Car Departed' only when the car did not start with the lead
+    # (bridges/lead_go_alert.py) / '앞차 출발' 은 떠남 칸이 3초 이어지고 그동안 서 있을 때만, '앞차 따라 출발' 은 안 띄움
+    self.lead_departed = LeadDepartedAlert()
+    self.car_state_v_ego = 0.0
+    # KOVA kova_seltosrestart_1225: read once at the start, after CarParams (card put the restart field in or took it out before that)
+    self.restart_car = restart_car_needed(self.params)
+
+  def _kova_small_first_loading(self, loading: bool) -> bool:
+    """KOVA kova_smallfirst_1217 (janpoo 12/17 08:08:24 D1, D4): ChestnutLoading as update_events takes it. With the small model first
+    switch on, modeld keeps ChestnutLoading set until the big model takes over (the screen), while its small model already sends
+    modelV2: once that small model modelV2 is seen alive this selfdrived counts it as not loading - bigModelLoading no longer blocks
+    the entry and the checks the load holds back (commIssue, modeldLagging, localizer) come back after the stock 5 s, as after a
+    stock load; a later modelV2 loss is then a comm issue as at any time. Off: ChestnutLoading as it is.
+    KOVA: 켜면 작은 모델 modelV2 가 살아 들어온 뒤로는 '불러오는 중 아님' — 진입 안 막고 5초 뒤 modeldLagging 등 다시 봄. 끄면 그대로."""
+    if not self.small_first_on:
+      return loading
+    if (loading and not self.small_first_running and self.sm.seen['modelV2'] and self.sm.alive['modelV2'] and
+        not self.sm['modelV2'].big):
+      self.small_first_running = True
+      cloudlog.event("kova_smallfirst", phase="selfdrived_small_running", error=True)
+    return loading and not self.small_first_running
+
+  def _kova_big_model_park_hold(self, CS) -> None:
+    """KOVA kova_offalert_1222 (janpoo 12/22 11:22:37 '3. A', 19:47:46 '4.A'): right after the stock bigModelFailed of a new failure
+    (update_events, before the HW checks count their events). In Park, standing still and not engaged the failure waits up to
+    PARK_OFF_WAIT_S for the panda ignition: while it is off the event is taken out (the car is being turned off); still on after the
+    wait, or on again, it comes then, once, as the stock one; out of Park, moving or engaged it stays as it is
+    (models/big_model_park_hold.py). KOVA: P·서 있음·안 켜짐에서 큰 모델 실패면 판다 시동을 0.5 s 봄 — 꺼져 있으면 경고를 빼고,
+    0.5 s 지나도(또는 다시) 켜져 있으면 그때 한 번 냄. P 아님·움직임·켜짐은 그대로."""
+    hold = self.big_model_park_hold
+    if hold is None:
+      return
+    failed_now = EventName.bigModelFailed in self.events.names
+    if not (failed_now or hold.holding):
+      return
+    drop, add = hold.step(failed_now, parked_still(CS) and not self.enabled, panda_ignition_off(self.sm), time.monotonic())
+    if drop:
+      drop_event(self.events, EventName.bigModelFailed)
+    if add:
+      self.events.add(EventName.bigModelFailed)
+
+  def _kova_big_model_park_hold_hw(self) -> None:
+    """KOVA kova_offalert_1222: the stock soft disable bigModelFailed of the HW checks is taken out too while the wait above holds the
+    failure (with modelV2 gone while the big model was on it comes every step). KOVA: 기다리는 동안은 HW 칸의 큰 모델 실패도 뺌."""
+    hold = self.big_model_park_hold
+    if hold is not None and hold.holding:
+      drop_event(self.events, EventName.bigModelFailed)
 
   def _kova_dm_disabled(self) -> bool:
     dm_disabled = monitoring_is_disabled(self.sm)
@@ -187,10 +279,17 @@ class SelfdriveDAddon:
 
   def _kova_lead_go(self) -> None:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the planner's state for a lead that left while the model said
-    # stop (kovapilot/longitudinal/launch_profile.py) alerts once as it changes to 1 (the alert only) or to 2 (following it off);
-    # the planner gives each at most once per stop. KOVA: 앞차 떠남 칸이 1·2로 바뀌는 순간에만 알림 한 번.
+    # stop (kovapilot/longitudinal/launch_profile.py: 1 the alert only, 2 following it off; each at most once per stop); lead_go_event gives
+    # the moment it changes to 1 or 2.
+    # KOVA kova_leadalert_1223 (janpoo 12/23 19:02:35 · 19:21:14 'B'): following the lead off sounds nothing; 'Lead Car Departed' comes once
+    # per stop when that state stayed 1 or 2 for 3.0 s with the car under MOVED_SPEED (bridges/lead_go_alert.py: the moment it changes
+    # starts the clock over). A SelfdriveD made without __init__ (no rule) alerts as before, once as it changes to 1 or 2.
+    # KOVA: 따라 출발 소리 0 · '앞차 출발' 은 떠남 칸이 같은 1·2 로 3초 이어지고 그동안 초속 0.3 m 밑일 때 정차마다 한 번(바뀌는 순간 = 시계 새로).
     lead_go = self.sm['kovaLongitudinalPlan'].kovaLeadGo  # KOVA kova_up10_1215 5부 B
-    if (lead_go_alert := lead_go_event(self.lead_go_prev, lead_go)) is not None:
+    lead_go_alert = lead_go_event(self.lead_go_prev, lead_go)
+    if self.lead_departed is not None:
+      lead_go_alert = self.lead_departed.update(lead_go, lead_go_alert is not None, self.car_state_v_ego, self.car_state_mono)
+    if lead_go_alert is not None:
       self.events.add(lead_go_alert)
     self.lead_go_prev = lead_go
 
@@ -281,6 +380,7 @@ class SelfdriveDAddon:
   def _kova_car_state_mono(self, car_state_msg) -> None:
     if car_state_msg:
       self.car_state_mono = car_state_msg.logMonoTime
+      self.car_state_v_ego = car_state_msg.carState.vEgo  # KOVA kova_leadalert_1223: the same carState's speed (_kova_lead_go)
 
   def _kova_panda_steps(self, disallowed: bool) -> None:
     # KOVA kova_lcfix_1203 (PANDA_DISALLOWED_STEPS): only with our longitudinal active (not preEnabled) and a pandaStates
@@ -292,10 +392,19 @@ class SelfdriveDAddon:
       self.panda_disallowed_steps = 0
 
   def _kova_quiet_alerts(self, alerts, quiet_brake: bool, quiet_engage: bool):
+    # KOVA kova_engagesound_1220: the alert types of this car's path (the Tesla stock automatic cruise: also pcmDisable; the stock
+    # automatic cruise: pcmEnable), the lists as before without our runtime
+    runtime = getattr(self, "auto_engage", None)
+    ours = isinstance(runtime, AutoEngageRuntime)
     if quiet_brake:
-      alerts = without_brake_sounds(alerts)
+      alerts = without_brake_sounds(alerts, runtime.brake_alert_types if ours else QUIET_BRAKE_ALERT_TYPES)
     if quiet_engage:
-      alerts = without_engage_sound(alerts)
+      alerts = without_engage_sound(alerts, runtime.engage_alert_types if ours else QUIET_ENGAGE_ALERT_TYPES)
+    # KOVA kova_seltosrestart_1225 (정할 것 9 A·10 A): the start that kept the OBD multiplexing skip shows "Getting Ready" (commaPreparing)
+    # as "Restart the Car" - the same small alert, only its text (engagement/restart_car.py); every other alert as it is
+    # KOVA kova_seltosrestart_1225: 그 시동만 'Getting Ready' 글을 "Restart the Car" 로(크기·순위·소리 0·종류 그대로), 다른 알림 그대로
+    if self.restart_car:
+      alerts = restart_car_alerts(alerts)
     return alerts
 
   def _kova_selfdrive_state(self) -> None:
@@ -321,6 +430,8 @@ class SelfdriveDAddon:
       self.auto_engage.disengage_on_accelerator = getattr(self, "disengage_on_accelerator", False)
     # the car events' own enable (the driver SET/RES release, pcmEnable), before the automatic request is added
     driver_enable = self.events.contains(ET.ENABLE)
+    # KOVA kova_engagesound_1220: which ones (the stock automatic cruise path is quiet only for pcmEnable alone)
+    self.car_enables = frozenset(name for name in self.events.names if ET.ENABLE in EVENTS.get(name, {}))
     if self.auto_engage is not None and self.auto_engage.update(
       CS, self.sm, self.events, initialized=self.initialized, enabled=self.enabled, now_ns=time.monotonic_ns(),
       lateral_engaged=self.always_lateral is not None and self.always_lateral.engaged,
@@ -329,6 +440,9 @@ class SelfdriveDAddon:
     # KOVA: comma is getting ready after ignition until it can engage (janpoo 11/30 08:45)
     if self.auto_engage is not None and self.auto_engage.preparing:
       self.events.add(EventName.commaPreparing)
+    # KOVA kova_steerfix_1223: the cruise state before the state machine (the end of a soft disable, _kova_steer_stop)
+    state_machine = getattr(self, "state_machine", None)
+    self.kova_state_before = state_machine.state if state_machine is not None else None
     was_enabled = self.enabled
     return driver_enable, was_enabled
 
@@ -340,17 +454,54 @@ class SelfdriveDAddon:
         ET.NO_ENTRY not in self.state_machine.current_alert_types):
       self.state_machine.current_alert_types.append(ET.NO_ENTRY)
 
+  def _kova_steer_stop(self, CS) -> bool:
+    """KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '2. A', 05:45:34 글 1585035597142171771): right after always-on lateral, before the quiet
+    sounds and the alerts - at the step comma steering stops (the carControl.latActive controlsd makes from this step) the cause is looked
+    at once: a defined pause, the driver turning it off, a take control alert already there or a steering motor fault that began with the
+    wheel held warn nothing; every other stop warns now, 'TAKE CONTROL / Steering Off' (bridges/steer_stop_warning.py). True = warned now.
+    KOVA: 콤마 조향이 멈추는 걸음에 한 곳에서 까닭을 가림 — 쉴·운전자 끔·이미 뜬 경고·핸들 잡은 채 시작된 모터 오류는 0, 그 밖은 그 순간 경고."""
+    if self.steer_stop is None or self.CP.passive or not self.initialized:
+      return False
+    soft_disable_ended = (self.kova_state_before == OpenpilotState.softDisabling and
+                          self.state_machine.state == OpenpilotState.disabled)
+    return self.steer_stop.update(self.CP, CS, self.events, self.state_machine.current_alert_types, active=self.active,
+                                  runtime=self.always_lateral, soft_disable_ended=soft_disable_ended)
+
   def _kova_after_state(self, CS, driver_enable: bool, was_enabled: bool) -> tuple[bool, bool]:
     """After the state machine, before the alerts: the engagement time, always-on lateral and the quiet sounds (step)."""
     if self.enabled and not was_enabled:
       self.engaged_mono = self.car_state_mono  # PANDA_DISALLOWED_STEPS: pandaStates after this one count
     if self.always_lateral is not None:
-      self.always_lateral.update(CS, self.sm, self.events, self.enabled)
+      # KOVA kova_aldep_1219: the departure inputs go by position like the first four (stand-ins take *args)
+      self.always_lateral.update(CS, self.sm, self.events, self.enabled, self.initialized,
+                                 self.auto_engage is not None and not self.auto_engage.requested, time.monotonic_ns())
       self._kova_settings_refused_press()  # KOVA kova_kovaweb_1216_fix3b (D9 A)
-    # KOVA: with the automatic engagement on, the brake ending cruise plays no sound
-    quiet_brake = self.auto_engage is not None and self.auto_engage.quiet_brake_disengage(
+      # KOVA kova_steerfix_1223c (janpoo 12/23 10:30:22 '12. C'): on again by itself in this step - our 'TAKE CONTROL' alerts of that stop
+      # still on the screen end here, before this step's alerts are picked (its engage sound plays out; the stock alerts stay)
+      # KOVA kova_steerfix_1223c: 저절로 다시 켜는 걸음에 화면에 남은 우리 경고 둘 끝(알림 고르기 전, 순정 알림 그대로)
+      alert_manager = getattr(self, "AM", None)
+      if getattr(self.always_lateral, "rearmed", False) is True and alert_manager is not None:
+        end_stop_alerts(alert_manager)
+    # KOVA kova_steerfix_1223: the comma steering stop rule, before the quiet brake: a warned stop keeps every sound (the brake removes
+    # sounds only when the steering goes on). KOVA kova_steerfix_1223: 멈춤 경고 먼저 — 경고한 멈춤엔 브레이크 소리 지우기 0
+    stop_warned = self._kova_steer_stop(CS)
+    # KOVA: with the automatic engagement on, the brake ending cruise plays no sound (the Tesla stock automatic cruise too, kova_engagesound_1220)
+    quiet_brake = not stop_warned and self.auto_engage is not None and self.auto_engage.quiet_brake_disengage(
       CS, self.events, was_enabled=was_enabled, enabled=self.enabled)
-    # KOVA: comma engaging by itself (brake release, accelerator, first start) plays no engage sound (janpoo 12/02 15:36)
+    # KOVA: comma engaging by itself (brake release, accelerator, the automatic start) plays no engage sound (janpoo 12/02 15:36), the first
+    # engagement of this ignition does (kova_engagesound_1220, janpoo 12/20 13:47:22 A)
     quiet_engage = self.auto_engage is not None and self.auto_engage.quiet_automatic_engage(
       driver_enable=driver_enable, was_enabled=was_enabled, enabled=self.enabled)
+    runtime = self.auto_engage
+    if isinstance(runtime, AutoEngageRuntime) and runtime.stock:
+      # KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22 A): the stock automatic cruise path - the car's cruise came on just after
+      # comma's own press (card kovaAutoCruisePress) / 순정 자동 크루즈 길: 콤마 누름 뒤 1.0 s 안 켜짐이면 조용, 운전자 누름은 소리
+      presses = self.auto_cruise_press
+      if presses is not None:
+        presses.poll()
+      quiet_engage = runtime.quiet_stock_engage(
+        presses.times if presses is not None else (0, 0), self.car_enables, driver_buttons=driver_buttons(CS),
+        was_enabled=was_enabled, enabled=self.enabled, now_ns=time.monotonic_ns())
+    if isinstance(runtime, AutoEngageRuntime):
+      runtime.note_engagement(self.enabled)  # KOVA kova_engagesound_1220: after this step's sounds
     return quiet_brake, quiet_engage

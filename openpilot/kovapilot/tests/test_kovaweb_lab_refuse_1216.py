@@ -251,7 +251,7 @@ def test_a_gateway_without_lab_access_answers_503_to_the_owner_only(tmp_path, mo
           status, body = await (get("/api/network") if method == "GET" else post("/api/lab/install"))
           answers.append((method, status, body["error"]["code"] if status != 200 else body["lab"]))
     _run_kovaweb_with_a_stranger(tmp_path, monkeypatch, scenario, parts=lambda access: [network_part(lab=None)])
-    assert answers == [("GET", 401, "login_required"), ("GET", 200, None),
+    assert answers == [("GET", 200, None), ("GET", 200, None),
                        ("POST", 401, "login_required"), ("POST", 503, "lab_access_unavailable")]
     return
 

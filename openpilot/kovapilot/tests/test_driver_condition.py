@@ -19,7 +19,7 @@ import pytest
 
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
-from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime, steering_requested
+from openpilot.kovapilot.bridges.always_lateral_runtime import SOFT_FAULT_HOLD_NS, STEP_NS, AlwaysLateralRuntime, steering_requested
 from openpilot.kovapilot.tests.test_always_lateral_runtime import SM, Drive, _cp
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Events
 from openpilot.selfdrive.selfdrived.state import StateMachine
@@ -147,7 +147,9 @@ def _controls_cc(ss, CS):
   c.sm = MagicMock()
   c.sm.__getitem__.side_effect = sm.__getitem__
   c.sm.valid = {"lateralManeuverPlan": False}
-  c.sm.alive = {"modelV2": True}
+  # KOVA kova_testfix_1225: the plan the speed feedback reads (kovapilot/longitudinal/velocity_feedback.py plan_speed_now, kova_velfbc_1219)
+  # is not alive in this stand-in: nothing added, LongControl mocked as before. KOVA: 속도 오차 보탬이 읽는 계획은 여기 없음(보탬 0, 기대 그대로)
+  c.sm.alive = {"modelV2": True, "longitudinalPlan": False}
   c.VM = MagicMock()
   c.VM.calc_curvature.return_value = 0.0
   c.LaC = MagicMock()
@@ -225,6 +227,10 @@ def test_a_real_fault_at_the_same_time_still_warns(gear, standstill, condition, 
   if standstill:
     _stop(d, gear, standstill)
   setattr(d.cs, condition, True)
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '1. A', 07:55:18 'A'): a SOFT_DISABLE fault counts after 0.5 s in a row - it lasts
+  # that long first, the asserted step is the one past 0.5 s. KOVA: SOFT 오류는 0.5초 넘게 이어 줌(그다음 걸음이 끄는 걸음)
+  if ET.SOFT_DISABLE in EVENTS[fault]:
+    d.step(*_car_events(d.cs, d.rt.engaged, fault), n=SOFT_FAULT_HOLD_NS // STEP_NS)
   assert d.step(*_car_events(d.cs, d.rt.engaged, fault)) == [EN.alwaysLateralUnavailable]
   assert not d.rt.engaged
 

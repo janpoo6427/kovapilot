@@ -120,6 +120,7 @@ class Controls(ControlsAddon):  # KOVA
 
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
+    self._kova_velocity_plan()  # KOVA kova_velfbc_1219: the plan's speed now for the speed feedback (kovapilot/longitudinal/velocity_feedback.py)
     actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
 
     # Steering PID loop and lateral MPC

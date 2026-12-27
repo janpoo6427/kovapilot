@@ -335,8 +335,9 @@ def test_navcamd_core_7_first(monkeypatch):
 def test_gateway_core_7_first(monkeypatch):
   import importlib
   gateway = importlib.import_module("openpilot.kovapilot.gateway.__main__")
-  assert gateway.GATEWAY_CORE == 7
-  assert _first_affinity(monkeypatch, gateway, gateway.main) == [[7]]
+  # KOVA kova_gwlight_1222 (janpoo 12/22 19:47:46 '2.B'): the pinned cores moved 7 -> 0-3 on purpose; still the first thing
+  assert gateway.GATEWAY_CORE == [0, 1, 2, 3]
+  assert _first_affinity(monkeypatch, gateway, gateway.main) == [[0, 1, 2, 3]]
 
 
 def test_ui_core_6():

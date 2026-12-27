@@ -11,6 +11,7 @@ import hashlib
 import ipaddress
 import re
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession, TCPConnector, web
@@ -20,6 +21,7 @@ from openpilot.kovapilot.gateway import lan
 from openpilot.kovapilot.gateway.app import LINK_READS, LINK_WRITES, create_app
 from openpilot.kovapilot.gateway.device_restart import DeviceRestart
 from openpilot.kovapilot.gateway.git_maintenance import GitRepository
+from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY
 from openpilot.kovapilot.gateway.lan import TAILNET_KEY
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing
 from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
@@ -39,6 +41,14 @@ class Spy:
 
 
 class FakeVpn:
+  daemon = SimpleNamespace(returncode=None)
+
+  def tailnet_address(self):
+    return "100.64.0.9"
+
+  def tailscaled_only(self, local, peer):
+    return True
+
   def __init__(self):
     self.calls = []
 
@@ -83,6 +93,7 @@ def _world(tmp_path, monkeypatch):
   app = create_app(store, lambda: True, lan_access=access, git=git, restart=DeviceRestart(lambda: True, spies["reboot"]),
                    owner_pairing=pairing, models=models)
   vpn = FakeVpn()
+  app[TAILSCALE_KEY] = vpn
   app.router.add_get("/v1/vpn", vpn.manage, allow_head=False)
   app.router.add_post(r"/v1/vpn/{action:connect|stop|disconnect}", vpn.manage)
   return app, access, context, store, spies, vpn, models
@@ -145,7 +156,7 @@ def test_every_write_is_refused_for_every_client_and_nothing_moves(tmp_path, mon
       "loopback": (f"http://127.0.0.1:{loopback}", {}),
       "wifi": (f"https://127.0.0.1:{wifi}", {}),
       "wifi-owner": (f"https://127.0.0.1:{wifi}", {"Authorization": f"Bearer {OWNER}"}),
-      "vpn-owner": (f"https://127.0.0.1:{tailnet}", {"Authorization": f"Bearer {OWNER}"}),
+      "vpn-owner": (f"https://127.0.0.1:{tailnet}", {"Authorization": f"Bearer {OWNER}", "Host": f"100.64.0.9:{tailnet}"}),
     }
     try:
       async with ClientSession(connector=TCPConnector(ssl=False)) as client:

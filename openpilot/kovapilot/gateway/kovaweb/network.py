@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from openpilot.kovapilot.gateway.kovaweb.app import ACCESS_KEY, VIA_VPN, answer, error, read_json
+from openpilot.kovapilot.gateway.kovaweb.app import ACCESS_KEY, VIA_VPN, answer, error, read_json, session_secret
 from openpilot.kovapilot.gateway.lab_access import LabAccessUnavailable
 
 VPN_ACTIONS = ("connect", "stop", "disconnect")
@@ -28,7 +28,10 @@ def network_part(*, tailscale=None, lab=None):
     body = {"wifi": {"address": str(address.ip) if address is not None else None},
             "vpn": dict(tailscale.current) if tailscale is not None else None, "lab": None,
             "viaVpn": request.get(VIA_VPN, False)}
-    if lab is not None:
+    owner = session_secret(request) is not None
+    if not owner and body["vpn"] is not None:
+      body["vpn"] = {k: body["vpn"][k] for k in ("state", "host", "port") if k in body["vpn"]}
+    if lab is not None and owner:
       try:
         body["lab"] = await lab.status(tailscale)
       except LabAccessUnavailable as exc:

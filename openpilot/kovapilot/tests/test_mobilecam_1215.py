@@ -21,6 +21,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -335,8 +336,11 @@ def test_7_the_definition():
   assert [(d.get("condition"), d.get("setting")) for d in new["dependencies"]] == [(sc.LONGITUDINAL, "cruise.openpilot_longitudinal")]
   assert sc.parent_of(new) is None and "optionRequires" not in new
   item = sorted((s for s in CATALOG["settings"] if s.get("bundleId") == "navigation.speed_limits"), key=lambda s: s["order"])
-  assert [(s["key"], s["order"], s["groupId"]) for s in item] == [(CAMERA_PROFILE_KEY, 120, "cruise"), (MOBILE_CAMERA_KEY, 121, "cruise"),
-                                                                  (ROAD_LIMIT_SYNC_KEY, 122, "cruise"), (SPEED_BUMP_PROFILE_KEY, 123, "cruise")]
+  # KOVA kova_testfix_1225: + the settings of this item added after 297117652 (the pin file). KOVA: 12/25 뒤 이 묶음 새 설정(핀 파일)
+  added = [(key, order, "cruise") for key, order, bundle, _ in kova_pins.new_tree_rows("cruise") if bundle == "navigation.speed_limits"]
+  assert [(s["key"], s["order"], s["groupId"]) for s in item] == sorted([(CAMERA_PROFILE_KEY, 120, "cruise"), (MOBILE_CAMERA_KEY, 121, "cruise"),
+                                                                         (ROAD_LIMIT_SYNC_KEY, 122, "cruise"), (SPEED_BUMP_PROFILE_KEY, 123, "cruise"),
+                                                                         *added], key=lambda row: row[1])
   assert all(sc.parent_of(s) is None for s in item)  # rule 3: no parent or child in an item
   orders = [s["order"] for s in CATALOG["settings"] if s["groupId"] == "cruise"]
   assert len(orders) == len(set(orders))  # rule 4

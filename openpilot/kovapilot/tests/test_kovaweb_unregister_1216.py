@@ -45,7 +45,7 @@ SERVER = r"""(() => {
       return [200, { loggedIn: state.registered, csrf: state.registered ? "c" : undefined, parts: ["owner", "settings", "device"],
         device: { offroad: true }, viaVpn: false }];
     }
-    if (path === "/api/settings") return state.registered ? [200, settings] : [401, { error: { code: "login_required", message: "x" } }];
+    if (path === "/api/settings") return [200, {...settings, settings: settings.settings.map(s => ({...s, access: state.registered ? s.access : "readOnly"}))}];
     if (path === "/api/logout") {
       if (state.logout === "403") return [403, { error: { code: "csrf_required", message: "reload the page" } }];
       if (state.logout === "500") return [500, null];
@@ -96,9 +96,9 @@ def test_a_refused_or_failed_unregistering_says_so_and_the_page_stays_registered
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_done_line_only_when_the_comma_took_it_and_the_session_says_so(tmp_path):
   after = _unregister(tmp_path, "ok")
-  assert after["calls"] == ["POST /api/logout", "GET /api/session"]
+  assert after["calls"] == ["POST /api/logout", "GET /api/session", "GET /api/settings"]
   assert (after["said"], after["kind"]) == (DONE, "kw-state success")
-  assert (after["login"], after["nav"]) == (True, False), "the registration screen"
+  assert (after["login"], after["nav"]) == (True, True), "ordinary reads remain visible after unregistering"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

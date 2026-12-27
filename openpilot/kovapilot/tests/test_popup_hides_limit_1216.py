@@ -51,9 +51,10 @@ class Spy:
     real_text = mici_hud._draw_text
     monkeypatch.setattr(mici_hud, "_draw_text", lambda font, text, *a: self.texts.append(text) or real_text(font, text, *a))
     hud = view._hud_renderer
-    # paint is the 7th positional argument of LimitHud._draw and SectionHud._draw, the 8th of SectionHud._stack (absent: True)
+    # paint is the 7th positional argument of LimitHud._draw and SectionHud._draw, the 8th of SectionHud._stack (absent: True), the 5th of
+    # SectionHud._below (kova_sectionmerge_1217: the two lines under the limit display)
     for target, name, key, at in ((hud._kova_limit, "_draw", "limit", 6), (hud._kova_section, "_stack", "section", 7),
-                                  (hud._kova_section, "_draw", "section", 6)):
+                                  (hud._kova_section, "_draw", "section", 6), (hud._kova_section, "_below", "section", 4)):
       real = getattr(target, name)
 
       def spied(*args, real=real, key=key, at=at):
@@ -110,7 +111,9 @@ def test_the_limit_waits_while_the_popup_is_drawn(page, level, monkeypatch, mode
 @MODES
 def test_the_section_line_waits_only_where_the_popup_is_over_it(page, level, monkeypatch, mode):  # noqa: F811
   monkeypatch.setattr(ui_state, "screen_mode", mode)
-  for change, under in ((0, True), (3, True), (2, False)):  # 'aggressive' and 'more relaxed' reach the line, 'relaxed' ends before it
+  # kova_sectionmerge_1217 (janpoo 12/17 13:54:33, ③ A): the two lines under the limit display's place (top y 120) are under the popup's
+  # second line ('driving personality', y 88 on) at every level — 'relaxed' ended before the line right of it (x 418 on) before
+  for change, under in ((0, True), (3, True), (2, True)):
     rows = run(page, level, monkeypatch, change=change, zone=OK)
     assert all(row.limit == (not row.popup) for row in rows)
     assert all(row.section == (not (row.popup and under)) for row in rows), change

@@ -131,7 +131,12 @@ def test_smoothing_delay_alone_no_alert():
 def test_lateral_accel_limit_past_timer_alerts():
   # a request past the car's lateral accel limit stays limited: the alert comes 0.4 s (steerLimitTimer) after the limit
   timer_frames = round(_ioniq9_params().steerLimitTimer / DT_CTRL)
-  for speed, end in ((36 / 3.6, 150.0), (72 / 3.6, 60.0)):
+  # KOVA kova_curvefix_1223b (janpoo 12/23 11:09:21 message 1585117077142904960 '시험 고쳐 A'): the car port cuts only at the panda limit
+  # minus 0.5 deg (132.3 deg at 36 km/h), so 150 deg is 1.13x what the car does, under the 1.2x undershooting gate, 175 deg 1.32x; the
+  # 36 km/h alert waits 0.1 s past the 0.4 s timer until the 40 deg/s request passes 1.2x the held angle (158.8 deg). 72 km/h as before.
+  # KOVA: 장푸님 '시험 고쳐 A' — 판다 끝 -0.5°(132.3°)에서만 자름 → 150° 1.13배(문턱 1.2배 밑), 175° 1.32배.
+  # 36 km/h 경고는 0.4 s 뒤 요청(40°/s)이 막힌 각 1.2배(158.8°)를 넘을 때까지 0.1 s 더(0.40~0.52 s).
+  for speed, end, alert_slack in ((36 / 3.6, 175.0, 12), (72 / 3.6, 60.0, 2)):
     for sign in (-1, 1):
       rows = _drive(speed, _ramp(0.0, sign * end, 40.0, 3.0))
       limited = [r.new_limited for r in rows]
@@ -142,7 +147,7 @@ def test_lateral_accel_limit_past_timer_alerts():
       assert abs(rows[-1].sent) < end - 10.0
       first_alert = _first([r.new_alert for r in rows])
       assert first_alert is not None
-      assert timer_frames <= first_alert - first_limited <= timer_frames + 2
+      assert timer_frames <= first_alert - first_limited <= timer_frames + alert_slack
       assert all(r.new_alert for r in rows[first_alert:])
 
 

@@ -24,6 +24,7 @@ from openpilot.kovapilot.lateral.lane_departure_haptic import (LANE_DEPARTURE_HA
                                                                lane_departure_haptic_available, lane_departure_haptic_enabled)
 from openpilot.kovapilot.tests import test_lane_departure_haptic_1209 as ldw09  # the module: its tests are not collected here
 from openpilot.kovapilot.vehicle.stock_hda_road import _session_supported
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 
 FLAG = ALTERNATIVE_EXPERIENCE.LANE_DEPARTURE_HAPTIC
 SYNC = "cruise.accelerator_sync"
@@ -156,7 +157,9 @@ def test_the_accelerator_sync_is_unsupported_on_a_tesla():
   for alpha, saved, release in itertools.product((False, True), (False, True), (False, True)):
     cp = tesla(alpha)
     s = states(cp, release=release, saved=saved)
-    assert s["openpilotCruiseSpeedOwner"] == sc.UNSUPPORTED, (alpha, saved, release)
+    # KOVA kova_teslatick_1219 (janpoo 12/19 17:27:18, the intended change): the HW4.5 sync now takes the openpilot longitudinal state
+    # (was UNSUPPORTED). KOVA kova_teslatick_1219: 휠 올림 테슬라 = 콤마 종방향 상태(기대값만 바꿈).
+    assert s["openpilotCruiseSpeedOwner"] == s[sc.LONGITUDINAL], (alpha, saved, release)
     facts = sc.car_facts(cp)
     assert s["roadLimitSyncCapable"] == s[sc.LONGITUDINAL]  # as before (the comma target path)
     assert old_speed_owner(facts, release, saved) in (sc.UNMET, sc.PENDING_RESTART, sc.UNSUPPORTED)
@@ -186,7 +189,13 @@ def test_only_the_accelerator_sync_reads_that_condition():
 
 # ---- ⑬ the 25 settings ------------------------------------------------------------------------------------------------------
 def test_the_tesla_hw45_shows_two_settings_differently():
-  assert len(SETTINGS) == 26  # KOVA kova_mobilecam_1215: + navigation.mobile_camera_slowdown
+  # KOVA kova_mobilecam_1215: + navigation.mobile_camera_slowdown; KOVA kova_smallfirst_1217: + labs.small_model_first
+  # KOVA kova_latdelay_1219: + steering.lateral_delay and steering.torque_limit (unsupported on the Tesla, both sides the same)
+  # KOVA kova_lowsteer_1219: + steering.low_speed_gain (unsupported on the Tesla, both sides the same)
+  # KOVA kova_lowspeedlead_1220: + engagement.auto_cruise_no_lead_speed
+  # KOVA kova_lowspeedsteer_1222: + steering.low_speed_curvature (the Tesla steers by angle: both sides the same)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (unsupported on the Tesla, both sides the same). KOVA: 32 + 1
+  assert len(SETTINGS) == 32 + 1 + len(kova_pins.new_settings())  # KOVA kova_testfix_1225: + the pin file's new settings
   for alpha, saved in ((False, False), (False, True), (True, True), (True, False)):
     cp = tesla(alpha)
     new = states(cp, saved=saved)
@@ -194,10 +203,12 @@ def test_the_tesla_hw45_shows_two_settings_differently():
     for values in (all_on_values(), {s["key"]: s["defaultValue"] for s in SETTINGS}):
       a, b = judged(old, values), judged(new, values)
       changed = {k for k in a if a[k] != b[k]}
-      expected = {LANE_DEPARTURE_HAPTIC_KEY} | ({SYNC} if not alpha else set())
+      # KOVA kova_teslatick_1219: the HW4.5 sync follows openpilot longitudinal (on: shown, was unsupported; off: as ac762679c)
+      # KOVA kova_teslatick_1219: 휠 올림 테슬라 악셀 동기화 = 콤마 종방향 켬이면 보임(기대값만 바꿈)
+      expected = {LANE_DEPARTURE_HAPTIC_KEY} | ({SYNC} if alpha else set())
       assert changed == expected, (alpha, saved, changed)
       assert b[LANE_DEPARTURE_HAPTIC_KEY][0] == sc.SHOWN and a[LANE_DEPARTURE_HAPTIC_KEY][0] == sc.UNSUPPORTED
-      assert b[SYNC][0] == sc.UNSUPPORTED
+      assert b[SYNC][0] == (sc.SHOWN if alpha else sc.CONDITION_HIDDEN)
       if not alpha:
         assert a[SYNC][0] == sc.CONDITION_HIDDEN
 
@@ -230,11 +241,14 @@ def test_the_three_descriptions_name_the_tesla():
     assert words in always_on["en"], words
   assert always_on["ko"].endswith("다음 시동부터 적용됩니다.") and always_on["en"].endswith("Applies from the next start.")
   auto = _description(AUTO_CRUISE)
-  for words in ("테슬라 모델 Y HW4.5는 D에서 TACC가 대기(회색)이고 시속 25 km를 넘을 때 가속 페달을 밟는 순간", "오른쪽 휠 누름을 한 번 보내",
-                "브레이크를 뗄 때 다시 켜기는 아직 없어", "P에 둘 때까지 자동으로 켜지 않습니다"):
+  # KOVA kova_teslalimitaccel_1220 (janpoo 12/20 20:22:58): the words of now - '앞차 없이 켜는 속도' (3425021ce) instead of 'over 25 km/h'
+  # KOVA kova_autocruisetext_1220 (janpoo 12/20 21:28:15 'A'): the release as the code (kova_teslaliftfix_1214) - '밟는 순간' -> '떼면'
+  # KOVA kova_teslabrakeresume_1220 (janpoo 12/20 22:02:37 '진행해'): the brake release while moving turns TACC on too
+  for words in ("테슬라 모델 Y HW4.5는 D에서 TACC가 대기(회색)일 때 가속 페달을 떼면", "오른쪽 휠 누름을 한 번 보내",
+                "달리다 브레이크를 떼도 같은 조건으로 켜고", "P에 둘 때까지 자동으로 켜지 않습니다"):
     assert words in auto["ko"], words
-  for words in ("On the Tesla Model Y HW4.5, with TACC on standby (gray) in Drive above 25 km/h", "one right scroll wheel press",
-                "when the brake is released yet", "put the car in Park"):
+  for words in ("On the Tesla Model Y HW4.5, with TACC on standby (gray) in Drive, comma sends", "one right scroll wheel press",
+                "when you release the brake while moving", "put the car in Park"):
     assert words in auto["en"], words
   assert auto["ko"].endswith("동작합니다.")  # the last sentence as before
 

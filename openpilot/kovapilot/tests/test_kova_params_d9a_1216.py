@@ -85,11 +85,13 @@ def reserved(tmp_path):
 
 def test_the_event_is_117_beside_ours_and_every_other_number_stays():
   names = dict(EN.schema.enumerants)
-  assert names["kovaSettingsNotApplied"] == 117 == max(names.values())
-  assert sorted(names.values()) == list(range(118))  # one name per number, none skipped
+  assert names["kovaSettingsNotApplied"] == 117
+  # KOVA kova_steerfix_1223 (janpoo 12/23 10:00:03 '10. A'): the steering stop warning @118 and the turn-on sound @119 came after it
+  assert max(names.values()) == 119
+  assert sorted(names.values()) == list(range(120))  # one name per number, none skipped
   ours = {"alwaysLateralDisengaged": 107, "alwaysLateralUnavailable": 108, "autoLaneChange": 109, "commaPreparing": 110,
           "doorOpenDriving": 111, "seatbeltUnlatchedDriving": 112, "kovaLeadDeparted": 113, "kovaLeadGo": 114, "kovaSteerYield": 115,
-          "alwaysLateralEngaged": 116}
+          "alwaysLateralEngaged": 116, "kovaSteeringFaultOff": 118, "kovaSteeringResumed": 119}
   assert {name: names[name] for name in ours} == ours
   assert SETTINGS_NOT_APPLIED == EN.kovaSettingsNotApplied
 

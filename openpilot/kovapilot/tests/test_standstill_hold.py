@@ -47,13 +47,15 @@ def test_cruise_off_uphill_stop_holds():
   # MAIN off or no cruise at all: the 20:37:24 scene (no pedal, +10.2 degrees, the car stops and rolls back)
   car = Car(standstill=False, v_ego=1.5, a_ego=-1.0)
   assert not car.step()
-  assert car.step(v_ego=0.4)               # stopping, before it rolls back
-  assert all(car.frames(1000, v_ego=0.0, standstill=True, a_ego=0.0))  # 10 s: comma does not let go by itself
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the setting off (default) - no hold with cruise off. KOVA: 설정 꺼짐 = 안 잡음
+  assert not car.step(v_ego=0.4)               # stopping, before it rolls back
+  assert not any(car.frames(1000, v_ego=0.0, standstill=True, a_ego=0.0))  # 10 s: the car's AUTO HOLD / HAC there
 
 
 def test_standby_and_engaged_uphill_stop_hold():
   # standby (MAIN on, not engaged)
-  assert Car(enabled=False).step()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the setting off (default) - no hold in standby. KOVA: 설정 꺼짐 = 대기 안 잡음
+  assert not Car(enabled=False).step()
   # engaged and longcontrol stopping
   assert Car(enabled=True, long_active=True, stopping=True).step()
   # engaged while the planner drives (not stopping): the planner's, unless the car rolls back
@@ -63,15 +65,18 @@ def test_standby_and_engaged_uphill_stop_hold():
 
 
 def test_rolling_back_holds_at_once():
-  assert Car(standstill=False, v_ego=0.1, rolling_backward=True).step()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the setting on, rolling back. KOVA: 출발점만 설정 켬 + 뒤로 구름(기대 그대로)
+  assert Car(standstill=False, v_ego=0.1, rolling_backward=True, rollback_hold=True).step()
 
 
 def test_flat_ground_does_not_hold():
   for pitch in (FLAT, 0.0, HOLD_MIN_PITCH_DEG - 0.1, -8.0, math.nan):
-    car = Car(pitch_deg=pitch)
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+    car = Car(pitch_deg=pitch, enabled=True, long_active=True, stopping=True)
     assert not any(car.frames(100)), pitch
     assert not any(car.frames(100, rolling_backward=True)), pitch
-  assert Car(pitch_deg=HOLD_MIN_PITCH_DEG).step()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  assert Car(pitch_deg=HOLD_MIN_PITCH_DEG, enabled=True, long_active=True, stopping=True).step()
 
 
 def test_no_hold_while_driving_on():
@@ -89,20 +94,23 @@ def test_nobody_else_holding():
 
 def test_brake_and_gears_hand_over_at_once():
   for handoff in ({"brake_pressed": True}, {"drive": False}, {"oem_hold": True}, {"parking_brake": True}):
-    car = Car()
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+    car = Car(enabled=True, long_active=True, stopping=True)
     assert all(car.frames(20))
     assert not car.step(**handoff), handoff
 
 
 def test_brake_release_holds_again():
-  car = Car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the setting on, rolling back. KOVA: 출발점만 설정 켬 + 뒤로 구름(기대 그대로)
+  car = Car(rollback_hold=True, standstill=False, rolling_backward=True, v_ego=0.1)
   assert car.step()
   assert not any(car.frames(100, brake_pressed=True))
   assert car.step(brake_pressed=False)
 
 
 def test_accelerator_lets_go_after_the_drive_force_builds():
-  car = Car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = Car(enabled=True, long_active=True, stopping=True)
   assert all(car.frames(10))
   held = car.frames(GAS_RELEASE_NS // FRAME_NS + 1, gas_pressed=True)
   assert all(held[:-1]) and not held[-1]
@@ -112,7 +120,8 @@ def test_accelerator_lets_go_after_the_drive_force_builds():
 
 
 def test_accelerator_release_before_the_hold_lets_go_keeps_holding():
-  car = Car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = Car(enabled=True, long_active=True, stopping=True)
   car.step()
   assert all(car.frames(GAS_RELEASE_NS // FRAME_NS // 2, gas_pressed=True))
   assert all(car.frames(GAS_RELEASE_NS // FRAME_NS, gas_pressed=False))
@@ -132,7 +141,8 @@ def test_planner_start_lets_go_after_go_confirm():
 
 def test_no_timeout_for_long_stops():
   # door open, 10 min stop: comma does not let go first, the car sets the parking brake and comma follows it
-  car = Car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = Car(enabled=True, long_active=True, stopping=True)
   assert all(car.frames(60_000))
   assert not car.step(parking_brake=True)
 
@@ -162,11 +172,13 @@ def test_pedal_depth_bands():
 def test_deep_pedal_lets_go_after_0_1_s():
   for pitch, depth in BANDS:
     for raw in (RAW[depth], 255):   # 13 / 26 / 51 of 255 (the ACCELERATOR byte), full
-      car = held_car(pitch_deg=pitch)
+      # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+      car = held_car(pitch_deg=pitch, enabled=True, long_active=True, stopping=True)
       frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=raw / 255)
       assert all(frames[:-1]) and not frames[-1], (pitch, raw)
   # 7cb 72 (+7.5 degrees): 30 then 139 of 255 within 0.23 s -> lets go 0.1 s after the pedal passed 20 %
-  car = held_car(pitch_deg=7.5)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=7.5, enabled=True, long_active=True, stopping=True)
   assert all(car.frames(5, gas_pressed=True, gas=30 / 255))
   frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=139 / 255)
   assert all(frames[:-1]) and not frames[-1]
@@ -174,24 +186,28 @@ def test_deep_pedal_lets_go_after_0_1_s():
 
 def test_light_press_waits_the_full_second():
   for pitch, depth in BANDS:
-    car = held_car(pitch_deg=pitch)
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+    car = held_car(pitch_deg=pitch, enabled=True, long_active=True, stopping=True)
     raw = RAW[depth] - 1   # one step below the band's depth
     frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=raw / 255)
     assert all(frames[:-1]) and not frames[-1], (pitch, raw)
   # 7c4 11 style touch (3 of 255) on an uphill: 1 s as before
-  car = held_car(pitch_deg=2.0)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=2.0, enabled=True, long_active=True, stopping=True)
   frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=3 / 255)
   assert all(frames[:-1]) and not frames[-1]
 
 
 def test_deep_pedal_too_short_does_not_let_go():
-  car = held_car(pitch_deg=7.5)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=7.5, enabled=True, long_active=True, stopping=True)
   assert all(car.frames(DEPTH_FRAMES - 1, gas_pressed=True, gas=0.3))      # 0.09 s deep
   assert all(car.frames(20, gas_pressed=True, gas=0.1))                    # then lighter than 20 %
   frames = car.frames(GAS_FRAMES - DEPTH_FRAMES - 20 + 2, gas_pressed=True, gas=0.1)
   assert all(frames[:-1]) and not frames[-1]                               # the full second from the first press
   # deep again for 0.1 s within the second: lets go then
-  car = held_car(pitch_deg=7.5)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=7.5, enabled=True, long_active=True, stopping=True)
   car.frames(DEPTH_FRAMES - 1, gas_pressed=True, gas=0.3)
   car.frames(10, gas_pressed=True, gas=0.1)
   frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3)
@@ -200,7 +216,8 @@ def test_deep_pedal_too_short_does_not_let_go():
 
 def test_depth_without_the_pedal_signal_waits_the_full_second():
   # cars that do not report the pedal depth (carState.gas 0): 1 s as before
-  car = held_car(pitch_deg=7.5)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=7.5, enabled=True, long_active=True, stopping=True)
   frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.0)
   assert all(frames[:-1]) and not frames[-1]
 
@@ -213,8 +230,9 @@ def test_soft_hold_flat_still_lets_go_at_once():
 
 # --- holding again when it rolls back after the accelerator release (decision 2 A) -------------------------------------
 
-def released_car(pitch=7.5):
-  car = held_car(pitch_deg=pitch)
+def released_car(pitch=7.5, **start):
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the hold's start from the cell (passed on). KOVA: 출발점은 칸이 넘김(몸 그대로)
+  car = held_car(pitch_deg=pitch, **start)
   frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3)
   assert not frames[-1]
   return car
@@ -224,7 +242,8 @@ BACK = {"gas_pressed": True, "gas": 0.3, "standstill": False, "rolling_backward"
 
 
 def test_rolling_back_after_the_release_holds_once_more():
-  car = released_car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = released_car(enabled=True, long_active=True, stopping=True)
   assert not car.step(gas_pressed=True, gas=0.3)                             # standing, accelerator still pressed
   assert not car.step(**BACK, v_ego=REGRAB_BACK_SPEED)                       # 0.05 m/s: not more than the limit
   assert car.step(**BACK, v_ego=REGRAB_BACK_SPEED + 0.01)                    # rolls back faster: holds once more
@@ -238,18 +257,21 @@ def test_rolling_back_after_the_release_holds_once_more():
 def test_rolling_back_while_held_no_early_release_and_no_judder():
   # 7ba segment 2 (+10.1 degrees, replay): the held car still rolled back 0.08 m/s at a 20 % pedal: no 0.1 s release
   # (it would hold again the next frame), the full second as before, and no hold again after that release
-  car = held_car(pitch_deg=UPHILL)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=UPHILL, enabled=True, long_active=True, stopping=True)
   frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.3, standstill=False, rolling_backward=True, v_ego=0.08)
   assert all(frames[:-1]) and not frames[-1]
   assert not any(car.frames(50, **BACK, v_ego=0.1))
   # rolling back only slower than the limit: the pedal depth lets go as usual
-  car = held_car(pitch_deg=UPHILL)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=UPHILL, enabled=True, long_active=True, stopping=True)
   frames = car.frames(DEPTH_FRAMES + 1, gas_pressed=True, gas=0.3, rolling_backward=True, v_ego=REGRAB_BACK_SPEED)
   assert all(frames[:-1]) and not frames[-1]
 
 
 def test_hold_again_after_the_full_second_too():
-  car = held_car(pitch_deg=2.0)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = held_car(pitch_deg=2.0, enabled=True, long_active=True, stopping=True)
   frames = car.frames(GAS_FRAMES + 1, gas_pressed=True, gas=0.02)
   assert not frames[-1]
   assert car.step(**BACK, v_ego=0.1)
@@ -257,11 +279,13 @@ def test_hold_again_after_the_full_second_too():
 
 def test_hold_again_only_within_panda_limits_and_before_driving_off():
   assert REGRAB_MAX_SPEED < 1.0   # panda HYUNDAI_CANFD_HOLD_MAX_SPEED
-  car = released_car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = released_car(enabled=True, long_active=True, stopping=True)
   assert not car.step(**BACK, v_ego=REGRAB_MAX_SPEED)                        # too fast for panda's hold limit
   assert car.step(**BACK, v_ego=REGRAB_MAX_SPEED - 0.1)
   # driven off (forwards HOLD_START_SPEED): a later roll back with the accelerator pressed is the driver's
-  car = released_car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = released_car(enabled=True, long_active=True, stopping=True)
   assert not any(car.frames(20, gas_pressed=True, gas=0.3, standstill=False, v_ego=HOLD_START_SPEED))
   assert not any(car.frames(50, **BACK, v_ego=0.2))
   # flat ground release (not an uphill): no hold again
@@ -273,7 +297,8 @@ def test_hold_again_only_within_panda_limits_and_before_driving_off():
 
 def test_hold_again_hands_over_at_once():
   for handoff in ({"brake_pressed": True}, {"drive": False}, {"oem_hold": True}, {"parking_brake": True}):
-    car = released_car()
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+    car = released_car(enabled=True, long_active=True, stopping=True)
     assert car.step(**BACK, v_ego=0.2)
     assert not car.step(**handoff), handoff
     # and no hold again on the accelerator afterwards (the handoff ended the launch)
@@ -281,13 +306,15 @@ def test_hold_again_hands_over_at_once():
     assert not any(car.frames(30, **BACK, v_ego=0.2)), handoff
   # the brake or a gear change before it rolls back also ends the launch
   for handoff in ({"brake_pressed": True}, {"drive": False}):
-    car = released_car()
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+    car = released_car(enabled=True, long_active=True, stopping=True)
     assert not car.step(gas_pressed=True, gas=0.3, **handoff)
     assert not any(car.frames(30, **BACK, v_ego=0.2, brake_pressed=False, drive=True)), handoff
 
 
 def test_accelerator_release_ends_the_launch():
-  car = released_car()
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): start = the uphill stop while cruising. KOVA: 출발점만 크루즈 중 정차(기대 그대로)
+  car = released_car(enabled=True, long_active=True, stopping=True)
   assert car.step(**BACK, v_ego=0.2)
   assert not car.frames(GAS_FRAMES, gas_pressed=True, gas=0.3, rolling_backward=False, standstill=True, v_ego=0.0)[-1]
   # released: the normal hold (rolls back, neither pedal) as before, then a new launch with the pedal depth again
@@ -305,7 +332,8 @@ def soft_car(**kwargs):
   car = Car(**values)
   assert not any(car.frames(100, brake_pressed=True))
   released = car.frames(30, brake_pressed=False)   # released, pedal resume waits for panda
-  assert all(released) if values["pitch_deg"] >= HOLD_MIN_PITCH_DEG and not values.get("oem_hold") else not any(released)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the setting off - no hold on an uphill either. KOVA: 설정 꺼짐 = 오르막도 안 잡음
+  assert not any(released)
   return car
 
 
@@ -399,7 +427,8 @@ def test_hold_inputs_from_car_state_and_car_control():
   assert i.now_ns == 123 and i.drive and i.rolling_backward and not i.oem_hold and not i.parking_brake
   assert math.isclose(i.gas, 0.25)
   assert math.isclose(i.pitch_deg, UPHILL, abs_tol=1e-4) and math.isclose(i.v_ego, 0.1, abs_tol=1e-6)  # float32 fields
-  assert StandstillHold().update(i)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the setting off (default) - cruise off rolling back, no hold. KOVA: 설정 꺼짐 = 안 잡음
+  assert not StandstillHold().update(i)
   CC.kovaStandstillHold = True
   assert CC.kovaStandstillHold
   for gear in ("park", "reverse", "neutral"):

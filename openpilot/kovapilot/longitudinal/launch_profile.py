@@ -29,7 +29,8 @@ planner's model candidate and the other candidates apart): the driving model may
 acceleration under 0.1 m/s^2) while the lead ahead drives off (log 000007ed 19:49:38, 9.1 s until the driver's accelerator).
 - the lead left: standing and allowed, the observed lead (launch_runtime._observation) stood still and then went
   LEAD_GO_DEPARTURE_M beyond where it stood at LEAD_GO_DEPARTURE_MPS or more for 0.25 s (its own LeadDeparture; lost or
-  replaced: from the start), and the model candidate says stop.
+  replaced: from the start), and the model candidate says stop. Since kova_leadgob_1223 (below) also on the alert's thresholds for
+  the same track number: following the lead off starts on them, the 'lead departed' alert also over a renumbered lead.
 - the model path goes: its planned speed 10 s ahead (modelV2.velocity.x[-1]) over LEAD_GO_MODEL_SPEED for LEAD_GO_MODEL_NS
   (carrot's green light, carrot_functions.py, without its 'or now + 2').
 - both: the launch state takes the lowest other candidate and their stop (lead MPC, cruise, speed caps, approach, E1, its
@@ -38,15 +39,115 @@ acceleration under 0.1 m/s^2) while the lead ahead drives off (log 000007ed 19:4
   once, no departure; the model path going later in the same stop, with the lead still seen leaving, follows then.
 - it ends: (1) the model does not stop and asks for at least what we give: in that frame, the same value, no step; (2) at
   LEAD_GO_END_SPEED at the latest: the model candidate comes back over LEAD_GO_BLEND_NS, from what we gave towards it and
-  never under it, its stop from then on; (3) at once, the model as it is: its path 10 s ahead at or under LEAD_GO_MODEL_SPEED
-  in one frame, another observed lead (a car comes in), the launch state ending (not allowed) or standing again after moving.
-  Losing the lead after it left (20 m away, off to the side) does not end it.
+  never under it, its stop from then on; (3) the model as it is: its path 10 s ahead at or under LEAD_GO_MODEL_SPEED (or
+  unusable) for LEAD_GO_PATH_LOST_NS on end, in the frame that reaches it - until then following as it was (the other candidates
+  and their stop, the model candidate left out), the clock from the start once the path goes again (kova_leadgo1s_1223, janpoo
+  2026-12-23 09:26:26 '1.B': log 0851 08:00:23.70 following, 0.4 s later one frame at 4.95 m/s ended it before the brakes went,
+  the dip about 0.6 s, the driver's accelerator 7.7 s after the lead left); and at once another observed lead (a car comes in),
+  the launch state ending (not allowed) or standing again after moving. Losing the lead after it left (20 m away, off to the
+  side) does not end it.
+  KOVA: (kova_leadgo1s_1223, janpoo 12/23 09:26:26 '1.B') 따라 출발(섞는 중 포함) 중 모델 10초 뒤 속도 문턱(12/23 '2.B' 부터 3 m/s) 이하(못 씀 포함)가 1.0초
+  이어진 장에서 끝 — 그보다 짧은 흔들림은 이어 감(그동안 지금처럼 모델 후보만 빼고 다른 후보 값·서라), 다시 문턱(3) 넘으면 시계 처음부터.
+  다른 차 번호·출발 상태 꺼짐·움직인 뒤 다시 섬은 지금처럼 곧바로 끝.
 - once per stop each, also over a reset (a short brake press); a stop is over once the car moves at MOVED_SPEED.
 - the alert only (kova_drive10_1216, janpoo 2026-12-16 21:35:54 '2. A'): LeadGoState.departed also comes from its own evidence -
   lead_go.alert_lead (the lead seen up to LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M aside) leaving LEAD_GO_DEPARTURE_M at
   LEAD_GO_ALERT_DEPARTURE_MPS or more, over a new track number at or beyond the last one (lead_restart.py). Following the lead off,
-  its ends and the launch take the evidence above only, so the target and the stop are as before.
+  its ends and the launch took the evidence above only (the target and the stop as before) until kova_leadgob_1223 (next).
+- following on the alert's thresholds (kova_leadgob_1223, janpoo 2026-12-23 10:42:39 '2.B', 13:34:06 '1. B 2. A'): following the
+  lead off starts on the former evidence or on the alert's thresholds for the same track number (0.5 m/s, 30 m, 1.8 m aside; next),
+  with the model path 10 s ahead over LEAD_GO_MODEL_SPEED, now 3 m/s (11 km/h; carrot's green light 5 m/s before), for
+  LEAD_GO_MODEL_NS; the 1.0 s end (3) takes the same 3 m/s; another car (3) is a new number of the lead seen as far and wide
+  (lead_go.alert_lead; without it the observed lead, as before). Standing, the model saying stop and once per stop as they were; the
+  alert only is now the lead leaving with the path at or under 3 m/s (a renumbered lead: 5 m/s, C below). The reason (log 0851
+  12/23, kova_video_1223 RESULT 2): the
+  stops of 07:53:07 and 07:55:59 would have gone by themselves 1.1 s and 0.8 s before the driver's accelerator (the replay of this
+  change, kova_leadgob_1223 RESULT 3 and 10: the brakes going about 1.08 s and 0.64 s before the logged movement), the crawling queue
+  of 07:54:29-07:55:01 (stops 6, 7, 8) still not (the lead never stood first, the path under 3 m/s), no start in the two stops where
+  a car came in (07:57:14, 07:58:18).
+  KOVA: (kova_leadgob_1223, janpoo 12/23 10:42:39 '2.B' · 13:34:06 '1. B 2. A') 따라 출발을 켜는 문 = 옛 증거 또는 '앞차 출발' 알림
+  문턱(앞차 0.5 m/s 넘게 3 m·30 m·옆 1.8 m 안)을 같은 번호 앞차로 + 모델 10초 뒤 3 m/s(시속 11 km) 넘게 0.2초, 끄는 문 = 3 m/s
+  이하가 1.0초 이어진 장 · 다른 차 = 넓힌 관찰(30 m·옆 1.8 m) 안 앞차 번호가 바뀜(곧바로 끝) · 서 있음·모델 서라·정차마다 한 번은
+  그대로. 까닭(영상·기록 video_1223 RESULT 2절): 07:53:07·07:55:59 정차가 장푸님 악셀보다 1.1·0.8초 먼저 저절로(이 고침 재생: 브레이크
+  풀림 + 1.2초 움직임 어림이 기록 움직임보다 1.08·0.64초 먼저), 07:55 기어가는 정체 6·7·8번은 B 로도 안 켜짐, 끼어든 12·15번
+  (07:57:14·07:58:18) 안 켜짐.
+- the same number (kova_leadgob_1223, janpoo 2026-12-23 13:34:06 '1. B 2. A'): the alert's own evidence goes on over a new number
+  at or beyond the last one (the radar renumbering the same car as it pulls away), following the lead off does not: its evidence on
+  the alert's thresholds starts over at any new number (lead_restart.LeadDeparture without follow_farther; the SCC point: below), and a new number that
+  never stood still while we stood does not arm it again. The alert only keeps its evidence over the new number (its rule and once
+  per stop as they were); the end (another number at once, the 1.0 s rule, 10 km/h, the blend) is as above. The reason
+  (kova_leadgob_1223 RESULT, decision 1): on the alert's evidence alone the 12/16 19:19 scene (the lead leaving at 0.8 m/s while
+  drifting 0.2 -> 1.7 m aside, renumbered 6340 -> 6781 -> 6787) let the brakes go for 1.7 s and gripped them again at the next
+  number, and a number flickering every frame (test_lead_go_1207 'track') started it for one frame: a 'Departing After Lead Car'
+  sound without going.
+  KOVA: (kova_leadgob_1223, janpoo 12/23 10:42:39 '2.B' · 13:34:06 '1. B 2. A') 브레이크를 푸는 따라 출발은 같은 번호 앞차가 알림 문턱
+  (0.5 m/s 넘게 3 m·30 m·옆 1.8 m)을 넘을 때만 — 번호가 바뀌면 처음부터(새 번호가 우리가 선 동안 0.5초 서 있지 않았으면 다시 안 섬).
+  '앞차 출발' 알림만(소리)은 지금처럼 더 먼 새 번호를 이어 봄(식·정차마다 한 번 그대로) · 끝 쪽(다른 번호 곧바로·1초·시속 10 km·
+  0.5초 섞기) 그대로. 까닭: 알림 증거만으로는 12/16 19:19 꼴(0.8 m/s 로 옆 0.2→1.7 m 비켜 가며 6340→6781→6787)에 브레이크가 1.7초
+  풀렸다가 다음 번호에서 다시 잡히고, 번호가 한 장씩 흔들리면 '따라 출발' 소리만 나고 안 감.
+- the alert of a renumbered lead (kova_leadgob_1223 C, janpoo 2026-12-23 13:34:06 '1. B 2. A' as the parent's B of 13:28 put it: 'a
+  renumbered lead gets the alert sound only, as now'): the alert only waits on the 3 m/s path while a follow evidence (the former or the
+  same number) counts the lead - its stand as the baseline, on its number - so no alert sounds before the following of that lead; a
+  lead neither can count in this stop (renumbered as it left, seen going by the alert's evidence alone) has the base d55e01d64's path
+  going for its alert only: LEAD_GO_ALERT_MODEL_SPEED, 5 m/s, for LEAD_GO_MODEL_NS on its own clock. Following, its number, its end
+  and the thresholds are as above. The reason (kova_leadgob_1223 RESULT 10.2, test 12): on the 3 m/s path alone such a lead with the
+  path 10 s ahead at 3-5 m/s had neither the alert nor a departure (the base: the 'Lead Car Departed' sound).
+  KOVA kova_leadgob_1223 (janpoo 12/23 13:34:06 '1. B 2. A' — 번호가 바뀐 앞차의 알림만 바탕 5 m/s): 따라 출발 증거(옛·같은 번호)가
+  그 앞차를 세는 동안 알림만은 따라 출발과 같은 3 m/s 길 문턱(그 앞차의 따라 출발 앞에 알림 소리 0 — 겹 소리 0), 번호가 바뀌며 떠나
+  그 정차에서 셀 수 없는 앞차(알림 증거만 떠남을 봄)의 알림만은 바탕 d55e01d64 그대로 모델 10초 뒤 5 m/s 0.2초(따로 시계). 까닭: 부모
+  13:28 B 설명 '번호가 바뀌는 앞차엔 지금처럼 알림 소리만' — 3 m/s 하나로는 그 앞차 + 모델 10초 뒤 3~5 m/s 에서 소리도 출발도 없었음
+  (시험 ⑫). 따라 출발·따라갈 번호·끝·문턱 숫자 그대로.
+- the stock camera SCC point (kova_leadscc_1223, janpoo 2026-12-23 14:52:24 'B', the parent's decision of 14:51 'only the SCC number
+  becoming a radar number further on is the same lead'): following's same-number evidence (SameLeadDeparture) goes on when the last
+  number is SCC_TRACK_ID (opendbc hyundai radar_interface.py, 2130706848: radard leads with that point only while it stands or is slow,
+  stopped_scc_lead.py), the new one another and at most LEAD_GO_ALERT_SAME_LEAD_M nearer - the alert's rule for a new number
+  (lead_restart.LeadDeparture follow_farther), for that change alone. Every other change (radar numbers, a radar number to the SCC
+  one, a nearer new number) starts it over as above; a car without the SCC number is as before. The lead it goes on over counts as
+  followed (C: the 3 m/s path for its alert only); the thresholds, the end (another number at once, also the SCC point becoming a radar
+  number while following, '2. A') and once per stop are as above. The reason (kova_renumstat_1223 RESULT 4, log 084f 12/22): at the
+  stop of 18:31:50 the lead stood as the SCC point (6.7 m, 0 m/s) and became the radar number 1220 at 18:32:12.46 already leaving
+  (8.6 m, 1.0 m/s); the alert's evidence saw it go at 18:32:13.61 (10.1 m, 1.8 m/s, the model 10 s ahead 9.09 m/s) - neither following
+  nor a sound before this change; following on the alert's evidence (its A replay) let the brakes go at 18:32:14.16, the movement
+  estimate 3.3 s before the logged movement (18:32:18.66), and this change follows in the same frame (kova_leadscc_1223 RESULT 3).
+  KOVA: (kova_leadscc_1223, janpoo 12/23 14:52:24 'B') 따라 출발 같은 번호 증거는 앞 번호가 순정 카메라 SCC 고정 번호(0x7F0001A0)
+  이고 새 번호가 레이더 번호이며 0.5 m 넘게 가깝지 않을 때만 이어 봄('앞차 출발' 알림 증거의 더 먼 새 번호 규칙과 같은 거리 문).
+  그 밖 번호 바뀜(레이더끼리·레이더→SCC·더 가까운 새 번호)은 처음부터, SCC 번호가 없는 차는 그대로 · 이어 본 앞차는 C 의 '셈'
+  쪽(알림만 3 m/s 문) · 문턱·끝(② A, 따라 출발 중 SCC→레이더도 곧바로 끝)·정차마다 한 번 그대로. 까닭: 12/22 18:31:50 정차 — SCC
+  번호로 서 있던 앞차가 18:32:12.46 레이더 1220 으로 바뀌며 떠나 따라 출발·소리 0, 알림 증거로 따라 출발하면(A 재생) 18:32:13.61
+  켜짐·움직임 어림 3.3초 먼저 — 이 고침도 같은 장(재생 RESULT 3).
 Without `lead_go` (None) constrain is as it was.
+
+The start sooner in a jam (kova_jamfix_1223, janpoo 2026-12-23 20:17:07 message 1585254926878253118 '1. B 2.A ... standard 3m', ① B):
+(가) following the lead off starts on the lead gone lead_restart.LEAD_GO_FOLLOW_DEPARTURE_M (1.5 m) beyond where it stood on its
+former evidence (LEAD_GO_DEPARTURE_MPS, 20 m, 1.0 m aside, a new number from the start, 0.25 s, the model path as they were); the
+same number's evidence on the alert's thresholds (LEAD_GO_ALERT_DEPARTURE_MPS, 30 m, 1.8 m aside, the SCC point carried) keeps
+LEAD_GO_DEPARTURE_M (3 m) - A (the parent 12/23 21:28: the safety tests of a car coming in and of a renumbered lead as they were,
+12/16 19:19 0.8 m/s renumbered at 1.8 m and 12/23 07:58:18 a car in at 2 m), so a slow, far or aside lead follows at 3 m as before;
+the 'lead departed' alert only keeps LEAD_GO_DEPARTURE_M (3 m): at 1.5 m with the path going it follows, else it waits to 3 m for
+the alert as before. (나) while following, the standing release confirm is
+LEAD_GO_STAND_RELEASE_CONFIRM_NS (0: the brakes go in the frame following starts, rising from where the stop went off as after the
+confirm) - every other launch, stop and hold keeps the reaction's confirm. The reason (kova_jamgo_1223 RESULT 3, log 00000853 12/23,
+7 stops): from the lead leaving to our moving 3.1-3.8 s = the 3 m gate 1.46-2.16 s + the confirm 0.50-0.55 s + the car 1.0-1.2 s.
+Another lead stand (kova_jamfix_1223 ②, kovapilot/longitudinal/stand_creep.py): `creep_travel_m` (not None) is the stop the planner
+crept closer in - the lead-go evidences keep observing the lead from where we stood (its distance + our travel) while we creep and
+stand again, so following and the alert take the lead that leaves meanwhile; None: as before.
+KOVA: (kova_jamfix_1223, 장푸님 12/23 20:17:07 '1. B') (가) 따라 출발(2)은 앞차가 선 자리에서 1.5 m 간 때(속도·시간·번호·옆·모델 길 문 그대로),
+'앞차 출발' 알림만(1)은 3 m 그대로 — 1.5 m 에서 모델 길 가면 2, 아니면 3 m 까지 기다려 1 · A(부모 12/23 21:28, 끼어드는 차·번호
+바뀜 안전 시험 그대로): 1.5 m 는 옛 증거(1.0 m/s·20 m·옆 1.0 m·새 번호는 처음부터)만, 같은 번호 증거(알림 문턱 0.5 m/s·30 m·옆 1.8 m·
+SCC 이어 봄)는 3 m 그대로 — 느리거나 멀거나 옆에 있는 앞차는 전처럼 3 m · (나) 따라 출발 중 서 있을 때 '서라 꺼짐 확인'
+0.5초 → 0(켜진 장에 놓음, 오름은 확인 뒤와 같은 값에서) — 다른 출발·정차·붙잡기는 0.5초 그대로. ② 다가간 정차는 앞차를 우리가 선 자리에서
+재 거리(레이더 거리 + 우리가 간 거리)로 이어 봄(다가가는 동안 앞차가 떠나도 따라 출발·알림이 맡음).
+The rolling lead in a jam (kova_boostgo_1224, janpoo 2026-12-24 09:39:09 message 1585456767293464701 '정차 재출발에 정체 구간에 재출발을
+안하는데??', 10:42:33 message 1585472719569424448 '2. A'): following's former evidence (lead_go_follow_departure) also counts a lead that
+never stood - lead_restart.LeadDeparture rolling_baseline: from its distance in the frame we stood, LEAD_GO_FOLLOW_DEPARTURE_M (1.5 m)
+beyond at LEAD_GO_DEPARTURE_MPS (1.0 m/s) for 0.25 s; a stand of the lead later (0.5 s) takes over with its own baseline, a new number
+or a lost lead starts over (no new baseline in that stop). Every other door as it was (standing, the model saying stop, its path 10 s
+ahead over 3 m/s for 0.2 s, 20 m, 1.0 m aside, a car coming in, once per stop), the alert only, the launch wait, the same number's
+evidence and the creep as they were. The reason (kova_accelpulse_1224 RESULT 5b, drive 0000085a 09:36:27 / 09:36:57 / 09:37:40): the lead
+rolled on at 0.36-1.4 m/s and never stood 0.5 s, so no evidence started and the driver pressed the accelerator 5.0-5.3 s on.
+KOVA: (kova_boostgo_1224, 장푸님 12/24 10:42:33 '2. A') 앞차가 안 서고 구르는 정체 — 따라 출발 옛 증거만 '우리가 선 때 그 번호 앞차 거리
++ 1.5 m·1.0 m/s·0.25초'도 셈(앞차가 나중에 0.5초 서면 그 자리 기준, 번호 바뀜·앞차 잃음 = 처음부터). 서 있고·모델 서라·모델 10초 뒤
+3 m/s 0.2초·20 m·옆 1.0 m·끼어드는 차·정차마다 한 번 문과 알림만·출발 기다림·같은 번호 증거·슬금 다가감은 그대로.
 
 Standing release confirm (kova_standrelease_1208, janpoo 2026-12-08 10:43:14 decision 1 A, 11:17:09 approved): standing and
 allowed, the stop that comes in (the planner's; while following the lead off the other candidates') must stay off for the
@@ -79,6 +180,21 @@ stop wavering at 1 km/h (log 000007f2 2026-12-08 20:15:29.6-30.8: on 0.44 s, off
 the stop request while the car creeps on.
 KOVA: (kova_creephold_1208) 시속 2 넘게 달리다 세우는 중 시속 2 밑에서 '서라'가 한 번 켜지면 0.5초 넘게 이어서 꺼져야 놓음(그동안
 목표 그대로·서라 참), 서 있을 때 0.5초와 같은 시계(굴러가다 서도 처음 꺼진 때부터), 출발하는 중·시속 2 이상·출발 상태 꺼짐은 그대로.
+
+The go cap (kova_stopgo2_1223, janpoo 2026-12-23 16:11:02 'the start jumps', 16:42:17 '추천대로' 2 A; only where LaunchRuntime
+turns it on: Hyundai / Kia CAN-FD with openpilot longitudinal, stop_go.py): in the frame the stop goes off (the standing release
+confirm as above) with the wheels not rolling yet, the target is at most stop_go.GO_CAP_ACCEL (0.3 m/s^2; decelerations as they
+are) while the launch goes on behind it as without it. The wheels faster than GO_CAP_ROLL_SPEED (0.4 km/h): from the value sent
+at the personality's rise (level 1 at its stand_release_jerk, as after a held stop), no step. GO_CAP_NS (1.5 s), rolling back
+(the standstill hold's judgement) or an uphill (the hold's pitch and threshold) end it at once with the value without it; the
+stop on again or a reset end it. No cap on an uphill. The reason (kova_stopgo_1223 RESULT 4, log 00000851 12/23): the wheels
+rolled 0.93-1.08 s after the stop request ended, the request had risen to +0.70 / +0.96 by then and the car jumped to
++1.52 / +1.77 m/s^2 as the brakes let go.
+KOVA: (kova_stopgo2_1223, 장푸님 12/23 16:42:17 '추천대로' ② A) 현대·기아 CAN-FD 만 — 서라가 꺼지는 장(0.5초 확인 그대로)에 바퀴가
+아직 안 구르면 목표를 +0.3 안으로 묶고(감속은 그대로) 묶음 없는 값은 뒤에서 그대로 셈 · 시속 0.4 km 넘게 구르면 보낸 값에서
+성향 오름(1칸은 잡아 둔 뒤 오름 2.0, 한꺼번에 안 뜀) · 1.5초·뒤로 밀림(밀림 방지 판단)·오르막(밀림 방지 경사)이면 그 장에
+곧바로 묶음 없는 값 · 서라 다시 참·reset 이면 끝 · 오르막에선 안 걺. 까닭: 0851 출발 2번 — StopReq 끈 뒤 0.93~1.08초에 바퀴가
+구를 때 요청이 이미 +0.70·+0.96, 풀리는 순간 +1.52·+1.77 로 튐.
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -87,11 +203,14 @@ from typing import NamedTuple
 
 import numpy as np
 from opendbc.car.interfaces import ACCEL_MAX
+from opendbc.car.hyundai.radar_interface import SCC_TRACK_ID  # KOVA kova_leadscc_1223: 순정 카메라 SCC 점 고정 번호(stopped_scc_lead.py 처럼)
 
 from openpilot.cereal import log
 from openpilot.kovapilot.longitudinal.lead_restart import LEAD_GO_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS, LeadDeparture, LeadObservation
 from openpilot.kovapilot.longitudinal.lead_restart import LEAD_GO_ALERT_DEPARTURE_MPS  # KOVA kova_drive10_1216: 알림만의 출발 속도
+from openpilot.kovapilot.longitudinal.lead_restart import LEAD_GO_FOLLOW_DEPARTURE_M  # KOVA kova_jamfix_1223 (가): 따라 출발 1.5 m
 from openpilot.selfdrive.controls.lib.drive_helpers import should_stop as should_stop_at
+from openpilot.kovapilot.longitudinal.stop_go import GO_CAP_ACCEL, GO_CAP_NS, GO_CAP_ROLL_SPEED, rolling_back, uphill  # KOVA kova_stopgo2_1223 ②
 
 RELEASE_SPEED_BP = (20.0 / 3.6, 40.0 / 3.6)  # m/s: the acceleration cap opens to ACCEL_MAX between these, done above
 # The start hold counts from the planner's first wish to move; a target at or under 0 for this long starts it over (a
@@ -114,11 +233,28 @@ TURN_STRAIGHT_CURVATURE = 1.0 / 100.0
 TURN_EXIT_NS = 500_000_000
 # Following the lead off (kova_leadgo_1207, see above): the model path goes from this planned speed 10 s ahead (m/s, over) for
 # this long; it ends by this speed at the latest, the model candidate coming back over this time.
-# KOVA: 앞차가 떠나고 모델 10초 뒤 속도 > 5 m/s 0.2초면 모델 후보만 빼고 출발, 늦어도 시속 10 km에 0.5초 걸쳐 모델로 돌아옴.
-LEAD_GO_MODEL_SPEED = 5.0
+# KOVA: 앞차가 떠나고 모델 10초 뒤 속도 > 3 m/s(12/23 '2.B', 전 5) 0.2초면 모델 후보만 빼고 출발, 늦어도 시속 10 km에 0.5초 걸쳐 모델로 돌아옴.
+# KOVA kova_leadgob_1223 (janpoo 12/23 10:42:39 '2.B'): 3.0 m/s (11 km/h), the speed of the decision; 5.0 (carrot's green light) before.
+# It is the threshold of the path going for following's start and its 1.0 s end, and for the alert only while a follow evidence counts
+# the lead (the path not going); the alert only of a lead renumbered as it left: LEAD_GO_ALERT_MODEL_SPEED (C, below).
+# KOVA: 따라 출발 켜는 문·끄는 문(1초)·알림만의 '모델 길 감' 문턱 — 5 → 3 m/s(시속 11 km), 번호가 바뀐 앞차의 알림만은 아래 5 m/s.
+LEAD_GO_MODEL_SPEED = 3.0
 LEAD_GO_MODEL_NS = 200_000_000
 LEAD_GO_END_SPEED = 10.0 / 3.6
 LEAD_GO_BLEND_NS = 500_000_000
+# KOVA kova_leadgo1s_1223 (janpoo 12/23 09:26:26 '1.B'): following the lead off (also coming back) ends once the model path 10 s ahead
+# has stayed at or under LEAD_GO_MODEL_SPEED (or unusable) this long, in the frame that reaches it; another car coming in: at once.
+# KOVA: 따라 출발 중 모델 10초 뒤 속도 문턱(지금 3 m/s) 이하가 이만큼 이어져야 끝(한 장 흔들림에 안 꺼짐) — 다른 차 번호는 곧바로.
+LEAD_GO_PATH_LOST_NS = 1_000_000_000
+# KOVA kova_leadgob_1223 (janpoo 12/23 13:34:06 '1. B 2. A', C): the base d55e01d64's LEAD_GO_MODEL_SPEED as it was, on its own
+# LEAD_GO_MODEL_NS clock, for the alert only of a lead the follow evidences cannot count in this stop (renumbered as it left).
+# KOVA: 바탕 d55e01d64 의 LEAD_GO_MODEL_SPEED 그대로, 번호가 바뀐 앞차의 알림만.
+LEAD_GO_ALERT_MODEL_SPEED = 5.0
+# KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '1. B', ① (나)): the standing release confirm while following the lead off (the
+# reaction's stand_release_confirm_ns, 0.5 s, everywhere else). Following already waits on its evidence (1.5 m at 1 m/s for 0.25 s,
+# or 0.5 m/s on the same number) and the model path (0.2 s); the confirm added 0.50-0.55 s on top (log 00000853, 7 stops).
+# KOVA: 따라 출발 중 서 있을 때 '서라 꺼짐 확인' 시간(나머지는 칸 값 0.5초) — 0 = 켜진 장에 놓음(증거 0.25초·모델 길 0.2초는 그대로).
+LEAD_GO_STAND_RELEASE_CONFIRM_NS = 0
 
 
 @dataclass(frozen=True)
@@ -195,6 +331,27 @@ def turn_entered(lat_accel: float, curvature: float) -> bool:
   return lat >= TURN_ENTER_LAT_ACCEL or curv >= TURN_ENTER_CURVATURE
 
 
+class SameLeadDeparture(LeadDeparture):
+  """kova_leadscc_1223 (janpoo 2026-12-23 14:52:24 'B'): following's evidence on the alert's thresholds for the same track number
+  (kova_leadgob_1223 '1. B': a new number starts it over) that goes on over one change only - the last number SCC_TRACK_ID (the stock
+  camera SCC point), the new one another and at most LEAD_GO_ALERT_SAME_LEAD_M nearer: the alert's rule for a new number
+  (follow_farther) for that observation alone. Without the SCC number it is LeadDeparture as it was (follow_farther off).
+  KOVA: 같은 번호 증거 — SCC 고정 번호 → 0.5 m 넘게 가깝지 않은 레이더 번호 바뀜 하나만 이어 봄(알림 증거 follow_farther 를 그 관찰에만)."""
+  def observe(self, lead: LeadObservation | None, standing: bool) -> None:
+    self.follow_farther = (lead is not None and self.track is not None and self.track.track_id == SCC_TRACK_ID and
+                           lead.track_id != SCC_TRACK_ID)
+    super().observe(lead, standing)
+    self.follow_farther = False
+
+
+def _moved_back(lead: LeadObservation | None, travel_m: float | None) -> LeadObservation | None:
+  """KOVA kova_jamfix_1223 ②: the lead seen from where we stood before we crept travel_m closer (its distance + our travel).
+  KOVA: 다가간 만큼 뒤(우리가 선 자리)에서 본 앞차."""
+  if lead is None or travel_m is None:
+    return lead
+  return LeadObservation(lead.track_id, lead.distance_m + float(travel_m), lead.speed_mps, lead.sample_ns)
+
+
 class LaunchProfile:
   def __init__(self, reaction: LaunchReaction):
     self.reaction = reaction
@@ -203,7 +360,22 @@ class LaunchProfile:
     self.lead_go_departure = LeadDeparture(LEAD_GO_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS)
     # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '2. A'): the alert's own evidence (slower, wider, further, over a renumbered lead)
     self.lead_go_alert_departure = LeadDeparture(LEAD_GO_DEPARTURE_M, LEAD_GO_ALERT_DEPARTURE_MPS, follow_farther=True)
+    # KOVA kova_leadgob_1223 (janpoo 12/23 13:34:06 '1. B 2. A'): following's evidence on the alert's thresholds, the same number only
+    # (no follow_farther: a new number starts it over). KOVA: 따라 출발은 알림 문턱을 같은 번호 앞차로만(번호가 바뀌면 처음부터).
+    # KOVA kova_leadscc_1223 (janpoo 12/23 14:52:24 'B'): but the SCC point becoming a radar number at most 0.5 m nearer goes on
+    # (SameLeadDeparture). KOVA: SCC 고정 번호 → 0.5 m 넘게 가깝지 않은 레이더 번호만 같은 앞차로 이어 봄.
+    # KOVA kova_jamfix_1223 A (the parent 12/23 21:28, the module text): the same number's evidence keeps LEAD_GO_DEPARTURE_M (3 m) - the
+    # 1.5 m is the former evidence's alone (below). KOVA: 같은 번호 증거(알림 문턱)는 3 m 그대로, 1.5 m 는 아래 옛 증거만.
+    self.lead_go_same_departure = SameLeadDeparture(LEAD_GO_DEPARTURE_M, LEAD_GO_ALERT_DEPARTURE_MPS)
+    # KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '1. B' (가)): following's former evidence at LEAD_GO_FOLLOW_DEPARTURE_M (1.5 m); the
+    # alert only keeps lead_go_departure (3 m). KOVA: 따라 출발의 옛 증거는 1.5 m(알림만은 위 3 m 그대로)
+    # KOVA kova_boostgo_1224 (janpoo 12/24 10:42:33 '2. A'): and a lead that never stood, from where it was when we stood (rolling_baseline,
+    # this evidence only). KOVA: 구르는 앞차도 우리가 선 때 거리에서(이 증거만)
+    self.lead_go_follow_departure = LeadDeparture(LEAD_GO_FOLLOW_DEPARTURE_M, LEAD_GO_DEPARTURE_MPS, rolling_baseline=True)
     self.lead_go_alerted = self.lead_go_went = False
+    # KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'): the go cap, on only where LaunchRuntime turns it on (Hyundai / Kia
+    # CAN-FD with openpilot longitudinal). KOVA: 출발 묶음(+0.3) — LaunchRuntime 이 현대·기아 CAN-FD 에서만 켬, 끔이면 지금 그대로.
+    self.go_cap = False
     self.reset()
 
   def set_reaction(self, reaction: LaunchReaction) -> None:
@@ -233,6 +405,11 @@ class LaunchProfile:
     self.creep_armed = False
     self.creep_holding = False
     self.creep_stood = False
+    # KOVA kova_stopgo2_1223 ②: the go cap from the start (since: the stop went off, shadow: the target without the cap, last_stop:
+    # the stop given in the last frame). KOVA: 출발 묶음을 처음부터(언제 서라 꺼짐·묶음 없는 값·지난 장 서라).
+    self.go_cap_since: int | None = None
+    self.go_cap_shadow: float | None = None
+    self.go_cap_last_stop = False
 
   def _lead_go_end(self) -> None:
     """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
@@ -240,14 +417,20 @@ class LaunchProfile:
     self.lead_go_track: int | None = None
     self.lead_go_blend_since: int | None = None
     self.lead_go_blend_from: float | None = None
+    # KOVA kova_leadgo1s_1223: since when the model path has been at or under LEAD_GO_MODEL_SPEED while following (None: going).
+    # KOVA: 따라 출발 중 모델 10초 뒤 속도가 문턱 밑으로 언제부터(None = 넘음) — 끝·처음부터에서도 None.
+    self.lead_go_path_lost_since: int | None = None
 
   def _lead_go_reset(self) -> None:
     """kova_leadgo_1207: ended, the evidence forgotten; the once per stop marks stay (over a short brake press)."""
     self._lead_go_end()
     self.lead_go_alert = False
     self.lead_go_path_since: int | None = None
+    self.lead_go_alert_path_since: int | None = None  # KOVA kova_leadgob_1223 (C): 번호가 바뀐 앞차 알림만의 5 m/s 0.2초 시계
     self.lead_go_departure.reset()
     self.lead_go_alert_departure.reset()  # KOVA kova_drive10_1216
+    self.lead_go_same_departure.reset()  # KOVA kova_leadgob_1223 (13:34:06 '1. B')
+    self.lead_go_follow_departure.reset()  # KOVA kova_jamfix_1223 (가)
     self.lead_go_state = LeadGoState.none
     self.lead_go_model_used: bool | None = None  # None: the planner's own target; else from the candidates apart, the model lowest
 
@@ -336,7 +519,10 @@ class LaunchProfile:
       if self.stand_release_since is None:
         # the frame before stopped (or the confirm starts here): the launch without the wait would rise from its output
         self.stand_release_since, self.stand_release_from = now_ns, float(previous_accel)
-      if now_ns - self.stand_release_since < confirm:
+      # KOVA kova_jamfix_1223 (janpoo 12/23 20:17:07 '1. B' (나)): following the lead off waits LEAD_GO_STAND_RELEASE_CONFIRM_NS (0)
+      # KOVA: 따라 출발 중이면 확인 0(켜진 장에 놓음), 그 밖은 칸 값(0.5초) 그대로
+      wait = LEAD_GO_STAND_RELEASE_CONFIRM_NS if self.lead_go_following else confirm
+      if now_ns - self.stand_release_since < wait:
         return True, None
     # confirmed standing, or rolling (no confirm while not standing): let go, this frame rising from where the stop went off
     self.stand_released = True
@@ -401,22 +587,34 @@ class LaunchProfile:
     return False, base
 
   def _lead_go_inputs(self, lead: LeadObservation | None, inputs: LeadGoInputs, *, allowed: bool, standing: bool, v_ego: float,
-                      should_stop: bool, target_accel: float, previous_accel: float, now_ns: int) -> tuple[float, bool]:
-    """kova_leadgo_1207: the target and stop the launch state takes in this frame (the module text, following the lead off)."""
+                      should_stop: bool, target_accel: float, previous_accel: float, now_ns: int,
+                      creep_travel_m: float | None = None) -> tuple[float, bool]:
+    """kova_leadgo_1207: the target and stop the launch state takes in this frame (the module text, following the lead off).
+    KOVA kova_jamfix_1223 ②: creep_travel_m (not None) - a stop crept closer in (stand_creep.py), our travel since we stood: the same
+    stop for the evidences (observed from where we stood) and its once marks. KOVA: 다가간 정차는 같은 정차(선 자리에서 잠)."""
     self.lead_go_model_used = None
-    if v_ego >= MOVED_SPEED:  # the stop is over: the next one alerts and follows again
+    crept = creep_travel_m is not None  # KOVA kova_jamfix_1223 ②
+    if v_ego >= MOVED_SPEED and not crept:  # the stop is over: the next one alerts and follows again
       self.lead_go_alerted = self.lead_go_went = self.lead_go_alert = False
     if not allowed:
       self._lead_go_reset()
       return target_accel, should_stop
-    if standing and (self.phase == LaunchPhase.idle or (self.phase in (LaunchPhase.ramp, LaunchPhase.turn) and self.moved)):
+    if standing and not crept and (self.phase == LaunchPhase.idle or (self.phase in (LaunchPhase.ramp, LaunchPhase.turn) and self.moved)):
       # standing anew (constrain stops the state below): what came before does not count
       self._lead_go_end()
       self.lead_go_departure.reset()
       self.lead_go_alert_departure.reset()  # KOVA kova_drive10_1216
-    if standing:
-      self.lead_go_departure.observe(lead, standing)
-      self.lead_go_alert_departure.observe(inputs.alert_lead, standing)  # KOVA kova_drive10_1216: 알림만의 관찰
+      self.lead_go_same_departure.reset()  # KOVA kova_leadgob_1223 (13:34:06 '1. B')
+      self.lead_go_follow_departure.reset()  # KOVA kova_jamfix_1223 (가)
+    # KOVA kova_jamfix_1223 ②: a crept stop observes the leads from where we stood (their distance + our travel). KOVA: 선 자리에서 잠
+    observing = standing or crept
+    obs_lead = _moved_back(lead, creep_travel_m) if crept else lead
+    obs_alert = _moved_back(inputs.alert_lead, creep_travel_m) if crept else inputs.alert_lead
+    if observing:
+      self.lead_go_departure.observe(obs_lead, True)
+      self.lead_go_follow_departure.observe(obs_lead, True)  # KOVA kova_jamfix_1223 (가): 따라 출발 1.5 m
+      self.lead_go_alert_departure.observe(obs_alert, True)  # KOVA kova_drive10_1216: 알림만의 관찰
+      self.lead_go_same_departure.observe(obs_alert, True)  # KOVA kova_leadgob_1223 (13:34:06 '1. B'): 같은 번호만
     end_speed = inputs.model_end_speed
     path_goes_now = isfinite(end_speed) and end_speed > LEAD_GO_MODEL_SPEED
     if not path_goes_now:
@@ -424,16 +622,52 @@ class LaunchProfile:
     elif self.lead_go_path_since is None:
       self.lead_go_path_since = now_ns
     path_goes = path_goes_now and now_ns - self.lead_go_path_since >= LEAD_GO_MODEL_NS
-    if ((self.lead_go_following or self.lead_go_blend_since is not None) and
-        (not path_goes_now or (lead is not None and lead.track_id != self.lead_go_track))):
-      self._lead_go_end()  # (3) the model path stops again or another car came in: the model as it is, at once
+    # KOVA kova_leadgob_1223 (C): the base's path going (LEAD_GO_ALERT_MODEL_SPEED for LEAD_GO_MODEL_NS, its own clock as the base's) for
+    # the alert only of a lead the follow evidences cannot count. KOVA: 번호가 바뀐 앞차 알림만의 '길 감' — 바탕 식 그대로(5 m/s 0.2초).
+    alert_path_now = isfinite(end_speed) and end_speed > LEAD_GO_ALERT_MODEL_SPEED
+    if not alert_path_now:
+      self.lead_go_alert_path_since = None
+    elif self.lead_go_alert_path_since is None:
+      self.lead_go_alert_path_since = now_ns
+    alert_path_goes = alert_path_now and now_ns - self.lead_go_alert_path_since >= LEAD_GO_MODEL_NS
+    # KOVA kova_leadgob_1223 (janpoo 12/23 10:42:39 '2.B'): another car = a new number of the lead seen as far and wide as the alert's
+    # (without it, the observed lead as before). KOVA: 다른 차 = 넓힌 관찰(30 m·옆 1.8 m) 안 앞차 번호(없으면 옛 관찰).
+    seen = inputs.alert_lead if inputs.alert_lead is not None else lead
+    if self.lead_go_following or self.lead_go_blend_since is not None:
+      if seen is not None and seen.track_id != self.lead_go_track:
+        self._lead_go_end()  # (3) another car came in: the model as it is, at once
+      elif path_goes_now:
+        self.lead_go_path_lost_since = None
+      else:
+        # KOVA kova_leadgo1s_1223 (janpoo 12/23 09:26:26 '1.B'): (3) the model path stopped again for LEAD_GO_PATH_LOST_NS: the model as
+        # it is in that frame; a shorter dip goes on following. KOVA: 문턱 밑이 1.0초 이어진 장에서 끝, 그보다 짧으면 이어 감.
+        if self.lead_go_path_lost_since is None:
+          self.lead_go_path_lost_since = now_ns
+        if now_ns - self.lead_go_path_lost_since >= LEAD_GO_PATH_LOST_NS:
+          self._lead_go_end()
     if not self.lead_go_following and self.lead_go_blend_since is None and standing and inputs.model_should_stop:
-      if path_goes and not self.lead_go_went and self.lead_go_departure.confirmed:
+      # KOVA kova_leadgob_1223 (janpoo 12/23 10:42:39 '2.B' · 13:34:06 '1. B 2. A'): following starts on the former evidence or the
+      # alert's thresholds for the same number (a new number: from the start, the SCC point's: SameLeadDeparture), the lead it follows is
+      # the one that evidence saw; the
+      # alert only takes the former or the alert's own (over a renumbered lead) as before. KOVA: 따라 출발 = 옛 증거 또는 같은 번호
+      # 알림 문턱 증거, 알림만 = 옛 증거 또는 알림 증거(더 먼 새 번호 이어 봄) 그대로.
+      departed = self.lead_go_departure.confirmed or self.lead_go_alert_departure.confirmed
+      # KOVA kova_jamfix_1223 (가): following's former evidence at 1.5 m, the same number's at 3 m (A), the alert only above at 3 m.
+      # KOVA: 따라 출발은 옛 증거 1.5 m · 같은 번호 증거 3 m(A)
+      follows = self.lead_go_follow_departure.confirmed or self.lead_go_same_departure.confirmed
+      # KOVA kova_leadgob_1223 (C): while a follow evidence counts the lead (its stand as the baseline, on its number) the alert only waits
+      # on the 3 m/s path as following does - no alert before the following of that lead, no second sound; a lead neither can count in
+      # this stop (renumbered as it left: the alert's evidence alone saw it go) has the base's 5 m/s path, the alert as before '2.B'.
+      # KOVA: 따라 출발 증거가 그 앞차를 세는 동안 알림만은 3 m/s(겹 소리 0), 번호가 바뀌어 셀 수 없는 앞차의 알림만은 바탕 5 m/s.
+      counted = self.lead_go_departure.baseline_distance is not None or self.lead_go_same_departure.baseline_distance is not None
+      path_stays = not path_goes if counted else not alert_path_goes
+      if path_goes and not self.lead_go_went and follows:
+        evidence = self.lead_go_same_departure if self.lead_go_same_departure.confirmed else self.lead_go_follow_departure
         self.lead_go_following, self.lead_go_went, self.lead_go_alert = True, True, False
-        self.lead_go_track = self.lead_go_departure.track.track_id
+        self.lead_go_track = evidence.track.track_id
       # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '2. A'): the alert only also from its own evidence (never a departure)
-      # KOVA: 알림만은 옛 증거 또는 알림 증거(0.5 m/s·옆 1.8 m·30 m·이어 봄)로 — 따라 출발은 위 옛 증거만
-      elif not path_goes and not self.lead_go_alerted and (self.lead_go_departure.confirmed or self.lead_go_alert_departure.confirmed):
+      # KOVA: 알림만은 옛 증거 또는 알림 증거(0.5 m/s·옆 1.8 m·30 m·이어 봄)로 — 12/23 '1. B' 부터 따라 출발은 같은 번호 증거
+      elif path_stays and not self.lead_go_alerted and departed:
         self.lead_go_alerted = self.lead_go_alert = True
     if self.lead_go_following and v_ego >= LEAD_GO_END_SPEED:
       # (2) the model candidate comes back over LEAD_GO_BLEND_NS from what we gave in the frame before
@@ -457,15 +691,76 @@ class LaunchProfile:
 
   def constrain(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, v_ego: float, should_stop: bool,
                 target_accel: float, previous_accel: float, now_ns: int, dt: float,
-                lat_accel: float = 0.0, curvature: float = 0.0, lead_go: LeadGoInputs | None = None) -> tuple[float, bool]:
-    """The launch state on the planner's target and stop; with `lead_go` also following the lead off (kova_leadgo_1207)."""
+                lat_accel: float = 0.0, curvature: float = 0.0, lead_go: LeadGoInputs | None = None,
+                pitch: float = float('nan'), rolling_backward: bool = False, creep_travel_m: float | None = None) -> tuple[float, bool]:
+    """The launch state on the planner's target and stop; with `lead_go` also following the lead off (kova_leadgo_1207).
+    KOVA kova_stopgo2_1223 ②: with go_cap the go cap on top (_go_cap; pitch: the calibrated pitch in degrees, rolling_backward:
+    carState.kovaRollingBackward - the standstill hold's). KOVA: 출발 묶음 켬이면 그 위에(경사·뒤로 굴러감은 밀림 방지 것).
+    KOVA kova_jamfix_1223 ②: creep_travel_m - a stop crept closer in (the module text); None: as before."""
+    kwargs = {"allowed": allowed, "standing": standing, "v_ego": v_ego, "should_stop": should_stop, "target_accel": target_accel,
+              "now_ns": now_ns, "dt": dt, "lat_accel": lat_accel, "curvature": curvature, "lead_go": lead_go}
+    if creep_travel_m is not None:  # KOVA kova_jamfix_1223 ② (None: the same call as before)
+      kwargs["creep_travel_m"] = creep_travel_m
+    if not self.go_cap:
+      return self._constrain_launch(lead, previous_accel=previous_accel, **kwargs)
+    return self._go_cap(lead, previous_accel, pitch, rolling_backward, kwargs)
+
+  def _go_cap_end(self) -> None:
+    self.go_cap_since = self.go_cap_shadow = None
+
+  def _go_cap(self, lead: LeadObservation | None, previous_accel: float, pitch: float, rolling_backward: bool,
+              kwargs: dict) -> tuple[float, bool]:
+    """KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'; the module text): in the frame the stop goes off with the wheels not
+    rolling (at most GO_CAP_ROLL_SPEED), no uphill and no rolling back, the target is at most GO_CAP_ACCEL while the launch goes on
+    behind it from the value without the cap (shadow). Faster than GO_CAP_ROLL_SPEED: from the value sent at the personality's
+    rise (level 1 at its stand_release_jerk). GO_CAP_NS, rolling back or an uphill: at once the value without the cap. The stop on
+    again or a reset: over. KOVA: 구르기 전 +0.3 안(감속 그대로)·묶음 없는 값은 뒤에서 셈 · 구르면 보낸 값에서 성향 오름 ·
+    1.5초·뒤로 밀림·오르막이면 그 장에 묶음 없는 값 · 서라 다시 참·reset 이면 끝."""
+    v_ego, now_ns = kwargs["v_ego"], kwargs["now_ns"]
+    back, up = rolling_back(rolling_backward, v_ego), uphill(pitch)
+    if self.go_cap_since is not None:
+      if back or up or now_ns - self.go_cap_since >= GO_CAP_NS:
+        # at once the value without the cap. KOVA: 곧바로 묶음 없는 값
+        out, stop = self._constrain_launch(lead, previous_accel=self.go_cap_shadow, **kwargs)
+        self._go_cap_end()
+        self.go_cap_last_stop = stop and kwargs["allowed"]
+        return out, stop
+      if v_ego > GO_CAP_ROLL_SPEED:
+        # the wheels roll: from the value sent at the personality's rise (level 1: as after a held stop). KOVA: 보낸 값에서 성향 오름
+        self._go_cap_end()
+        if self.reaction.stand_release_jerk is not None:
+          self.stand_catch_up = True
+        out, stop = self._constrain_launch(lead, previous_accel=previous_accel, **kwargs)
+        self.go_cap_last_stop = stop and kwargs["allowed"]
+        return out, stop
+      out, stop = self._constrain_launch(lead, previous_accel=self.go_cap_shadow, **kwargs)
+      if stop or not kwargs["allowed"]:
+        self._go_cap_end()  # the stop on again or a reset: the launch is over. KOVA: 서라 다시 참·reset 이면 끝
+        self.go_cap_last_stop = stop and kwargs["allowed"]
+        return out, stop
+      self.go_cap_shadow = float(out)
+      self.go_cap_last_stop = False
+      return min(out, GO_CAP_ACCEL), stop
+    out, stop = self._constrain_launch(lead, previous_accel=previous_accel, **kwargs)
+    if self.go_cap_last_stop and not stop and kwargs["allowed"] and v_ego <= GO_CAP_ROLL_SPEED and not back and not up:
+      self.go_cap_since, self.go_cap_shadow = now_ns, float(out)
+      out = min(out, GO_CAP_ACCEL)
+    self.go_cap_last_stop = stop and kwargs["allowed"]
+    return out, stop
+
+  def _constrain_launch(self, lead: LeadObservation | None, *, allowed: bool, standing: bool, v_ego: float, should_stop: bool,
+                        target_accel: float, previous_accel: float, now_ns: int, dt: float,
+                        lat_accel: float = 0.0, curvature: float = 0.0, lead_go: LeadGoInputs | None = None,
+                        creep_travel_m: float | None = None) -> tuple[float, bool]:
+    """The constrain of before kova_stopgo2_1223 (the launch state, with `lead_go` following the lead off)."""
     if lead_go is None:
       return self._constrain(lead, allowed=allowed, standing=standing, v_ego=v_ego, should_stop=should_stop,
                              target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
                              lat_accel=lat_accel, curvature=curvature)
     target_accel, should_stop = self._lead_go_inputs(lead, lead_go, allowed=allowed, standing=standing, v_ego=v_ego,
                                                      should_stop=should_stop, target_accel=target_accel,
-                                                     previous_accel=previous_accel, now_ns=now_ns)
+                                                     previous_accel=previous_accel, now_ns=now_ns,
+                                                     creep_travel_m=creep_travel_m)  # KOVA kova_jamfix_1223 ②
     out, stop = self._constrain(lead, allowed=allowed, standing=standing, v_ego=v_ego, should_stop=should_stop,
                                 target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
                                 lat_accel=lat_accel, curvature=curvature)

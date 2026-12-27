@@ -56,7 +56,7 @@ def test_wifi_socket_uses_exact_address_when_interface_option_requires_privilege
     assert sock.closed
 
 
-def test_lan_https_and_websocket_require_credentials(tmp_path, monkeypatch):
+def test_lan_https_and_websocket_allow_network_reads_reject_bad_credentials(tmp_path, monkeypatch):
   token = "ab" * 32
   digest = tmp_path / "token.sha256"
   key = tmp_path / "server.key"
@@ -103,7 +103,7 @@ def test_lan_https_and_websocket_require_credentials(tmp_path, monkeypatch):
         with pytest.raises(ClientConnectorCertificateError):
           await client.get(f"{origin}/v1/health")
         async with client.get(f"{origin}/v1/health", ssl=client_ssl) as response:
-          assert response.status == 401
+          assert response.status == 200
         async with client.get(f"{origin}/v1/health", ssl=client_ssl, headers={"Authorization": "Bearer " + "00" * 32}) as response:
           assert response.status == 401
         async with client.get(f"{origin}/v1/health", ssl=client_ssl, headers=headers) as response:

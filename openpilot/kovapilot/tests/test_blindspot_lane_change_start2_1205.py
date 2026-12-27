@@ -613,8 +613,17 @@ def test_scene_74_slows_for_the_side_front_car_as_before(bsm, rear, nav_link):
   r = SpeedScene(V74, V74, bsm=bsm, rear=rear, **kw).run()
   ref = SpeedScene(V74, V74, bsm=(0.0, 0.0), **kw).run()
   same_speed(r, ref)
-  assert np.nanmin(r["cap"]) == pytest.approx(FRONT74[1] - 3.0, abs=0.05)  # about 62 km/h
-  assert -1.0 - 1e-6 <= r["a"].min() < -0.5  # slows, at most ACCEL_MIN (-1.0 m/s^2; the record: -1.0)
+  # kova_lcgapab_1223 (janpoo 2026-12-23 16:40 '안1'): the limit aims at the allowed gap + 3 m, max(10 m, 0.7 s x the own speed) + 3 m
+  # KOVA: kova_lcgapab_1223(장푸님 12/23 16:40 '안1') 늦춤 상한 최저 옛 옆 앞차 -3 m/s(시속 61.7) → 새 허용 거리 + 3 m 목표(시속 71.5)
+  x = DT_MDL * (np.cumsum(r["v"]) - r["v"][0])  # where the car is at each frame (SpeedScene moves it after the frame)
+  gap = FRONT74[0] + FRONT74[1] * r["t"] - x
+  fit = FRONT74[1] + np.clip((gap - (np.maximum(10.0, 0.7 * r["v"]) + 3.0)) / 4.0, -3.0, 3.0)
+  seen = np.isfinite(r["cap"])
+  assert np.nanmin(r["cap"]) == pytest.approx(fit[seen].min(), abs=0.05) and np.nanmin(r["cap"]) < FRONT74[1]  # about 71.5 km/h
+  # kova_lcgapab_1223: the own 68 km/h is under that limit: no slowing (was -1.0 to -0.5 m/s^2), never under the allowed gap
+  # KOVA: kova_lcgapab_1223 내 시속 68 이 새 상한 밑이라 안 늦춤(옛 -1.0~-0.5 m/s²), 간격은 허용 거리(시속 68 에서 13.2 m) 밑 0
+  assert np.all(r["cap"][seen] > r["v"][seen]) and r["a"].min() >= -0.05
+  assert np.all(gap >= np.maximum(10.0, 0.7 * r["v"]))
 
 
 def test_the_longer_wait_keeps_the_same_upper_limit():
@@ -626,7 +635,13 @@ def test_the_longer_wait_keeps_the_same_upper_limit():
   same_speed(r, ref)
   longer = (r["t"] >= 1.0 + 2.0) & (r["t"] < 1.0 + 3.0)
   assert np.isfinite(r["cap"][longer]).all()
-  assert r["a"][longer].min() < -0.3
+  # kova_lcgapab_1223 (janpoo 2026-12-23 16:40 '안1'): the new target is 19 m, so here the limit is the side front speed + 3 m/s
+  # KOVA: kova_lcgapab_1223(장푸님 12/23 16:40 '안1') 옛 '가속 최저 < -0.3' → 새 '상한 = 옆 앞차 + 3 m/s < 내 속도, 구간 내내 늦춤'
+  d0, v_other = kw["front"]
+  gap = d0 + v_other * r["t"] - DT_MDL * (np.cumsum(r["v"]) - r["v"][0])
+  fit = v_other + np.clip((gap - (np.maximum(10.0, 0.7 * r["v"]) + 3.0)) / 4.0, -3.0, 3.0)
+  np.testing.assert_allclose(r["cap"][longer], fit[longer], rtol=0, atol=1e-3)
+  assert np.all(r["cap"][longer] < r["v"][longer]) and np.all(r["a"][longer] < 0.0)
 
 
 @pytest.mark.parametrize("bsm,rear", [((0.0, 1.0), None), ((0.0, 0.0), 19.9), ((0.0, 1.0), 19.9)])

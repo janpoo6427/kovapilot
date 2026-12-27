@@ -133,7 +133,7 @@ def test_a_lead_beyond_30_m_does_not_alert():
 @pytest.mark.parametrize("scene", ["slow", "aside", "renumbered"])
 def test_following_the_lead_off_keeps_the_former_evidence(scene):
   # the model path goes (scene_model): only the former evidence starts following; these leads never had it, so no departure
-  lead = {"slow": steady_lead(0.8), "aside": lambda t: {**base.scene_lead(t), "y": 1.3}, "renumbered": renumbered}[scene]
+  lead = {"slow": steady_lead(0.4), "aside": lambda t: {**base.scene_lead(t), "y": 1.85}, "renumbered": renumbered}[scene]
   rows = base.drive(lead=lead)
   assert LeadGoState.following not in states(rows)
   assert motion(rows) == motion(base.drive(lead=lead, old_call=True))
@@ -143,7 +143,7 @@ def test_following_the_lead_off_keeps_the_former_evidence(scene):
 @pytest.mark.parametrize("level", base.LEVELS)
 def test_following_the_scene_lead_is_as_before(level):
   rows = base.drive(level)
-  k = base.first_confirmed_frame()
+  k = base.first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: the former evidence's 1.5 m (1.0 m/s from 1.80 m), 1.1 s sooner
   assert base.first(rows, lambda r: r["lg"] == LeadGoState.following) == k
   assert all(r["lg"] == LeadGoState.none for r in rows[:k])
 

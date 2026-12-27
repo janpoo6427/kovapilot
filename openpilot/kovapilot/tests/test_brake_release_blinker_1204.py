@@ -125,6 +125,12 @@ def _runtime_after_brake(monkeypatch, tmp_path, kph):
   return runtime
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("kph", MOVING)
 def test_runtime_brake_release_moving_engages_with_the_turn_signal_on(monkeypatch, tmp_path, kph, side):
@@ -133,7 +139,8 @@ def test_runtime_brake_release_moving_engages_with_the_turn_signal_on(monkeypatc
   runtime.cs.brakePressed = True
   assert not runtime.step()
   runtime.cs.brakePressed = False
-  assert runtime.step()
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step() == (kph != 15 or SLOW_NO_LEAD_STARTS)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -531,7 +538,8 @@ def test_first_start_with_the_turn_signal_on_as_before(monkeypatch, tmp_path, sp
     setattr(runtime.cs, f"{side}Blinker", blinker)
     runtime.cs.gasPressed = True
     results.append(runtime.step(GAS))
-  assert results == [True, True]
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert results == [speed != 3.0 or SLOW_NO_LEAD_STARTS] * 2
 
 
 def test_set_resume_engagement_after_a_blocked_brake_release_is_as_before():

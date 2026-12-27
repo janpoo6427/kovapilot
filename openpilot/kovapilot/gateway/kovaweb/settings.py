@@ -13,24 +13,31 @@ KOVA: 즉시/재부팅 후 · 지금값·예약값·취소·revision · 주행 �
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from aiohttp import web
 
 from openpilot.kovapilot.config.kova_params import (KovaParamsApplyPolicyError, KovaParamsReadOnlyError, KovaParamsRevisionConflict,
                                                    KovaParamsValidationError, KovaParamsWriteFailed, stored_in_kova_params)
 from openpilot.kovapilot.gateway.auto_update import KEY as AUTO_UPDATE_KEY
-from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json
+from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json, session_secret
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_KEY, PARAM as NATIVE_PARAM
+from openpilot.kovapilot.config.setting_conditions import UNSUPPORTED
+from openpilot.kovapilot.gateway.setting_dependencies import add_judgement
 
 FIELDS = ("key", "groupId", "bundleId", "order", "type", "control", "title", "description", "options", "optionTitles", "minimum",
           "maximum", "step", "unit", "access", "risk", "availability", "applyPolicy", "dependencies")
 
 
 class WebSettings:
-  def __init__(self, store, *, native=None, auto_update=None):
+  def __init__(self, store, *, native=None, auto_update=None, conditions: Callable[[], dict[str, str]] | None = None):
     self.store = store
     self.native = native
     self.auto_update = auto_update
+    # KOVA kova_latdelay_1219 (janpoo 12/19 09:14:24 '㉠.B', 09:20:13 '차량이 지원하지 않는 설정은 코바웹의 설정에서 보이지 않게'):
+    # the condition states of this start, the KovaLink source (gateway __main__: native_longitudinal.vehicle_dependency_conditions);
+    # None (a test without a car): every setting listed as before. KOVA kova_latdelay_1219: 링크와 같은 조건 출처, 없으면 지금처럼 다 보임.
+    self.conditions = conditions
 
   def document(self) -> dict:
     catalog = self.store.catalog()
@@ -60,10 +67,63 @@ class WebSettings:
         continue
       item["reserved"] = state["pending"].get(key)
       items.append(item)
+    # KOVA kova_latdelay_1219 (㉠ B): what this car cannot take is not listed - a setting the KovaLink judgement calls unsupported
+    # and a value of it unsupported here (kept while it is the current or the reserved value); hidden by another setting ('conditionHidden')
+    # and not known yet ('unknown', no CarParams this start, janpoo 12/04 A) stay listed as before.
+    # KOVA kova_latdelay_1219: 링크 판단에서 '지원 안 함'인 설정·값은 목록에서 뺌(지금 값·예약 값이면 그 값은 남김), 다른 설정에 걸림·아직 모름은 그대로.
+    items = self._supported(items, catalog)
     # KOVA kova_kovaweb_1216_fix1 (고침 4): a boot apply of reserved values that did not finish (None: none; 'mixed': a stock key
     # holds its new value beside the old KovaParams until the next boot)
     return {"revision": state["revision"], "groups": catalog["groups"], "settings": items,
             "reservedApply": self.store.apply_problem()}
+
+  def _judged(self, items, catalog) -> dict[str, dict]:
+    """KOVA kova_latdelay_1219: the KovaLink judgement of these settings (setting_dependencies.add_judgement, the same function and
+    condition states) by key: visibility and hiddenOptions. {} without a condition source."""
+    if self.conditions is None:
+      return {}
+    by_key = {setting["key"]: setting for setting in catalog["settings"]}
+    rows = [{**by_key[item["key"]], "value": item["current"], "availability": item.get("availability", "available")} for item in items]
+    add_judgement(rows, self.conditions(), catalog.get("conditions"))
+    return {row["key"]: row for row in rows}
+
+  @staticmethod
+  def _hidden_values(row, item) -> list:
+    """KOVA kova_latdelay_1219: the values of a setting this car cannot take, except the current and the reserved value."""
+    keep = (item.get("current"), item.get("reserved"))
+    return [option["value"] for option in row.get("hiddenOptions", ())
+            if option["visibility"] == UNSUPPORTED and option["value"] not in keep]
+
+  def _supported(self, items, catalog) -> list:
+    judged = self._judged(items, catalog)
+    if not judged:
+      return items
+    listed = []
+    for item in items:
+      row = judged[item["key"]]
+      if row["visibility"] == UNSUPPORTED:
+        continue
+      hidden = self._hidden_values(row, item)
+      if hidden and "options" in item:
+        item["options"] = [option for option in item["options"] if option not in hidden]
+        if "optionTitles" in item:
+          item["optionTitles"] = {value: title for value, title in item["optionTitles"].items()
+                                 if not any(str(option) == value for option in hidden)}
+      listed.append(item)
+    return listed
+
+  def _refuse_unsupported(self, key, value) -> None:
+    """KOVA kova_latdelay_1219 (㉠ B): a setting or value not listed for this car is not saved (the refusals as before: read-only 403,
+    a value not offered 400). KOVA kova_latdelay_1219: 목록에 없는 설정·값은 저장 거절(지금 있는 거절 꼴 그대로)."""
+    if self.conditions is None:
+      return
+    document = self.document()
+    item = next((item for item in document["settings"] if item["key"] == key), None)
+    if item is None:
+      raise KovaParamsReadOnlyError(f"{key} is not supported on this car")
+    if "options" in item and type(value) in (int, float) and value not in item["options"] and \
+       any(type(option) is type(value) and option == value for option in self._setting(key).get("options", ())):
+      raise KovaParamsValidationError(f"{key}: {value} is not supported on this car")
 
   def _setting(self, key):
     for setting in self.store.catalog()["settings"]:
@@ -74,6 +134,7 @@ class WebSettings:
   def save(self, key, value, expected_revision) -> str:
     """'immediate' or 'reboot': how the value was saved."""
     setting = self._setting(key)
+    self._refuse_unsupported(key, value)  # KOVA kova_latdelay_1219 (㉠ B)
     if key == NATIVE_KEY:
       if self.native is None or not self.native.capability()[0]:
         raise KovaParamsReadOnlyError("openpilot longitudinal control is unsupported here")
@@ -120,8 +181,8 @@ def _request(body, *fields):
   return body
 
 
-def settings_part(store, *, native=None, auto_update=None):
-  settings = WebSettings(store, native=native, auto_update=auto_update)
+def settings_part(store, *, native=None, auto_update=None, conditions=None):
+  settings = WebSettings(store, native=native, auto_update=auto_update, conditions=conditions)  # KOVA kova_latdelay_1219: conditions
 
   async def run(call):
     try:
@@ -141,6 +202,9 @@ def settings_part(store, *, native=None, auto_update=None):
 
   async def get_settings(request: web.Request) -> web.Response:
     result = await run(settings.document)
+    if not isinstance(result, web.Response) and session_secret(request) is None:
+      for item in result["settings"]:
+        item["access"] = "readOnly"
     return result if isinstance(result, web.Response) else answer(result)
 
   async def save(request: web.Request) -> web.Response:

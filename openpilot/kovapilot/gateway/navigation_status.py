@@ -235,8 +235,45 @@ class AutoLaneChangeSetting:
     return self.value
 
 
+# KOVA kova_gwlight2_1222 (janpoo6427 12/22 20:56:01 '데이터의 판단에 문제가 되지 않는 선에서 더 줄일 수는 없나?'): the saved mode is
+# still read once a second (AutoLaneChangeSetting), but a value is worked out again only when what it is worked out from changed -
+# the stored KovaParams as stored (the text KovaParamsStore.stamp compares) and the catalog files' stamp (the one
+# load_bundled_catalog keeps its checked copy by): a store copied the checked catalog and checked the stored values every second
+# (2.3 ms on the worker). An error is worked out again every time, a new one at every read as before (raising one kept exception
+# again chains a traceback entry onto it at every raise, its frames and their locals kept alive). Without a catalog stamp it is
+# worked out every time, as before.
+# KOVA: 저장값(저장된 그대로)·카탈로그 도장이 그대로면 지난 값 — 매초 카탈로그 복사·검사를 하지 않음. 오류는 늘 다시 셈(같은 예외 객체를
+# 다시 던지면 traceback 이 쌓여서).
+_SETTING_MEMO: list = [None, None]  # [(catalog stamp, stored text), the value worked out] - a value only, never an error
+
+
+class _StoredOnce:
+  """The backend with the KovaParams read just now (one read for the memo key and the store alike)."""
+
+  def __init__(self, backend, stored):
+    self._backend, self._stored = backend, stored
+
+  def get(self, key):
+    from openpilot.kovapilot.config.kova_params import KOVA_PARAMS_KEY
+    return self._stored if key == KOVA_PARAMS_KEY else self._backend.get(key)
+
+  def __getattr__(self, name):
+    return getattr(self._backend, name)
+
+
 def _read_setting() -> int | None:
+  import json
   from openpilot.common.params import Params
-  from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-  value = KovaParamsStore(ParamsKovaParamsBackend(Params())).values().get(SETTING_KEY)
-  return value if type(value) is int and value in MODES else None
+  from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, KovaParamsStore, ParamsKovaParamsBackend,
+                                                      _catalog_files_stamp)
+  backend = ParamsKovaParamsBackend(Params())
+  stored = backend.get(KOVA_PARAMS_KEY)
+  catalog = _catalog_files_stamp()
+  key = (catalog, json.dumps(stored, sort_keys=True, default=repr))
+  if catalog is not None and _SETTING_MEMO[0] == key:
+    return _SETTING_MEMO[1]
+  _SETTING_MEMO[:] = [None, None]
+  value = KovaParamsStore(_StoredOnce(backend, stored)).values().get(SETTING_KEY)  # an error goes up as raised, not kept
+  value = value if type(value) is int and value in MODES else None
+  _SETTING_MEMO[:] = [key, value]
+  return value

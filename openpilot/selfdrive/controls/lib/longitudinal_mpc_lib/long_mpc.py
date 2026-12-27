@@ -226,6 +226,11 @@ def gen_long_ocp():
 class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
+    # KOVA kova_gap70_1222: following time scale the planner sets each frame (kovapilot/longitudinal/gap_scale.py), 1.0 = stock
+    self.kova_gap_scale = 1.0
+    # KOVA kova_stopscale_1222: stop distance the planner sets each frame (gap_scale.stop_distance), STOP_DISTANCE = stock.
+    # KOVA: 그 장 멈춤 거리(테슬라·현대 6 m x 배율), 그 밖 6 m 그대로
+    self.kova_stop_distance = STOP_DISTANCE
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
@@ -329,6 +334,8 @@ class LongitudinalMpc:
       # smoothly fall back to the more pessimistic radar trajectory when radar requires hard braking
       x_obs_radar = radar_xv[0, 0] + get_stopped_equivalence_factor(radar_xv[0, 1], brake=max(-ACCEL_MIN, -a_lead))
       d_hi, d_lo = (STOP_DISTANCE + get_stopped_equivalence_factor(v_ego, brake=a) for a in LEAD_FALLBACK_RANGE)
+      if self.kova_stop_distance != STOP_DISTANCE:  # KOVA kova_stopscale_1222: the range with the frame's stop distance
+        d_hi, d_lo = d_hi - (STOP_DISTANCE - self.kova_stop_distance), d_lo - (STOP_DISTANCE - self.kova_stop_distance)  # KOVA: 그 장 멈춤 거리로
       w = np.interp(x_obs_radar, [d_lo, d_hi + 0.5], [1.0, 0.0])
 
       x_obs_fused_comfort = lead_xv[:, 0] + get_stopped_equivalence_factor(lead_xv[:, 1])
@@ -341,6 +348,7 @@ class LongitudinalMpc:
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
     t_follow = get_T_FOLLOW(personality)
+    t_follow *= self.kova_gap_scale  # KOVA kova_gap70_1222: 테슬라·현대 차간 배율·급정지 되돌림(gap_scale.py), 그 밖 1.0
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)
@@ -365,6 +373,17 @@ class LongitudinalMpc:
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
     self.params[:,5] = LEAD_DANGER_FACTOR
+    # KOVA kova_stopscale_1222 (janpoo 12/22 20:52:15 'B'): the frame's stop distance S (kova_stop_distance) in the MPC that has
+    # STOP_DISTANCE inside (gen_long_ocp): the obstacles move delta = STOP_DISTANCE - S further (the distance cost exactly as with S)
+    # and the danger factor f becomes f + (1 - f) * delta / D6 (the slack constraint exactly as with S at the previous solution's
+    # speed, D6 = the safe obstacle distance there). self.source and crash_cnt keep the obstacles and lead_xv_0 before the move;
+    # delta 0 runs nothing. KOVA: 멈춤 거리 S 를 빌드 안 6 m MPC 에 — 장애물을 6 - S 만큼 밀고 위험 배수를 맞춤(직전 해 속도), 0 이면 그대로.
+    kova_delta = STOP_DISTANCE - self.kova_stop_distance
+    if kova_delta != 0.0:
+      kova_v = np.maximum(self.x_sol[:,1], 0.0)
+      kova_d6 = kova_v**2 / (2 * COMFORT_BRAKE) + self.params[:,4] * kova_v + STOP_DISTANCE
+      self.params[:,2] += kova_delta
+      self.params[:,5] = self.params[:,5] + (1.0 - self.params[:,5]) * kova_delta / kova_d6
 
     self.run()
     if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and

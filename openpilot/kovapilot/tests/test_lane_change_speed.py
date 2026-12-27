@@ -166,7 +166,10 @@ def test_side_front_closing_fast_slows_at_once():
   assert base["front"][-1] < 0.0
   assert r["front"].min() > STOP_DISTANCE
   assert r["v"][-1] <= 85 * KPH + 0.2
-  assert r["front"][-1] > r["front"].min()
+  # kova_lcgapab_1223 (janpoo 2026-12-23 16:40 '안1'): it follows at the new target max(10 m, 0.7 s x the own speed) + 3 m (was: opens again)
+  # KOVA: kova_lcgapab_1223(장푸님 12/23 16:40 '안1') 옛 '끝 간격 > 가장 가까운 간격' → 새 '목표까지 다가가 따라감, 0.5 m 넘게 안 들어감'
+  aim = np.maximum(10.0, 0.7 * r["v"]) + 3.0
+  assert np.all(r["front"] >= aim - 0.5) and r["front"][-1] == pytest.approx(aim[-1], abs=0.5)
   assert jerk_ok(r["a"])
 
 
@@ -244,9 +247,18 @@ def test_side_rear_raise_always_checks_the_side_front():
   v = 80 * KPH
   scene = Scene(v, 110 * KPH, rear=(10.0, 95 * KPH), front=(30.0, v), duration=15.0)
   r = scene.run()
-  assert r["front"].min() >= 30.0 - 0.01  # never nearer than when the signal came on
-  assert r["v"].max() <= v + 1e-6
-  assert np.all(r["floor"][~np.isnan(r["floor"])] <= front_speed(30.0, v, T_FOLLOW) + lcs.REL_SPEED_MAX)
+  # kova_lcgapab_1223 (janpoo 2026-12-23 16:40 '안1'): raising, it may close in to the new target (was: never nearer than 30 m)
+  # KOVA: kova_lcgapab_1223(장푸님 12/23 16:40 '안1') 옛 '처음 30 m 보다 안 가까워짐' → 새 '허용 거리 밑 0·새 목표에서 0.5 m 넘게 안 들어감'
+  allowed = np.maximum(10.0, 0.7 * r["v"])
+  assert np.all(r["front"] >= allowed) and np.all(r["front"] >= allowed + 3.0 - 0.5)
+  # kova_lcgapab_1223: at most the side front speed + REL_SPEED_MAX (was: its 80 km/h) and the set speed
+  # KOVA: kova_lcgapab_1223 옛 '시속 80(옆 앞차) 안 넘음' → 새 '옆 앞차 + 3 m/s 안 넘음', 설정 속도 110 안 넘음
+  assert r["v"].max() <= v + lcs.REL_SPEED_MAX + 1e-6 and r["v"].max() <= 110 * KPH + 1e-6
+  # kova_lcgapab_1223: the raise at most the side front fit of the frame (was: the following time fit at 30 m + 3 m/s)
+  # KOVA: kova_lcgapab_1223 옛 높임 한도 '옛 식(차간) + 3 m/s' → 새 '그 장의 옆 앞차 값(허용 거리 + 3 m 목표)'
+  fit = v + np.clip((r["front"] - (allowed + 3.0)) / 4.0, -3.0, 3.0)
+  raised = ~np.isnan(r["floor"])
+  assert raised.any() and np.all(r["floor"][raised] <= fit[raised] + 1e-3)
 
 
 def test_both_fits_between():

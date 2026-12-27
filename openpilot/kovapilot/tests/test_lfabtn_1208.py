@@ -306,7 +306,11 @@ def _random_drive(rt, seed, frames=3000):
 
 
 @pytest.mark.parametrize("canfd", [True, False])
-def test_setting_on_is_the_old_runtime(canfd):
+def test_setting_on_is_the_old_runtime(canfd, monkeypatch):
+  # KOVA kova_steerfix_1223 (janpoo 12/23 10:00:03 '11. A'): compared with the 0.5 s SOFT hold and the turning on again off (both 0 = the
+  # old behavior); with them on the random drives differ only there (kova_steerfix_1223 RESULT 2절). KOVA: 비교할 때만 두 상수 0
+  monkeypatch.setattr(alr, "SOFT_FAULT_HOLD_NS", 0)
+  monkeypatch.setattr(alr, "FAULT_REARM_NS", 0)
   for seed in range(8):
     cp = _session(True, canfd)
     new, old = _random_drive(AlwaysLateralRuntime(cp), seed), _random_drive(OldRuntime(cp), seed)

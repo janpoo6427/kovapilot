@@ -70,9 +70,3 @@ class Clock:
     source = self.synced() if stamp["unixMs"] is not None else None
     return {"dateValid": stamp["unixMs"] is not None, "synced": stamp["unixSynced"], "syncSource": source if stamp["unixSynced"] else None,
             "bootId": stamp["bootId"], "monotonicMs": stamp["monotonicMs"], "unixMs": stamp["unixMs"]}
-
-
-def is_stamp(value) -> bool:
-  return (isinstance(value, dict) and set(value) == {"unixMs", "unixSynced", "monotonicMs", "bootId"}
-          and (value["unixMs"] is None or type(value["unixMs"]) is int) and type(value["unixSynced"]) is bool
-          and type(value["monotonicMs"]) is int and isinstance(value["bootId"], str))

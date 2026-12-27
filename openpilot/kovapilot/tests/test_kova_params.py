@@ -3,6 +3,7 @@ from copy import deepcopy
 import pytest
 
 from openpilot.kovapilot.config import cruise_sync_settings
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.kovapilot.config.kova_params import (
   AUTO_CRUISE_KEY,
   BRIGHTNESS_MODE_KEY,
@@ -94,7 +95,17 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key, default 0 (off)
     "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key, default 0 (off)
     "navigation.mobile_camera_slowdown": 0,  # kova_mobilecam_1215: new key, default 0 (off)
+    "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key, default 0 (off)
+    "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key, default 0 (Automatic)
+    "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key, default 255 (the stock limit)
+    "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key, default 100 (the stock feedback)
+    "engagement.auto_cruise_no_lead_speed": 25,  # KOVA kova_lowspeedlead_1220: new key, default 25
+    "steering.low_speed_curvature": 0,  # KOVA kova_lowspeedsteer_1222: new key, default 0 (off)
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): new key, default 0 (off). KOVA: 새 키(기본 끔)
+    "engagement.hill_rollback_hold": 0,
   }
+  # KOVA kova_testfix_1225: + the settings added after 297117652 at their defaults (the pin file). KOVA: 12/25 뒤 새 설정 = 기본값
+  values |= kova_pins.new_defaults()
   assert backend.value == {"schemaVersion": 1, "revision": 4, "values": values}
   assert all(type(value) is int for value in backend.value["values"].values())
   assert store.values() == values
@@ -161,7 +172,16 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key, default 0 (off)
       "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key, default 0 (off)
       "navigation.mobile_camera_slowdown": 0,  # kova_mobilecam_1215: new key, default 0 (off)
+      "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key, default 0 (off)
+      "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key, default 0 (Automatic)
+      "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key, default 255 (the stock limit)
+      "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key, default 100 (the stock feedback)
+      "engagement.auto_cruise_no_lead_speed": 25,  # KOVA kova_lowspeedlead_1220: new key, default 25
+      "steering.low_speed_curvature": 0,  # KOVA kova_lowspeedsteer_1222: new key, default 0 (off)
+      # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): new key, default 0 (off). KOVA: 새 키(기본 끔)
+      "engagement.hill_rollback_hold": 0,
       # kova_paramstree2_1208 (B): steering.stock_lfa_green (kova_lfagreen3_1208) retired (always on, no setting)
+      **kova_pins.new_defaults(),  # KOVA kova_testfix_1225: + the settings added after 297117652 (the pin file)
     },
   }
   assert backend.put_calls[0][2] is True
@@ -313,7 +333,16 @@ def test_janpoo_comma_settings_need_no_write():
               "labs.enabled",  # kova_paramstree2_1208 (B): steering.stock_lfa_green (kova_lfagreen3_1208) retired
               "engagement.lane_departure_haptic",  # kova_ldwvib_1209: new key (0)
               "steering.lane_change_one_touch_tap_off",  # kova_adrvhold2_1209: new key (0); KOVA kova_adrvonly2_1210 '가': - 0x1EA switch
-              "navigation.mobile_camera_slowdown"}  # KOVA kova_mobilecam_1215: new key (0)
+              "navigation.mobile_camera_slowdown",  # KOVA kova_mobilecam_1215: new key (0)
+              "labs.small_model_first",  # KOVA kova_smallfirst_1217: new key (0)
+              "steering.lateral_delay",  # KOVA kova_latdelay_1219: new key (0)
+              "steering.torque_limit",  # KOVA kova_latdelay_1219: new key (255)
+              "steering.low_speed_gain",  # KOVA kova_lowsteer_1219: new key (100)
+              "engagement.auto_cruise_no_lead_speed",  # KOVA kova_lowspeedlead_1220: new key (25)
+              "steering.low_speed_curvature",  # KOVA kova_lowspeedsteer_1222: new key (0)
+              # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): new key (0). KOVA: 새 키(0)
+              "engagement.hill_rollback_hold"}
+  new_keys |= set(kova_pins.new_settings())  # KOVA kova_testfix_1225: + the settings added after 297117652 (the pin file)
   # kova_paramstree2_1208: the stock MAIN/LFA sync and HDA road class retired too (always on): their saved values go in that write
   retired = {"navigation.road_speed_limit_profile", "steering.stock_hda_sync", "steering.stock_hda_road_override"}
   assert set(values) - retired | new_keys == {setting["key"] for setting in kova_params_settings(load_bundled_catalog())}
@@ -327,7 +356,16 @@ def test_janpoo_comma_settings_need_no_write():
                                     "labs.enabled": 0,
                                     "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key (0)
                                     "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key (0); KOVA kova_adrvonly2_1210 '가'
-                                    "navigation.mobile_camera_slowdown": 0}  # KOVA kova_mobilecam_1215: new key (0)
+                                    "navigation.mobile_camera_slowdown": 0,  # KOVA kova_mobilecam_1215: new key (0)
+                                    "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key (0)
+                                    "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key (0)
+                                    "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key (255)
+                                    "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key (100)
+                                    "engagement.auto_cruise_no_lead_speed": 25,  # KOVA kova_lowspeedlead_1220: new key (25)
+                                    "steering.low_speed_curvature": 0,  # KOVA kova_lowspeedsteer_1222: new key (0)
+                                    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): new key (0). KOVA: 새 키(0)
+                                    "engagement.hill_rollback_hold": 0,
+                                    **kova_pins.new_defaults()}  # KOVA kova_testfix_1225: + the pin file's new settings
   writes = len(backend.put_calls)
   KovaParamsStore(backend).initialize_storage()
   assert len(backend.put_calls) == writes

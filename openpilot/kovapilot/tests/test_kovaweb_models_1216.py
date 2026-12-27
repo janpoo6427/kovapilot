@@ -50,6 +50,8 @@ def test_models_from_the_page(tmp_path, monkeypatch):
         async with client.post("/api/models/delete", headers=headers, json={}) as r:
           assert r.status == 404
         async with client.get("/api/models", headers={"Origin": origin}) as r:
+          assert r.status == 200 and (await r.json())["authorized"] is False
+        async with client.post("/api/models/request", headers={"Origin": origin}, json={}) as r:
           assert r.status == 401
     finally:
       await runner.cleanup()

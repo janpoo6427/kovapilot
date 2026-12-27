@@ -184,13 +184,21 @@ class RoadLimitTarget:
     return target
 
   def target(self, sync: RoadLimitSync, *, now_ns: int, mode: int, limit_kph: float | None, is_metric: bool, engaged: bool,
-             driving: bool, buttons: bool, set_kph: float, speed_kph: float) -> float | None:
+             driving: bool, buttons: bool, set_kph: float, speed_kph: float, accel_kph: float | None = None) -> float | None:
     """One card step on the target path; set_kph is the car's set speed number (TACC). The comma target while engaged and under
-    that number, else None (the TACC number as before)."""
+    that number, else None (the TACC number as before).
+    KOVA kova_teslalimitaccel_1220 (janpoo 12/20 20:09:39 'A' = the Hyundai/Kia rule, 12/08 20:11:50, 12/11 08:28:36): accel_kph, the
+    accelerator sync's target of this step over the comma target (bridges/cruise_accelerator_sync.py tesla_limit_press_kph), raises the
+    comma target to it - at or over the TACC number it is gone (the wheel ticks take the TACC number there) - and that change is the
+    driver's: RoadLimitSync declines (not lowered again while that limit lasts, also after braking and engaging again; a different limit
+    held 3 s looks again), as on the set speed path. None (the default, every other caller): as before.
+    KOVA kova_teslalimitaccel_1220: 악셀 동기화로 밟은 속도까지 콤마 목표를 올림(TACC 이상이면 목표 없음) = 운전자 바꿈, 그 제한 동안 안 낮춤."""
     if engaged and self.cap_kph is not None and self.number_prev_kph is not None:
       moved = set_kph - self.number_prev_kph
       if abs(moved) > SET_EPS_KPH:  # the driver's wheel (1 B): the comma target moves as much
         self.cap_kph = max(self.cap_kph + moved, float(V_CRUISE_MIN))
+    if engaged and accel_kph is not None and self.cap_kph is not None and accel_kph > self.cap_kph + SET_EPS_KPH:
+      self.cap_kph = accel_kph  # KOVA kova_teslalimitaccel_1220: the accelerator sync (the driver's), as on the set speed path
     current = set_kph if self.cap_kph is None else min(self.cap_kph, set_kph)
     lowered = sync.update(now_ns=now_ns, mode=mode, limit_kph=limit_kph, is_metric=is_metric, engaged=engaged, driving=driving,
                           buttons=buttons, set_kph=current)

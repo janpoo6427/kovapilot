@@ -213,7 +213,7 @@ def test_only_tailscaleds_connections_and_only_the_tailnet_address(tmp_path, mon
       status, body, _ = await _call(http, "GET", vpn_base, "/api/session", wrong)
       assert (status, body["error"]["code"]) == (403, "host_mismatch"), wrong
     status, body, _ = await _call(http, "GET", vpn_base, "/api/network", host)
-    assert (status, body["error"]["code"]) == (401, "login_required")
+    assert status == 200 and body["lab"] is None and "loginUrl" not in (body["vpn"] or {})
     # plain http over the VPN: one 308 to the tailnet address, whatever the Host says
     for asked in (host, "evil.example", TAILNET_IP):
       assert _redirect(await _raw(forward, _plain(asked))) == f"https://{TAILNET_IP}:{world.web_port}/"
@@ -308,7 +308,7 @@ def test_the_kovalink_side_answers_the_same_with_the_kovaweb_vpn_listener(tmp_pa
       seen[name] = answers
     _run(world, scenario)
   assert seen["with"] == seen["without"]
-  assert [s for s, _ in seen["with"]] == [200, 200, 401]
+  assert [s for s, _ in seen["with"]] == [200, 200, 403]
 
 
 def test_the_strict_owner_check_says_yes_only_when_sure(tmp_path):

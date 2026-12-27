@@ -13,6 +13,8 @@ kova_limithudfix_1211: 콤마 four 는 검은 상자 없이 설정 속도와 같
 """
 import raylib_nb as rl
 
+from openpilot.kovapilot.display.set_speed_display import set_speed_kph
+from openpilot.kovapilot.display.speed_set import zone_limit
 from openpilot.kovapilot.longitudinal.limit_display import BUMP, CAMERA, CURVE, NAV_TURN, ROAD_LIMIT, SECTION
 from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -42,14 +44,43 @@ class LimitHud:
   # draw_mici draws nothing and returns the same ink (the clock page keeps its layout). None: always drawn as before.
   # KOVA: 콤마 four HUD 가 넣음 — 성향 글이 우리 잠크 위에 있으면 안 그림(자리는 그대로 돌려줌).
   popup_ink = None
+  # KOVA kova_speedset_1220 (janpoo 12/20 17:19:22 '셋트야'): set by the HUDs (comma four: addon/mici_hud_renderer.py, comma 3/3X:
+  # speed_set.big_speed_set) — speed_set() tells whether the set speed number, this and the section line show this frame
+  # (speed_set.speed_set_on); off: shown gives None, nothing drawn. None: as before. KOVA: HUD 가 넣음 — 묶음이 꺼지면 제한 표시도 안 그림.
+  speed_set = None
+  # KOVA kova_seclimit_1221 (janpoo 12/21 19:54:53 글 1584524556691963978 'B'): set by the HUDs (comma four: addon/mici_hud_renderer.py,
+  # comma 3/3X: speed_set.big_speed_set) — zone(ui_state) gives the section zone's limit this frame (SectionHud.zone_kph: km/h while the
+  # section line has something to draw, None outside a zone or without a limit number); shown then follows speed_set.zone_limit.
+  # None: as before. KOVA: HUD 가 넣음 — 구간 안이면 제한 칸 = 낮은 목표 그대로, 아니면 구간 제한 SECTION.
+  zone = None
 
   def shown(self, ui_state) -> tuple[str, int] | None:
-    """(number in the screen's unit, reason) of the last longitudinalPlan while onroad, else None."""
+    """What the limit display draws this frame: its data (data) while the set shows (speed_set, kova_speedset_1220), else None;
+    kova_seclimit_1221: in a zone (zone) the number speed_set.zone_limit gives, in the screen's unit."""
+    if self.speed_set is not None and not self.speed_set():
+      return None
+    if self.zone is None:
+      return self.data(ui_state)
+    return self._in_unit(zone_limit(self.target(ui_state), self.zone(ui_state)), ui_state)
+
+  def data(self, ui_state) -> tuple[str, int] | None:
+    """(number in the screen's unit, reason) of the last longitudinalPlan while onroad, else None (kova_speedset_1220: what shown was)."""
+    return self._in_unit(self.target(ui_state), ui_state)
+
+  def target(self, ui_state) -> tuple[int, int] | None:
+    """KOVA kova_seclimit_1221: (km/h, reason) of the last kovaLongitudinalPlan while onroad, else None (what data gives, in km/h)."""
     # KOVA kova_up10_1215 5부 B: our two fields are in kovaLongitudinalPlan (sent just before longitudinalPlan)
     plan = ui_state.sm['kovaLongitudinalPlan'] if ui_state.started and ui_state.received_since_started('kovaLongitudinalPlan') else None
     if plan is None or plan.kovaLimitReason not in REASONS or not 0 < plan.kovaLimitTargetKph < 255:
       return None
-    return str(round(plan.kovaLimitTargetKph * (1.0 if ui_state.is_metric else 0.621371))), plan.kovaLimitReason
+    return plan.kovaLimitTargetKph, plan.kovaLimitReason
+
+  @staticmethod
+  def _in_unit(target, ui_state) -> tuple[str, int] | None:
+    """KOVA kova_seclimit_1221: (km/h, reason) as (number in the screen's unit, reason), as data gave it; None as None."""
+    if target is None:
+      return None
+    return str(round(target[0] * (1.0 if ui_state.is_metric else 0.621371))), target[1]
 
   def _draw(self, x: float, y: float, width: float, number: str, reason: int, sizes: tuple[int, int, int, int],
             paint: bool = True) -> list[rl.Rectangle]:
@@ -79,7 +110,8 @@ class LimitHud:
     when that does not fit; no box, the set speed's drop shadow (its 162 px circle) behind (kova_limithudfix_1211). Returns the ink.
     kova_up10_1215 6부: nothing drawn (the same ink returned) while the personality popup (popup_ink) is over it."""
     if (shown := self.shown(ui_state)) is not None:
-      set_kph = ui_state.sm['carState'].vCruiseCluster
+      # KOVA kova_teslasetnum_1219: right of the number the set speed draws (a Tesla with TACC on: the TACC number). KOVA: 화면 설정 숫자 오른쪽
+      set_kph = set_speed_kph(ui_state.sm['carState'], getattr(ui_state, "CP", None))
       set_text = str(round(set_kph * (1.0 if ui_state.is_metric else 0.621371))) if 0 < set_kph < 255 else "–"
       x, y = rect.x + 17 + measure_text_cached(gui_app.font(FontWeight.DISPLAY), set_text, 112).x + 8, rect.y + 6
       if x + 136 > rect.x + rect.width:

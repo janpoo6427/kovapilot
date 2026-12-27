@@ -135,6 +135,10 @@ def page(app, sm, monkeypatch):
     cameras = {stream: CountingClient() for stream in view._clients}
     view._clients = cameras
     view.client = cameras[view.stream_type]
+    # KOVA kova_egpufix_1218: the clock page also draws the torque bar, the eGPU icon and the confidence ball (3 A·4 A); this file reads
+    # every lit pixel right of the side panel as the clock's ink, so they are left out here (test_clock_screen_widgets_1218 checks them).
+    monkeypatch.setattr(view._hud_renderer, "render_clock_bottom", lambda rect: None)
+    monkeypatch.setattr(view._confidence_ball, "render", lambda rect: None)
     others.append(view)
     return view, cameras
 

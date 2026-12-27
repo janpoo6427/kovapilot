@@ -5,6 +5,8 @@ from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, perso
 from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, LeadGoInputs, turn_entered
 from openpilot.kovapilot.longitudinal.lead_restart import LeadObservation
 from openpilot.kovapilot.longitudinal.lead_restart import LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M  # KOVA kova_drive10_1216
+from openpilot.kovapilot.longitudinal.standstill_hold import pitch_deg  # KOVA kova_stopgo2_1223 ②: the hold's pitch
+from openpilot.kovapilot.longitudinal.stop_go import stop_go_available  # KOVA kova_stopgo2_1223 ②: Hyundai/Kia CAN-FD only
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
@@ -34,8 +36,11 @@ class LaunchRuntime:
   longitudinal_planner) it is true while the car cruise state is on (log 7b5: 5,979 of 5,979 engaged frames), and the
   launch never ran (7b5 3043 s: 220 of 220 calls off by it alone). When openpilot is off, selfdriveState.active,
   carControl.enabled and longActive already end it."""
-  def __init__(self):
+  def __init__(self, CP=None):
     self.profile: LaunchProfile | None = None
+    # KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'): the go cap (launch_profile.py) on Hyundai / Kia CAN-FD with openpilot
+    # longitudinal only (plannerd's CarParams; None or another car: as before). KOVA: 현대·기아 CAN-FD 만 출발 묶음, 그 밖·CP 없음은 그대로.
+    self.go_cap = CP is not None and stop_go_available(CP)
 
   @property
   def lead_go_state(self) -> int:
@@ -73,13 +78,14 @@ class LaunchRuntime:
     reaction = personality_value(LAUNCH_PROFILE, personality)
     if self.profile is None:
       self.profile = LaunchProfile(reaction)
+      self.profile.go_cap = getattr(self, "go_cap", False)  # KOVA kova_stopgo2_1223 ②
     else:
       self.profile.set_reaction(reaction)
 
   @staticmethod
   def _observation(sm, now_ns: int, max_distance_m: float = 20.0, max_lateral_m: float = 1.0) -> LeadObservation | None:
-    # KOVA kova_drive10_1216: the distance and side limits as arguments (the launch and following: 20 m, 1.0 m as before; the alert
-    # only: LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M). KOVA: 출발·따라 출발 20 m·1.0 m 그대로, 알림만 30 m·1.8 m.
+    # KOVA kova_drive10_1216: the distance and side limits as arguments (the launch: 20 m, 1.0 m as before; following (the same number only) and the alert
+    # only: LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M). KOVA: '2.B'·'1. B' 뒤 출발 20 m·1.0 m 그대로, 따라 출발(같은 번호만)·알림 30 m·1.8 m.
     if not fresh_message(sm, now_ns, "radarState"):
       return None
     radar = sm["radarState"]
@@ -104,8 +110,10 @@ class LaunchRuntime:
     )
 
   def constrain(self, sm, *, now_ns: int, reset_state: bool, should_stop: bool, target_accel: float,
-                previous_accel: float, dt: float, lead_go: LeadGoInputs | None = None) -> tuple[float, bool]:
-    """lead_go (kova_leadgo_1207): the planner's candidates apart, the model path 10 s ahead is added here; None: as before."""
+                previous_accel: float, dt: float, lead_go: LeadGoInputs | None = None,
+                creep_travel_m: float | None = None) -> tuple[float, bool]:
+    """lead_go (kova_leadgo_1207): the planner's candidates apart, the model path 10 s ahead is added here; None: as before.
+    KOVA kova_jamfix_1223 ②: creep_travel_m - the planner crept closer in this stop (stand_creep.py); None: the same call as before."""
     if self.profile is None:
       self.select(sm["selfdriveState"].personality)
     state = sm["carState"]
@@ -116,8 +124,15 @@ class LaunchRuntime:
       # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '2. A'): + the lead seen for the 'lead departed' alert only
       alert_lead = self._observation(sm, now_ns, LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M) if allowed else None
       lead_go = lead_go._replace(model_end_speed=model_end_speed(sm), alert_lead=alert_lead)
+    # KOVA kova_stopgo2_1223 ②: with the go cap also the standstill hold's pitch (CarControl.orientationNED) and rolling back.
+    # KOVA: 출발 묶음이 켜진 차만 밀림 방지와 같은 경사·뒤로 굴러감을 넘김(그 밖은 지금 그대로).
+    go_cap = {}
+    if getattr(self, "go_cap", False):
+      go_cap = {"pitch": pitch_deg(list(sm["carControl"].orientationNED)), "rolling_backward": bool(state.kovaRollingBackward)}
+    if creep_travel_m is not None:  # KOVA kova_jamfix_1223 ②: 다가간 정차만 넘김(없으면 지금 부름 그대로)
+      go_cap["creep_travel_m"] = creep_travel_m
     return self.profile.constrain(
       self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
-      lat_accel=state.vEgo ** 2 * curvature, curvature=curvature, lead_go=lead_go,
+      lat_accel=state.vEgo ** 2 * curvature, curvature=curvature, lead_go=lead_go, **go_cap,
     )

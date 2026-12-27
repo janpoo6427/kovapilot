@@ -250,17 +250,24 @@ def test_the_clock_hides_while_overlapped_and_comes_back_in_the_same_place(page)
 
 def test_both_show_when_they_do_not_overlap(page, monkeypatch):
   # the set speed shows with the limit and always meets the clock on this screen; without a set speed number they can be apart
+  # KOVA kova_speedset_1220 (janpoo 12/20 17:53:41 '추천대로', B): with the cruise off (no set speed number) none of the three now — no
+  # limit display, the clock alone (both apart before); with the cruise set they meet the clock at every place on this screen (the
+  # clock's places x 16-87, y 16-91 [probe 12/20]): hidden while overlapped, test_the_clock_hides_while_overlapped_and_comes_back_…
+  # KOVA: 크루즈 끔 = 제한 표시 없음(시계만), 크루즈 켬 = 이 화면엔 시계와 늘 겹침(겹칠 때 숨음은 위 시험).
+  # KOVA kova_egpufix_1218: the clock page's torque bar, eGPU icon and confidence ball (3 A·4 A) left out — every lit pixel is read here
+  monkeypatch.setattr(page.view._hud_renderer, "render_clock_bottom", lambda rect: None)
+  monkeypatch.setattr(page.view._confidence_ball, "render", lambda rect: None)
   page.feed.set_kph = 0.0
   page.offsets.append((16, 91))  # the clock at the bottom: under the limit's ink
   for _ in range(80):
     clock_only = page.frame()
   page.feed.limit = (30, ld.CAMERA)
   both = page.frame()
-  assert page.glyphs[-1] == gui_app.frame and yellow(both) > 50
+  assert page.glyphs[-1] == gui_app.frame and yellow(both) == 0  # KOVA kova_speedset_1220: no limit display (yellow > 50 before)
   monkeypatch.setattr(page.view._clock_view, "_draw", lambda rect, offset: None)
   limit_only = page.frame()
   a, b = clock_only[:, SIDE_PANEL_WIDTH:].max(axis=2) > 0, limit_only[:, SIDE_PANEL_WIDTH:].max(axis=2) > 0
-  assert a.any() and b.any() and not (a & b).any()  # not one pixel of one on the other
+  assert a.any() and not b.any()  # KOVA kova_speedset_1220: nothing but the clock (b.any() and not (a & b).any() before)
   assert np.array_equal(both[:, SIDE_PANEL_WIDTH:].max(axis=2) > 0, a | b)
 
 

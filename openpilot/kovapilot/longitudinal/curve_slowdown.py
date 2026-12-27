@@ -80,13 +80,12 @@ def _approach_speed(distance: float, target: float, cruise: float, accel: float,
   return low
 
 
-def estimate_curve(times_s: Sequence[float], x_m: Sequence[float], y_m: Sequence[float],
-                   model_speeds_mps: Sequence[float], yaw_radps: Sequence[float], *,
-                   ego_mps: float, ego_accel_mps2: float, cruise_mps: float, limits: CurveLimits = OFFLINE_CURVE_LIMITS) -> CurveEstimate:
-  if (len({len(times_s), len(x_m), len(y_m), len(model_speeds_mps), len(yaw_radps)}) != 1 or
-      not all(map(isfinite, (ego_mps, ego_accel_mps2, cruise_mps))) or ego_mps < MIN_MOVING_SPEED_MPS or cruise_mps <= 0):
-    return CurveEstimate(None, False)
-
+def _path_points(times_s: Sequence[float], x_m: Sequence[float], y_m: Sequence[float], model_speeds_mps: Sequence[float],
+                 yaw_radps: Sequence[float]) -> tuple[list[float], list[float | None], bool]:
+  """The model path points estimate_curve reads (CURVE_LOOKAHEAD_S or PREVIEW_DISTANCE_M ahead): their distances along the path, their
+  curvatures (yaw rate / speed, None where not finite or under MIN_MOVING_SPEED_MPS) and whether the path reached that end.
+  KOVA kova_curvefix_1223: moved out of estimate_curve as it was, model_path_curvatures reads the same points.
+  KOVA: 커브 감속이 읽는 경로 점(그대로 옮김) — '넘을 굽이' 셈이 같은 점을 씀."""
   distances: list[float] = []
   curvatures: list[float | None] = []
   distance = 0.0
@@ -112,16 +111,47 @@ def estimate_curve(times_s: Sequence[float], x_m: Sequence[float], y_m: Sequence
     distances.append(distance)
     curvatures.append(yaw / speed if isfinite(yaw) and isfinite(speed) and speed >= MIN_MOVING_SPEED_MPS else None)
     complete = t == CURVE_LOOKAHEAD_S or distance == PREVIEW_DISTANCE_M
+  return distances, curvatures, complete
 
-  approach = None
-  supported = False
-  positive_accel = max(0.0, ego_accel_mps2)
+
+def _supported_curvatures(distances: list[float], curvatures: list[float | None]):
+  """(index of the first point, signed median curvature) of every three neighbouring points with a curvature each over 1 m or more.
+  KOVA kova_curvefix_1223: moved out of estimate_curve as it was (that one takes the size). KOVA: 세 점 가운데값(그대로 옮김)."""
   for i in range(len(curvatures) - 2):
     a, b, c = curvatures[i:i + 3]
     if a is None or b is None or c is None or distances[i + 2] - distances[i] < 1.0:
       continue
+    yield i, median((a, b, c))
+
+
+def model_path_curvatures(model) -> list[float]:
+  """KOVA kova_curvefix_1223 (janpoo 12/23 09:23:52 '1. A'): the signed curvatures (1/m, + to the right as controls' desired curvature:
+  the model frame has y to the right and z down) the curve slowdown reads on the model path: the median of every three neighbouring
+  points estimate_curve uses (6 s or 180 m ahead, the same points and the same rule), without its ego and cruise speed checks. Empty
+  when the path lists differ in length or no three points count.
+  KOVA: 커브 감속과 같은 법으로 모델 경로의 곡률(부호 있음, 오른쪽 + — controls 의 곡률과 같은 부호)들 — '넘을 굽이' 셈(curve_steer_decel.py)이 씀."""
+  times_s, x_m, y_m = model.position.t, model.position.x, model.position.y
+  speeds, yaw = model.velocity.x, model.orientationRate.z
+  if len({len(times_s), len(x_m), len(y_m), len(speeds), len(yaw)}) != 1:
+    return []
+  distances, curvatures, _ = _path_points(times_s, x_m, y_m, speeds, yaw)
+  return [curvature for _, curvature in _supported_curvatures(distances, curvatures)]
+
+
+def estimate_curve(times_s: Sequence[float], x_m: Sequence[float], y_m: Sequence[float],
+                   model_speeds_mps: Sequence[float], yaw_radps: Sequence[float], *,
+                   ego_mps: float, ego_accel_mps2: float, cruise_mps: float, limits: CurveLimits = OFFLINE_CURVE_LIMITS) -> CurveEstimate:
+  if (len({len(times_s), len(x_m), len(y_m), len(model_speeds_mps), len(yaw_radps)}) != 1 or
+      not all(map(isfinite, (ego_mps, ego_accel_mps2, cruise_mps))) or ego_mps < MIN_MOVING_SPEED_MPS or cruise_mps <= 0):
+    return CurveEstimate(None, False)
+
+  distances, curvatures, complete = _path_points(times_s, x_m, y_m, model_speeds_mps, yaw_radps)  # KOVA kova_curvefix_1223: moved
+  approach = None
+  supported = False
+  positive_accel = max(0.0, ego_accel_mps2)
+  for i, signed_curvature in _supported_curvatures(distances, curvatures):  # KOVA kova_curvefix_1223: moved as it was
     supported = True
-    curvature = abs(median((a, b, c)))
+    curvature = abs(signed_curvature)
     if curvature <= LATERAL_ACCEL_MPS2 / cruise_mps**2:
       continue
     turn_speed = max(sqrt(LATERAL_ACCEL_MPS2 / curvature), limits.min_turn_speed_mps)

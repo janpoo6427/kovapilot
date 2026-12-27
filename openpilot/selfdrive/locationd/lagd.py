@@ -14,6 +14,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose, fft_next_good_size, parabolic_peak_interp
+from openpilot.kovapilot.lateral.lateral_delay import LateralDelaySetting  # KOVA kova_latdelay_1219: steering.lateral_delay
 
 BLOCK_SIZE = 100
 BLOCK_NUM = 50
@@ -399,6 +400,10 @@ def main():
   if (initial_lag_params := retrieve_initial_lag(params, CP)) is not None:
     lag, valid_blocks = initial_lag_params
     lag_learner.reset(lag, valid_blocks)
+  # KOVA kova_latdelay_1219 (janpoo 12/19 08:36:51 '2.A', 09:14:24 승인): steering.lateral_delay read once (torque steering cars):
+  # a fixed value goes into the sent lateralDelay only, the LiveDelay cache below keeps the learned message.
+  # KOVA kova_latdelay_1219: 조향 늦음 — 시작 때 한 번 읽음, 보내는 값만 바꾸고 LiveDelay 는 배운 그대로.
+  kova_lateral_delay = LateralDelaySetting.read(params, CP)
 
   while True:
     sm.update()
@@ -414,7 +419,7 @@ def main():
       lag_learner.update_estimate()
       lag_msg = lag_learner.get_msg(sm.all_checks(), DEBUG)
       lag_msg_dat = lag_msg.to_bytes()
-      pm.send('lateralDelay', lag_msg_dat)
+      pm.send('lateralDelay', kova_lateral_delay.sent(lag_msg, lag_msg_dat))  # KOVA kova_latdelay_1219: the learned bytes or the fixed value
 
       if sm.frame % 1200 == 0: # cache every 60 seconds
         params.put("LiveDelay", lag_msg_dat)

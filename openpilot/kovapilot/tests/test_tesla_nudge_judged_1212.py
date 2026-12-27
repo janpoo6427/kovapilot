@@ -33,6 +33,7 @@ from openpilot.kovapilot.tests.test_tesla_alc_near_gate_1212 import NEAR, V, Cur
 from openpilot.kovapilot.tests.test_tesla_auto_lane_change_1212 import TDrive, judge, model_ahead, run_full
 from openpilot.kovapilot.tests.test_tesla_steer_hold_1211 import HoldLane
 from openpilot.kovapilot.tests.test_tesla_steer_yield_1211 import RIGHT_HARD, RIGHT_NUDGE
+from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_TIME_MAX
 
 CLEAR_FRAMES = round(BLINDSPOT_CLEAR_TIME / DT_MDL)  # 60 model frames
@@ -333,8 +334,12 @@ def test_every_frame_as_the_base_in_the_curve_world(case):
 
 # the settings KovaLink shows: test_tesla_auto_lane_change_1212.judge on the base 1c8f987f3 (p2c/s/golden_judge.py, worker 12/12 17:44,
 # p2c/out/gjudge_base.json; the changed copy gives the same; the Hyundai cars by the judge replay of their carParams, p2c/s/judge2.py)
-BASE_JUDGE = {"tesla_gen1_m3": "d6317944a3b152ab", "tesla_gen1_my": "d6317944a3b152ab", "tesla_hw45": "6c2e0e9382509419",
-              "tesla_hw45_long": "da1b13ceb67887af"}
+# KOVA kova_teslatick_1219 (janpoo 12/19 17:27:18, the intended change): on the HW4.5 the accelerator sync condition and row now follow
+# openpilot longitudinal (the wheel tick) - expected values only: hw45 6c2e0e9382509419 -> 88bb15c1383ddd17, hw45_long da1b13ceb67887af ->
+# cd37e925b0934f22; with that one fact off (CarFacts.set_speed_tick) both are the old values (test_tesla_set_speed_tick_1219.py).
+# KOVA kova_teslatick_1219: HW4.5 악셀 동기화 조건·칸만 바뀜(기대값만) — 휠 올림 사실을 끄면 옛 해시 그대로(새 시험이 봄).
+BASE_JUDGE = {"tesla_gen1_m3": "d6317944a3b152ab", "tesla_gen1_my": "d6317944a3b152ab", "tesla_hw45": "88bb15c1383ddd17",
+              "tesla_hw45_long": "cd37e925b0934f22"}
 JUDGE_CARS = {"tesla_hw45": lambda: hw45_CP(False), "tesla_hw45_long": lambda: hw45_CP(True),
               "tesla_gen1_m3": lambda: get_params(CAR.TESLA_MODEL_3, gen1_fingerprint()),
               "tesla_gen1_my": lambda: get_params(CAR.TESLA_MODEL_Y, gen1_fingerprint())}
@@ -343,11 +348,32 @@ JUDGE_CARS = {"tesla_hw45": lambda: hw45_CP(False), "tesla_hw45_long": lambda: h
 # KOVA kova_mobilecam_1215 (janpoo 12/15 09:31:09 '추천대로햐'): the new mobile camera slowdown left out (its row and its name in the
 # longitudinal switch's dependents), so every other setting is held to the same base hash. KOVA: 새 칸 빼고 해시(옛 해시 그대로).
 NEW_1215 = "navigation.mobile_camera_slowdown"
+# KOVA kova_smallfirst_1217: the new small model first switch left out the same way (its row, its name in the labs switch's
+# dependents). KOVA: 작은 모델 먼저 새 칸도 빼고 해시(옛 해시 그대로).
+NEW_1217 = "labs.small_model_first"
+
+
+# KOVA kova_latdelay_1219: the new steering delay and its condition left out the same way (its row, its condition state).
+# KOVA: 조향 늦음 새 칸·새 조건도 빼고 해시(옛 해시 그대로).
+NEW_1219 = ("steering.lateral_delay", "steering.torque_limit", "steering.low_speed_gain",  # KOVA kova_lowsteer_1219: + low_speed_gain
+            "engagement.auto_cruise_no_lead_speed",  # KOVA kova_lowspeedlead_1220: + the speed to start without a lead
+            "steering.low_speed_curvature",  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
+            # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + the hill rollback brake. KOVA: + 오르막 밀림 잡기
+            "engagement.hill_rollback_hold")
+NEW_1219_CONDITIONS = ("torqueSteering", "steerTorqueLimitRaisable", "angleSteering",  # KOVA kova_lowspeedsteer_1222: + angleSteering
+                       # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + hillRollbackHold. KOVA: + 오르막 밀림 잡기 차 조건
+                       "hillRollbackHold")
 
 
 def _without_new_1215(judged):
-  return {saved: (states, {key: {**item, "dependents": [d for d in item["dependents"] if d != NEW_1215]} for key, item in result.items()
-                           if key != NEW_1215}) for saved, (states, result) in judged.items()}
+  new = (NEW_1215, NEW_1217, *NEW_1219)  # KOVA kova_smallfirst_1217: + NEW_1217; KOVA kova_latdelay_1219: + NEW_1219
+  # KOVA kova_testfix_1225: + the settings and conditions added after 297117652 (the pin file). KOVA: 12/25 뒤 새 칸·조건도 빼고 해시
+  new = (*new, *kova_pins.new_settings())
+  conditions = (*NEW_1219_CONDITIONS, *kova_pins.new_conditions())
+  def kept(states):  # KOVA kova_latdelay_1219: without the new conditions
+    return {k: v for k, v in states.items() if k not in conditions}
+  return {saved: (kept(states), {key: {**item, "dependents": [d for d in item["dependents"] if d not in new]} for key, item in result.items()
+                           if key not in new}) for saved, (states, result) in judged.items()}
 
 
 @pytest.mark.parametrize("car", sorted(JUDGE_CARS))

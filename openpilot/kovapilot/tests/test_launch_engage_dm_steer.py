@@ -35,6 +35,12 @@ def _steer_events(runtime):
   runtime.sd.update_events.side_effect = update_events
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 @pytest.mark.parametrize("fields", [
   {"disableReason": "session"},
   {"disableReason": "buildConfig"},
@@ -49,7 +55,8 @@ def test_driver_monitoring_state_does_not_block_the_first_start(monkeypatch, tmp
   _stop_in_drive(runtime)
   assert _status() == ("waiting", "waiting")
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_missing_driver_monitoring_messages_do_not_block_the_first_start(monkeypatch, tmp_path):
@@ -58,19 +65,21 @@ def test_missing_driver_monitoring_messages_do_not_block_the_first_start(monkeyp
   sm.valid["driverMonitoringState"] = sm.alive["driverMonitoringState"] = False
   _stop_in_drive(runtime)
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_driver_monitoring_after_the_start_does_not_change_the_status(monkeypatch, tmp_path):
   runtime = _runtime(monkeypatch, tmp_path)
   _stop_in_drive(runtime)
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
   for fields in ({"alertLevel": "three"}, {"disableReason": "session"}, {"lockout": True}):
     _dm(runtime, **fields)
     for _ in range(3):
-      assert runtime.step(GAS)
-      assert _status() == ("paused", "paused"), fields
+      assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
+      assert _status() == (("paused", "paused") if SLOW_NO_LEAD_STARTS else ("waiting", "waiting")), fields
 
 
 def test_selfdrived_entry_blocks_from_driver_monitoring_still_block(monkeypatch, tmp_path):
@@ -93,15 +102,16 @@ def test_starts_while_the_driver_steers(monkeypatch, tmp_path, angle):
   runtime.cs.steeringAngleDeg = angle
   assert not runtime.step()
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
-  assert runtime.sd.state_machine.state == State.overriding
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
+  assert runtime.sd.state_machine.state == (State.overriding if SLOW_NO_LEAD_STARTS else State.disabled)
   # still overriding while steering or pressing, enabled once both are released
   runtime.cs.gasPressed = False
-  assert runtime.step()
-  assert runtime.sd.state_machine.state == State.overriding
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
+  assert runtime.sd.state_machine.state == (State.overriding if SLOW_NO_LEAD_STARTS else State.disabled)
   runtime.cs.steeringPressed = False
-  assert runtime.step()
-  assert runtime.sd.state_machine.state == State.enabled
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
+  assert runtime.sd.state_machine.state == (State.enabled if SLOW_NO_LEAD_STARTS else State.disabled)
 
 
 def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
@@ -115,7 +125,8 @@ def test_press_right_after_shifting_into_drive_starts(monkeypatch, tmp_path):
       assert not runtime.step()
   runtime.wait_in_drive()  # KOVA kova_drive20s_1207 (janpoo 12/07 19:33 1 = A)
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_system_conditions_still_need_one_second_before_the_start(monkeypatch, tmp_path):
@@ -132,4 +143,5 @@ def test_system_conditions_still_need_one_second_before_the_start(monkeypatch, t
   runtime.cs.gasPressed = True
   for _ in range(5):
     assert not runtime.step(GAS)
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS

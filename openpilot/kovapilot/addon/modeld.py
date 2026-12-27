@@ -6,7 +6,9 @@ The stock modeld keeps its own lines (comma 1.0's) and calls these, marked # KOV
   the run and the fallback;
 - our lane change parts around the stock DesireHelper (lane_parts, before_desire, lane_change_meta, LaneCurvature): the turn signal
   the driver lit (NavBlinker), AutoLaneChange, the modelV2.meta fields, lane centering, the curve assist, the return and the settle.
-  modeld makes AutoLaneChange, NavBlinker and LaneCentering through lane_parts with its own names (tests replace them there).
+  modeld makes AutoLaneChange, NavBlinker and LaneCentering through lane_parts with its own names (tests replace them there);
+- the labs low speed curvature (kova_lowspeedsteer_1222, LowSpeedCurvature of kovapilot/lateral/low_speed_curvature.py): made next
+  to LaneCurvature, applied right after get_action_from_model, before prev_action = action.
 The NaN hold of the big model (kovapilot/models/output_hold.py: OutputHold around model.run, StateBackup after the warmup) stays as its
 calling lines in modeld. Same code and order as when it was inside modeld.py.
 KOVA: modeld 우리 몫 — 모델 고르기 기록·차선 변경 meta·곡률(순정 modeld 엔 부르는 줄만, 참기는 부르는 줄 그대로).
@@ -18,6 +20,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.hud.lane_display import lane_change_available
 from openpilot.kovapilot.lateral.lane_centering import corrected_curvature
 from openpilot.kovapilot.lateral.lane_centering import model_key as lane_centering_model_key
+# KOVA kova_lowspeedsteer_1222: modeld makes kova.LowSpeedCurvature (the labs low speed curvature) / 저속에서 필요한 만큼 꺾기
+from openpilot.kovapilot.lateral.low_speed_curvature import LowSpeedCurvature  # noqa: F401
 from openpilot.kovapilot.vehicle.model_provenance import BIG, LOCAL, ModelProvenance
 from openpilot.selfdrive.modeld.helpers import BigModelMismatch, check_big_model_file, selected_big_sha
 
@@ -74,6 +78,11 @@ class ModelChoice:
     else:
       self.provenance.loaded(BIG, path)
 
+  def big_detail(self, detail: dict) -> None:
+    """KOVA kova_egpuretry_1219: how the big model's child loads went (small_first.SmallFirst.retry: tries, the last kind of error,
+    why there was no other try) - the record's big.loadDetail, read by the app and kovaweb. KOVA: 못 올린 까닭·몇 번 해 봤는지."""
+    self.provenance.big_detail(detail)
+
   def load_small(self, load, path):
     self.provenance.begin_load(LOCAL, path)
     model = load()
@@ -87,6 +96,10 @@ class ModelChoice:
   def fell_back(self) -> None:
     self.provenance.failed(BIG)
     self.provenance.run(LOCAL)
+
+  def handed_over(self) -> None:
+    """KOVA kova_smallfirst_1217: the small model ran first and the big one takes over now (kovapilot/models/small_first.py)."""
+    self.provenance.run(BIG)
 
 
 def lane_parts(CP, params, AutoLaneChange, NavBlinker, LaneCentering):

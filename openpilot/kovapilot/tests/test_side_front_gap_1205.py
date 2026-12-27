@@ -26,10 +26,10 @@ from openpilot.kovapilot.lateral.auto_lane_change import (MODE_AUTO, MODE_NUDGE,
 from openpilot.kovapilot.tests.test_auto_lane_change import LCD, LCS, model
 from openpilot.kovapilot.tests.test_blindspot_lane_change_start2_1205 import SpeedScene
 from openpilot.kovapilot.tests.test_radar_lane_change import LEFT_LANE_Y, RIGHT_LANE_Y, RadarDrive, point, tracks
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW
 
-# the plan (janpoo 2026-12-05 15:49 'A'): 1.0 s at the own speed, at least 10 m, also 2 s from now
-GAP_TIME, GAP_MIN, GAP_HORIZON = 1.0, 10.0, 2.0
+# the plan (janpoo 2026-12-05 15:49 'A'): 1.0 s at the own speed, at least 10 m, also 2 s from now; 0.7 s since
+# kova_lcgapab_1223 (janpoo 2026-12-23 15:51:22 '가')
+GAP_TIME, GAP_MIN, GAP_HORIZON = 0.7, 10.0, 2.0
 STANDARD = log.LongitudinalPersonality.standard
 
 
@@ -65,20 +65,20 @@ def states(d, seconds, pts):
 # ---- new behaviour ---------------------------------------------------------------------------------------------------
 
 def test_plan_values():
-  assert (alc_mod.RADAR_FRONT_GAP_TIME, alc_mod.RADAR_FRONT_GAP_MIN, alc_mod.RADAR_FRONT_GAP_HORIZON) == (1.0, 10.0, 2.0)
-  # 50 / 80 / 100 km/h: 13.9 / 22.2 / 27.8 m; 10 m at 36 km/h and below
-  assert [round(gap_limit(k / 3.6), 1) for k in (30, 36, 50, 80, 100)] == [10.0, 10.0, 13.9, 22.2, 27.8]
+  assert (alc_mod.RADAR_FRONT_GAP_TIME, alc_mod.RADAR_FRONT_GAP_MIN, alc_mod.RADAR_FRONT_GAP_HORIZON) == (0.7, 10.0, 2.0)
+  # kova_lcgapab_1223: 50 / 80 / 100 km/h: 10.0 / 15.6 / 19.4 m; 10 m below 51 km/h (1.0 s: 13.9 / 22.2 / 27.8 m, 36 km/h)
+  assert [round(gap_limit(k / 3.6), 1) for k in (30, 36, 50, 80, 100)] == [10.0, 10.0, 10.0, 15.6, 19.4]
 
 
 @pytest.mark.parametrize("d_rel,v_rel,kph,short", [
   (8.0, 0.0, 80, True),  # 0.36 s at 80 km/h: allowed 1 s after the turn signal before
-  (22.0, 0.0, 80, True),
+  (22.0, 0.0, 80, False),  # kova_lcgapab_1223: allowed now (15.6 m); 1.0 s: short
   (22.5, 0.0, 80, False),
   (5.0, 0.0, 100, True),
-  (27.5, 0.0, 100, True),
+  (19.2, 0.0, 100, True),  # kova_lcgapab_1223: the new boundary (19.4 m); 1.0 s: 27.5 m
   (28.0, 0.0, 100, False),
   (15.0, -3.0, 80, True),  # 9 m 2 s from now
-  (26.0, -3.0, 80, True),  # 20 m 2 s from now
+  (21.0, -3.0, 80, True),  # 15 m 2 s from now (kova_lcgapab_1223: the new boundary; 1.0 s: 26 m, 20 m)
   (30.0, -3.0, 80, False),  # 24 m 2 s from now
   (15.0, -1.0, 80, True),  # 0.68 s now
   (3.5, 2.6, 80, True),  # moving away: the gap now (0000079f-55)
@@ -112,7 +112,7 @@ def test_start_waits_until_the_side_front_car_is_past_the_gap(kph, near):
   assert d.dh.lane_change_state == LCS.laneChangeStarting
 
 
-@pytest.mark.parametrize("d_rel,v_rel", [(15.0, -3.0), (26.0, -3.0), (15.0, -1.0)])
+@pytest.mark.parametrize("d_rel,v_rel", [(15.0, -3.0), (21.0, -3.0), (15.0, -1.0)])  # kova_lcgapab_1223: 26 -> 21 m
 def test_a_closing_car_counts_its_gap_two_seconds_ahead(d_rel, v_rel):
   # c: 80 km/h, closing but not within the 3 m / 3 s rule: waits for the gap 2 s from now, no alert
   d = drive(80)
@@ -123,7 +123,7 @@ def test_a_closing_car_counts_its_gap_two_seconds_ahead(d_rel, v_rel):
 
 
 def test_a_car_moving_away_counts_its_gap_now():
-  # d: 3.5 m ahead moving away at 2.6 m/s at 80 km/h: waits for the gap now (22.2 m at 7.2 s), then 1 s
+  # d: 3.5 m ahead moving away at 2.6 m/s at 80 km/h: waits for the gap now (15.6 m at 4.6 s; 1.0 s: 22.2 m at 7.2 s), then 1 s
   d = drive(80)
   limit = gap_limit(d.cs.vEgo)
   d.blinker("left")
@@ -138,7 +138,7 @@ def test_a_car_moving_away_counts_its_gap_now():
       break
     d_rel += 2.6 * DT_MDL
   assert first_out is not None and start is not None
-  assert start * DT_MDL > 7.0
+  assert start * DT_MDL > 4.5  # kova_lcgapab_1223 (1.0 s: 7.0)
   assert abs((start - first_out) * DT_MDL - RADAR_CLEAR_TIME) <= DT_MDL + 1e-9
   assert not any(d.blocked)
 
@@ -265,12 +265,15 @@ def test_without_the_speed_the_gap_changes_nothing():
 
 # k: the lane change speed while the start waits: the function before (kovapilot/longitudinal/lane_change_speed.py, the
 # side front fit, copied here) every frame, for as long as the wait lasts; stock cruise (no lane change speed) does not slow.
+# kova_lcgapab_1223 (janpoo 2026-12-23 15:51:22 '가'): the fit aims at the allowed gap + 3 m, max(GAP_MIN, GAP_TIME x the
+# own speed) + BEFORE_SIDE_FRONT_MARGIN, no longer at BEFORE_STOP_DISTANCE + the following time x its speed.
 BEFORE_STOP_DISTANCE, BEFORE_GAP_CLOSE_TIME, BEFORE_REL_SPEED_MAX = 6.0, 4.0, 3.0
 BEFORE_DROP_MAX, BEFORE_MIN_SPEED, BEFORE_SEEN_FRAMES = 20 / 3.6, 35 / 3.6, 3
+BEFORE_SIDE_FRONT_MARGIN = 3.0
 
 
-def before_front_speed(d_rel, v_other, t_follow):
-  return v_other + float(np.clip((d_rel - (BEFORE_STOP_DISTANCE + t_follow * v_other)) / BEFORE_GAP_CLOSE_TIME,
+def before_front_speed(d_rel, v_other, v_ego):
+  return v_other + float(np.clip((d_rel - (max(GAP_MIN, GAP_TIME * v_ego) + BEFORE_SIDE_FRONT_MARGIN)) / BEFORE_GAP_CLOSE_TIME,
                                  -BEFORE_REL_SPEED_MAX, BEFORE_REL_SPEED_MAX))
 
 
@@ -281,13 +284,16 @@ def test_the_lane_change_speed_while_waiting_is_the_function_before(kph, near):
   x = DT_MDL * (np.cumsum(r["v"]) - r["v"][0])  # where the car is at each frame (SpeedScene moves it after the frame)
   gap = near + v0 * r["t"] - x
   low = max(v0 - BEFORE_DROP_MAX, BEFORE_MIN_SPEED)
-  expected = np.array([max(before_front_speed(g, v0, get_T_FOLLOW(STANDARD)), low) for g in gap])
+  # kova_lcgapab_1223: at the own speed of each frame (carState.vEgo, float32), not get_T_FOLLOW(STANDARD)
+  expected = np.array([max(before_front_speed(g, v0, float(np.float32(v))), low) for g, v in zip(gap, r["v"], strict=True)])
   n = BEFORE_SEEN_FRAMES - 1
   assert np.isnan(r["cap"][:n]).all()
   # the radar and car state fields are float32 (about 1e-6 m/s here): a pin to 1e-5 m/s
   np.testing.assert_allclose(r["cap"][n:], expected[n:], rtol=0, atol=1e-5)
   assert set(r["reason"][n:]) == {"front"}
   assert -1.0 - 1e-6 <= r["a"].min() < -0.5  # it slows within ACCEL_MIN (-1.0 m/s^2) while the start waits
-  assert gap[-1] > gap[0] + 5.0  # the gap opens while it waits
+  # kova_lcgapab_1223 (janpoo 2026-12-23 16:40 '안1'): the gap opens while it waits, to the new target within 0.5 m (was: 5 m or more)
+  # KOVA: kova_lcgapab_1223(장푸님 12/23 16:40 '안1') 옛 '5 m 넘게 벌어짐' → 새 '허용 거리 + 3 m 목표까지 벌어짐(0.5 m 안)'
+  assert gap[-1] > gap[0] and gap[-1] >= max(GAP_MIN, GAP_TIME * r["v"][-1]) + BEFORE_SIDE_FRONT_MARGIN - 0.5
   stock = SpeedScene(v0, v0, phase="wait", bsm=(0.0, 0.0), front=(near, v0), duration=8.0).baseline()
   assert not np.isfinite(stock["cap"]).any() and stock["a"].min() >= -0.05

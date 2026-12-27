@@ -21,6 +21,7 @@ from openpilot.system.webrtc.schema import generate_field
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.cereal import messaging, log
+from openpilot.kovapilot.addon import webrtcd as kova_webrtcd  # KOVA: VPN viewer sessions (kovapilot/addon/webrtcd.py)
 
 SESSION_TIMEOUT_SECONDS = 300
 
@@ -45,7 +46,8 @@ def _default_route_ip() -> str | None:
 class StreamSession:
   shared_pub_master = DynamicPubMaster([])
 
-  def __init__(self, body: StreamRequestBody):
+  # KOVA: vpn_host is set only for a VPN offer on /kovalink/stream (kovapilot/addon/webrtcd.py); other callers pass body alone.
+  def __init__(self, body: StreamRequestBody, vpn_host: str | None = None):
     from teleoprtc.builder import WebRTCAnswerBuilder
 
     self.identifier = str(uuid.uuid4())
@@ -63,6 +65,9 @@ class StreamSession:
       self.video_tracks.append(track)
       builder.add_video_stream(camera, track)
     self.stream = builder.stream()
+    # KOVA: a VPN session's not-yet-started peer is rebuilt on 127.0.0.1 without STUN, so its media goes through tailscaled only.
+    if vpn_host is not None:
+      kova_webrtcd.rebuild_peer(self.stream)
     self.bitrate_controller = LivestreamBitrateController(self.stream.get_receiver_report_stats, self.params, self.video_enabled)
 
     # start proxies
@@ -239,14 +244,24 @@ def _text_response(text: str, status: int = 200) -> tuple[int, bytes, str]:
   return (status, text.encode(), "text/plain; charset=utf-8")
 
 
-async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: str) -> tuple[int, bytes, str]:
+# KOVA: preserve_viewer is set only by the /kovalink/stream route; the stock /stream route keeps replacing viewers.
+# KOVA: vpn_host (that route, VPN offers only) makes a loopback-only session answered with the comma tailnet IPv4 alone.
+async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: str, *, preserve_viewer: bool = False,
+                            vpn_host: str | None = None) -> tuple[int, bytes, str]:
   if content_type != "application/json":
     return _json_response({"error": "unsupported media type"}, status=415)
 
   stream_dict = state.streams
   body = StreamRequestBody(**json.loads(raw_body))
 
+  # KOVA: do not queue behind another client's pending answer (which may outlive the gateway deadline).
+  if preserve_viewer and state.stream_lock.locked():
+    return _json_response({"error": "camera_busy"}, status=409)
+
   async with state.stream_lock:
+    # KOVA: admission is atomic with registration; protect prewarm and negotiating sessions too.
+    if preserve_viewer and stream_dict:
+      return _json_response({"error": "camera_busy"}, status=409)
     # don't remove existing connection on prewarm request
     enabled = any(s.run_task and not s.run_task.done() and s.video_enabled for s in stream_dict.values())
     if enabled and not body.enabled:
@@ -262,10 +277,20 @@ async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: s
       await s.stop()
       stream_dict.pop(sid, None)
 
-    session = StreamSession(body)
+    # KOVA: cover construction/answer failures that never acquire a run-task callback.
+    try:
+      # KOVA: only a VPN offer passes vpn_host; every other offer makes the stock session.
+      session = StreamSession(body) if vpn_host is None else StreamSession(body, vpn_host=vpn_host)
+    except Exception:
+      if preserve_viewer:
+        schedule_teardown(state)
+      raise
     stream_dict[session.identifier] = session
     try:
       answer = await asyncio.wait_for(session.get_answer(), timeout=30)
+      # KOVA: a VPN answer keeps one candidate, the comma tailnet IPv4; anything else fails closed in the except below.
+      if vpn_host is not None:
+        answer = kova_webrtcd.vpn_answer(answer, vpn_host)
       cloudlog.event(
         "webrtcd.session.ice_candidates",
         session_id=session.identifier,
@@ -275,6 +300,9 @@ async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: s
     except TimeoutError:
       await session.stop()
       stream_dict.pop(session.identifier, None)
+      # KOVA: answer failed before the run-task cleanup callback was installed.
+      if preserve_viewer:
+        schedule_teardown(state)
       logging.getLogger("webrtcd").exception("Timed out creating stream answer")
       with cloudlog.ctx(session_id=session.identifier):
         cloudlog.warning("webrtcd.session.answer_timeout")
@@ -282,6 +310,9 @@ async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: s
     except Exception:
       await session.stop()
       stream_dict.pop(session.identifier, None)
+      # KOVA: answer failed before the run-task cleanup callback was installed.
+      if preserve_viewer:
+        schedule_teardown(state)
       logging.getLogger("webrtcd").exception("Failed to create stream answer")
       with cloudlog.ctx(session_id=session.identifier):
         cloudlog.exception("webrtcd.session.answer_exception")
@@ -335,6 +366,7 @@ class WebrtcdHandler(BaseHTTPRequestHandler):
   _routes = {
     "/schema": ("GET", "HEAD"),
     "/stream": ("POST",),
+    "/kovalink/stream": ("POST",),  # KOVA: never replace an existing viewer
     "/notify": ("POST",),
   }
 
@@ -356,6 +388,12 @@ class WebrtcdHandler(BaseHTTPRequestHandler):
 
   def _dispatch_request(self) -> None:
     assert isinstance(self.server, WebrtcdHTTPServer)
+    # KOVA: before any route, refuse a tailnet peer that reached this port directly (tailscaled connects to 127.0.0.1 for it), a
+    # tailnet address or a connection whose owner cannot be found: 403, no session, the connection closes (kovapilot/addon/webrtcd.py).
+    if (refused := kova_webrtcd.refused_request(self)) is not None:
+      self.close_connection = True
+      self._send(*refused)
+      return
     parsed = urlparse(self.path)
     allowed = self._routes.get(parsed.path)
 
@@ -367,6 +405,16 @@ class WebrtcdHandler(BaseHTTPRequestHandler):
       elif parsed.path == "/schema":
         services = parse_qs(parsed.query).get("services", [""])[0]
         result = self._run(handle_get_schema(self.server.state, services))
+      # KOVA: separate route fails closed against older daemons.
+      elif parsed.path == "/kovalink/stream":
+        # KOVA: a VPN offer carries kova_vpn_host (gateway/camera.py); an invalid one makes no session.
+        try:
+          body, vpn_host = kova_webrtcd.split_vpn_host(self._read_body())
+        except ValueError:
+          result = _json_response({"error": "invalid_vpn_host"}, status=400)
+        else:
+          result = self._run(handle_get_stream(self.server.state, body, self.headers.get_content_type(), preserve_viewer=True,
+                                               vpn_host=vpn_host))
       elif parsed.path == "/stream":
         result = self._run(handle_get_stream(self.server.state, self._read_body(), self.headers.get_content_type()))
       else:  # /notify

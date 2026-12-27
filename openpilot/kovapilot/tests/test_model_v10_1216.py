@@ -17,6 +17,9 @@ SCARAB = "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c"
 LIGHT_SPEED_2 = "b4dead3ee091d66ab002a6b8e716c26f4f79e3c931e4be5f48e017ba92f6e960"
 N16 = "52205044e136efb64a6a841c9b016cf35b1db81186dd0f941b62eee5ebdcde24"
 TINYGRAD_10 = "9ae5c0bd3d41b172e156ad3298b7be17d9321afe"
+# kova_chestnut_1222: the bundled big model is comma's Impala as #39712 rebuilt it for the tinygrad pinned now (in place of Springbock)
+IMPALA = "783a98750558ec313a4896833210c2f0c836facf594c6a08f5d8d030266a4ce1"
+TINYGRAD_IMPALA = "e63b7b7e353daf37c7532b7f80067b5c1f33bb15"
 
 
 def test_tables_name_the_two_comma_1_0_models():
@@ -27,19 +30,20 @@ def test_tables_name_the_two_comma_1_0_models():
           table["driving_supercombo.onnx"]["size"]) == ("Scarab Model", SCARAB, 69699274)
   assert table["driving_supercombo.onnx"]["modelId"] == "22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1"
   assert (table["big_driving_tinygrad.pkl"]["displayName"], table["big_driving_tinygrad.pkl"]["sha256"],
-          table["big_driving_tinygrad.pkl"]["size"]) == ("Springbock Model", SPRINGBOCK, 764648487)
+          table["big_driving_tinygrad.pkl"]["size"]) == ("Impala Model", IMPALA, 762157906)  # kova_chestnut_1222
   assert table["big_driving_tinygrad.pkl"]["modelId"] == \
-    "f22e06e5-3b3f-48d2-a6b9-2f32dc20e707/56320/96459b27-133d-440c-9c50-3eb0f95bcb58/32768"
-  assert table["big_driving_tinygrad.pkl"]["evidence"]["commit"].startswith("83fa09bf8")
+    "817790d4-5c07-4489-93d1-d96f3608f42d/56320/7b28765f-05db-4829-9f83-ad42645e1906/24576"
+  assert table["big_driving_tinygrad.pkl"]["evidence"]["commit"].startswith("91a66769c")
   assert table["driving_supercombo.onnx"]["evidence"]["commit"].startswith("64dce15d2")
 
 
 def test_catalog_builtin_is_springbock_on_the_1_0_tinygrad():
   catalog = load_catalog()
   builtin = catalog.builtin
-  assert (builtin["modelId"], builtin["sha256"], builtin["sizeBytes"]) == ("springbock-165e00a3", SPRINGBOCK, 764648487)
-  assert builtin["runtime"] == {"status": "builtin", "tinygrad": TINYGRAD_10}
-  assert builtin["checkpoint"] == "f22e06e5-3b3f-48d2-a6b9-2f32dc20e707/56320/96459b27-133d-440c-9c50-3eb0f95bcb58/32768"
+  # kova_chestnut_1222: Impala on tinygrad e63b7b7e (Springbock, 9ae5c0bd, is listed as 'mismatch')
+  assert (builtin["modelId"], builtin["sha256"], builtin["sizeBytes"]) == ("impala-783a9875", IMPALA, 762157906)
+  assert builtin["runtime"] == {"status": "builtin", "tinygrad": TINYGRAD_IMPALA}
+  assert builtin["checkpoint"] == "817790d4-5c07-4489-93d1-d96f3608f42d/56320/7b28765f-05db-4829-9f83-ad42645e1906/24576"
   assert catalog.by_id["light-speed-2-b4dead3e"]["runtime"]["status"] == "mismatch"  # built for tinygrad ec91b74b
   assert catalog.by_id["n16-nav-52205044"]["runtime"]["status"] == "unverified"
 

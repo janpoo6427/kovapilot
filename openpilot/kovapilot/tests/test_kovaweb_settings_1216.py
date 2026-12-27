@@ -28,7 +28,11 @@ from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
 CATALOG = load_bundled_catalog()
 SETTINGS = CATALOG["settings"]
 REBOOT = {"steering.always_on", "steering.stock_hands_off_clear", "steering.auto_blinker", "engagement.auto_cruise",
-          "engagement.lane_departure_haptic", NATIVE_KEY}
+          "engagement.lane_departure_haptic", NATIVE_KEY,
+          "labs.small_model_first",  # KOVA kova_smallfirst_1217: the new switch, read once at the start (next start)
+          "steering.lateral_delay",  # KOVA kova_latdelay_1219: read once when lagd starts (next start)
+          "steering.torque_limit",  # KOVA kova_latdelay_1219: card's bit once per start (next start)
+          "steering.low_speed_gain"}  # KOVA kova_lowsteer_1219: read once when the torque controller is made (next start)
 
 
 class Params:

@@ -89,7 +89,14 @@ struct KovaCameraEvents @0x80ae746ee2596b11 {
   events @0 :List(KovaCameraEvent);
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+# KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22 '처음 켜질 때는 소리나게 A로 반영해줘'): the reserved struct of Event kovaAutoCruisePress @115: CustomReserved8
+# renamed, its ID kept. card sends it on the stock automatic cruise path when a time changes: comma's last automatic cruise press (the
+# Tesla wheel press, the Hyundai/Kia SET press copies) and the driver's last own press, card monotonic ns; selfdrived leaves out the
+# engage sound of the car's cruise coming on just after comma's press (kovapilot/bridges/auto_cruise_press.py).
+# KOVA: 콤마 자동 크루즈 누름·운전자 누름 시각(card 단조 ns) — selfdrived 가 콤마 누름 바로 뒤 차 크루즈 켜짐의 켜짐 소리만 뺌.
+struct KovaAutoCruisePress @0xf416ec09499d9d19 {
+  commaPressNanos @0 :UInt64;   # comma's last press of this card run (seen the step after it was sent), 0 none
+  driverPressNanos @1 :UInt64;  # the driver's last cruise button (SET, RES, MAIN, CANCEL) or real right wheel frame other than idle, 0 none
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {
