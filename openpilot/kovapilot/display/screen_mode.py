@@ -6,8 +6,10 @@ the camera, path, HUD and confidence ball are not drawn and the camera frames ar
 fading out included, the clock is hidden and comes back in the same place (janpoo 12/03 15:55, ① B); route guidance
 takes the clock's whole area while it is on (clock_route_view, kova_clockui_1203). Display only: car control never reads this.
 
-The clock follows the comma's own time zone (the OS local time, /etc/localtime) and re-reads it about once a minute, so
-a changed time zone shows without restarting the UI. It takes a random place inside its area each time it appears and,
+The clock shows Korea time by default (KovaParams display.clock_timezone 0: UTC+9, whatever the comma's time zone
+and tzdata are; KOVA kova_clocktz_1225, janpoo 12/25 17:03:49 'A') or, with 1, the comma's own time zone (the OS local
+time, /etc/localtime), re-read about once a minute so a changed time zone shows without restarting the UI.
+It takes a random place inside its area each time it appears and,
 while it stays on screen, moves again every 10 minutes (janpoo 12/03 14:29, ⑧ B). Everything here is plain Python so it
 can be tested without a window.
 """
@@ -25,6 +27,18 @@ SCREEN_MODE_CLOCK = 1
 SCREEN_MODES = (SCREEN_MODE_DRIVING, SCREEN_MODE_CLOCK)
 DEFAULT_SCREEN_MODE = SCREEN_MODE_DRIVING
 
+# KOVA kova_clocktz_1225 (janpoo 12/25 16:55:16 message 1585928904932069489 'the clock is off in Korea', 17:03:49 message
+# 1585931059319676939 'A'): the clock's time zone. 0 Korea: UTC+9 always (Korea keeps no daylight saving time), whatever
+# /etc/localtime and the tzdata on the comma say. 1 the comma system time zone: the OS local time as before. Only the clock's
+# time, date and weekday change; the comma's own time and the times in its logs stay as they are.
+# KOVA: 시계 시간대 — 0 한국(UTC+9 고정, 일광 절약 없음, 콤마 시간대·tzdata 상관없음, 기본) · 1 콤마 시스템 시간대(지금까지 동작).
+CLOCK_TIMEZONE_KEY = "display.clock_timezone"
+CLOCK_TIMEZONE_KOREA = 0
+CLOCK_TIMEZONE_SYSTEM = 1
+CLOCK_TIMEZONES = (CLOCK_TIMEZONE_KOREA, CLOCK_TIMEZONE_SYSTEM)
+DEFAULT_CLOCK_TIMEZONE = CLOCK_TIMEZONE_KOREA
+KOREA_UTC_OFFSET = 9 * 3600  # s, UTC+9
+
 # the date line in English, in the digits' font (janpoo 12/03 17:08, kova_clockui_1203); time.struct_time.tm_wday: Monday is 0
 WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 INVALID_TIME_TEXT = "--:--:--"
@@ -36,6 +50,16 @@ TIME_VALID_INTERVAL = 1.0  # s, how often the wall clock is checked for being se
 
 # Place: the clock moves to a random place inside its area each time it appears, this far from every edge (px).
 CLOCK_MARGIN = 16
+# KOVA kova_egpufix_1218 (janpoo 12/18 18:35:55, 3 A·4 A F1): the clock's area leaves this much of the page's bottom and right edge (px)
+# to the torque bar (its ink from y 204 of 240), the eGPU icon (from y 195) and the confidence ball (its band from x 494) drawn on the
+# clock page too: with CLOCK_MARGIN each of the clock's places keeps their ink 4 px or more apart (all 2444 places measured).
+# KOVA: 시계 칸 아래 24·오른쪽 25 px 는 막대·eGPU 아이콘·확신 공 자리(시계 2444 자리 모두 4 px 넘게 — 잰 것).
+# KOVA kova_clockgap_1223 (janpoo 12/23 14:11:21 글 1585162881089929349, 14:27:02 '응 A'): the clock's area leaves the bottom 36 px
+# (was 24), the smallest that keeps 16 px (CLOCK_MARGIN) of no ink between the clock and the eGPU icon, green and orange, at every place
+# on every weekday: at the lowest left place 24 gave 5 px (green) and 4 px (orange), 36 gives 17 and 16; 2444 -> 1880 places (measured).
+# KOVA: 장푸님 '시계가 egpu 아이콘하고 너무 붙어 있는 상태가 있거든, 조금 간격을 뒀으면해' — 시계 칸 아래 24 → 36 px: 모든 자리·모든 요일에서
+# 시계 글자와 eGPU 아이콘(초록·주황) 사이 빈칸 16 px 이상인 가장 작은 값(가장 가까울 때 초록 5·주황 4 → 17·16 px, 자리 2444 → 1880 — 잰 것).
+CLOCK_BOTTOM_CLEAR, CLOCK_RIGHT_CLEAR = 36, 25
 # a new place when the clock appears again after this long without being drawn (screen off, another page, a stalled frame)
 APPEAR_GAP = 0.5  # s
 # while it stays on screen it moves again every this many seconds (janpoo 12/03 14:29, ⑧ B: every 10 minutes)
@@ -70,6 +94,27 @@ def load_screen_mode(params) -> int:
   return screen_mode_from_values(state.get("values"))
 
 
+def clock_timezone_from_values(values) -> int:
+  """The clock time zone from KovaParams values; a missing or invalid value is Korea (the default)."""
+  if not isinstance(values, dict):
+    return DEFAULT_CLOCK_TIMEZONE
+  zone = values.get(CLOCK_TIMEZONE_KEY, DEFAULT_CLOCK_TIMEZONE)
+  if type(zone) is not int or zone not in CLOCK_TIMEZONES:
+    return DEFAULT_CLOCK_TIMEZONE
+  return zone
+
+
+def load_clock_timezone(params) -> int:
+  """Display-only reader for the UI (read with the other display settings). Never raises and never writes Params."""
+  try:
+    state = params.get(KOVA_PARAMS_KEY)
+  except Exception:
+    return DEFAULT_CLOCK_TIMEZONE
+  if not isinstance(state, dict):
+    return DEFAULT_CLOCK_TIMEZONE
+  return clock_timezone_from_values(state.get("values"))
+
+
 def clock_text(local: time.struct_time | None) -> tuple[str, str]:
   """The clock's two lines, 24 hour time with seconds and the date in English: ("14:05:33", "2026.12.03 THU").
   None (the wall clock isn't set yet) gives ("--:--:--", ""): the dashed time only."""
@@ -84,30 +129,54 @@ def _system_time_valid() -> bool:
 
 
 class LocalClock:
-  """The comma's local time for the clock, or None while the wall clock isn't set (system_time_valid).
+  """The time for the clock, or None while the wall clock isn't set (system_time_valid).
 
-  It uses the OS time zone like everything else on the device (no fixed UTC offset). Python reads the zone once, so
+  timezone gives the clock time zone setting (display.clock_timezone), asked on every call (the UI reads the setting with
+  the other display settings, 5 times a second, so a change shows within a second). Korea (0, also for an invalid value):
+  UTC+9 from the wall clock, so neither /etc/localtime nor tzdata matter. The comma's time zone (1, and without timezone,
+  as before kova_clocktz_1225): the OS time zone like everything else on the device. Python reads the zone once, so
   time.tzset() runs again about once a minute: a changed /etc/localtime shows within a minute, without a UI restart."""
 
   def __init__(self, *, monotonic: Callable[[], float] = time.monotonic, tzset: Callable[[], None] = time.tzset,
-               localtime: Callable[[], time.struct_time] = time.localtime, time_valid: Callable[[], bool] = _system_time_valid):
+               localtime: Callable[[], time.struct_time] = time.localtime, time_valid: Callable[[], bool] = _system_time_valid,
+               timezone: Callable[[], int] | None = None,
+               wall_time: Callable[[], float] = time.time,  # noqa: TID251 the wall clock is what the clock shows
+               gmtime: Callable[[float], time.struct_time] = time.gmtime):
     self._monotonic = monotonic
     self._tzset = tzset
     self._localtime = localtime
     self._time_valid = time_valid
+    # KOVA kova_clocktz_1225: the setting (None: the comma's time zone, as before), the wall clock and UTC for Korea time
+    self._timezone = timezone
+    self._wall_time = wall_time
+    self._gmtime = gmtime
     self._tzset_at: float | None = None
     self._valid_at: float | None = None
     self._valid = False
 
+  def zone(self) -> int:
+    """The clock time zone in use: the setting, Korea for an invalid or unreadable one, the comma's without a setting."""
+    if self._timezone is None:
+      return CLOCK_TIMEZONE_SYSTEM
+    try:
+      zone = self._timezone()
+    except Exception:
+      return DEFAULT_CLOCK_TIMEZONE
+    return zone if type(zone) is int and zone in CLOCK_TIMEZONES else DEFAULT_CLOCK_TIMEZONE
+
   def now(self) -> time.struct_time | None:
     t = self._monotonic()
-    if self._tzset_at is None or t - self._tzset_at >= TZSET_INTERVAL:
+    korea = self.zone() == CLOCK_TIMEZONE_KOREA
+    if not korea and (self._tzset_at is None or t - self._tzset_at >= TZSET_INTERVAL):
       self._tzset_at = t
       self._tzset()
     if self._valid_at is None or t - self._valid_at >= TIME_VALID_INTERVAL:
       self._valid_at = t
       self._valid = self._time_valid()
-    return self._localtime() if self._valid else None
+    if not self._valid:
+      return None
+    # KOVA kova_clocktz_1225: Korea = UTC+9 (no daylight saving); the comma's time zone = the OS local time as before
+    return self._gmtime(self._wall_time() + KOREA_UTC_OFFSET) if korea else self._localtime()
 
 
 @dataclass(frozen=True)

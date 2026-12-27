@@ -4,6 +4,8 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.kovapilot.longitudinal.velocity_feedback import apply_velocity_feedback  # KOVA kova_velfbc_1219: carrot speed feedback, braking side only
+from openpilot.kovapilot.longitudinal.stop_go import apply_stop_go  # KOVA kova_stopgo2_1223: Hyundai/Kia CAN-FD stop (현대·기아 CAN-FD 서라 상태)
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
@@ -69,6 +71,12 @@ class LongControl:
       error = a_target - CS.aEgo
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
+      output_accel = apply_velocity_feedback(self, CS, output_accel)  # KOVA kova_velfbc_1219: + min(KP x (plan speed now - vEgo), 0)
+
+    # KOVA kova_stopgo2_1223 (janpoo 12/23 16:42:17, message 1585200864056975502): Hyundai/Kia CAN-FD with openpilot longitudinal,
+    # stopping: min(plan, 0), 0 after 0.2 s standing, stopAccel if it rolls or on an uphill as before; every other car as it is.
+    # KOVA: 현대·기아 CAN-FD 서라 상태만 — min(계획, 0)·선 뒤 0.2초 0·구르면 -2.0·오르막 그대로(kovapilot/longitudinal/stop_go.py).
+    output_accel = apply_stop_go(self, CS, a_target, output_accel)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

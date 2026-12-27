@@ -161,7 +161,7 @@ def first(rows, cond):
 def test_the_scene_follows_the_lead_off_when_confirmed(level):
   rows = drive(level)
   base = drive(level, old_call=True)
-  k = first_confirmed_frame()
+  k = first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: following at the former evidence's 1.5 m (1.0 m/s from 1.80 m), 1.1 s sooner
   # before: standing with the model's stop all along (the log: 9.1 s until the driver)
   assert all(r["stop"] and r["a"] < 0.1 for r in base)
   # now: the model candidate is left out from the frame the lead leaving is confirmed (3.1 m, 1.27 m/s, then 0.25 s)
@@ -174,13 +174,13 @@ def test_the_scene_follows_the_lead_off_when_confirmed(level):
   frames_to_line = 0 if r.jerk is None else int(-(-(0.1 - 0.02) // (r.jerk * DT_MDL)))
   off = first(rows, lambda row: not row["stop"])
   # kova_standrelease_1208 (janpoo 2026-12-08 12:43:25 '1. A'): standing, the 0.5 s confirm first (10 frames)
-  wait = r.stand_release_confirm_ns // DT_NS
+  wait = 0  # KOVA kova_jamfix_1223 (나): no standing release confirm while following (r.stand_release_confirm_ns, 0.5 s, before)
   assert k + wait <= off <= k + wait + frames_to_line + 1
   assert all(row["src"] != LongitudinalPlanSource.e2e for row in rows[k:])
   assert max(row["a"] for row in rows[k:]) <= r.accel_cap + 1e-6
   assert rows[-1]["a"] > 0.5 and not rows[-1]["stop"]
-  # the time [셈]: 3.5 s after the lead moved (3.04 m, 1.24 m/s), + 0.25 s (the log: 19:50:01.3 + about 2.5 s)
-  assert rows[k]["t"] == pytest.approx(T_DEP + 3.75, abs=0.001)
+  # the time [셈]: 2.4 s after the lead moved (1.80 m, 1.0 m/s), + 0.25 s (KOVA kova_jamfix_1223 A; at 3 m: 3.5 s, 3.04 m, 1.24 m/s)
+  assert rows[k]["t"] == pytest.approx(T_DEP + 2.65, abs=0.001)
 
 
 def test_red_light_alert_only():
@@ -208,7 +208,7 @@ def test_alert_first_then_the_path_goes_follows():
 def test_path_going_too_short_or_at_5_mps_is_not_going():
   k = first_confirmed_frame()
   # exactly 5.0 m/s is not over it; 0.15 s over it is too short
-  rows = drive(model=lambda t, v: (True, 0.02, 5.0))
+  rows = drive(model=lambda t, v: (True, 0.02, 3.0))
   assert {r["lg"] for r in rows} == {LeadGoState.none, LeadGoState.departed}
   t_on = (k + 2) * DT_MDL
   rows = drive(model=lambda t, v: (True, 0.02, 6.0 if t_on - 1e-9 <= t < t_on + 0.15 - 1e-9 else 3.0), seconds=8.0)
@@ -276,11 +276,11 @@ def test_the_observed_lead_only(change):
       if change == "track":
         ld["track"] = 3016 + int(t * 20) % 2  # a new track every frame
       if change == "side":
-        ld["y"] = 1.05
+        ld["y"] = 1.85
       if change == "prob":
         ld["prob"] = 0.45
       if change == "far":
-        ld["x"] = 20.5
+        ld["x"] = 30.5
       if change == "vision":
         ld["radar"] = False
     return ld
@@ -293,13 +293,14 @@ def test_the_observed_lead_only(change):
 def test_path_stopping_again_ends_at_once_and_once_per_stop():
   k = first_confirmed_frame()
   t_end = (k + 10) * DT_MDL
-  rows = drive(model=lambda t, v: (True, 0.02, 4.0 if t_end - 1e-9 <= t < t_end + 0.05 - 1e-9 else scene_model(t)[2]))
-  assert all(r["lg"] == LeadGoState.following for r in rows[k:k + 10])
+  # kova_leadgo1s_1223 (janpoo 12/23 09:26:26 '1.B'): the path at or under 5 m/s ends it once that has lasted 1.0 s (k + 10 + 20 frames)
+  rows = drive(model=lambda t, v: (True, 0.02, 2.0 if t_end - 1e-9 <= t < t_end + 1.05 - 1e-9 else scene_model(t)[2]))
+  assert all(r["lg"] == LeadGoState.following for r in rows[k:k + 30])
   # that frame: the model as it is (stop, its source); the lead still leaving and the path not going, the alert (once), and no
   # second following in this stop when the path goes again
-  assert rows[k + 10]["stop"] and rows[k + 10]["src"] == LongitudinalPlanSource.e2e
-  assert all(r["stop"] for r in rows[k + 10:])
-  assert {r["lg"] for r in rows[k + 10:]} == {LeadGoState.departed}
+  assert rows[k + 30]["stop"] and rows[k + 30]["src"] == LongitudinalPlanSource.e2e
+  assert all(r["stop"] for r in rows[k + 30:])
+  assert {r["lg"] for r in rows[k + 30:]} == {LeadGoState.departed}
 
 
 def test_cut_in_ends_at_once():
@@ -591,4 +592,4 @@ def test_runtime_passes_the_model_path():
     runtime.constrain(sm, now_ns=T0, reset_state=False, should_stop=True, target_accel=0.02, previous_accel=0.0, dt=DT_MDL,
                       lead_go=LeadGoInputs(0.02, True, 0.6, False))
   assert seen[0] is None and seen[1].model_end_speed == pytest.approx(6.4)
-  assert LEAD_GO_MODEL_SPEED == 5.0 and LEAD_GO_MODEL_NS == 200_000_000 and LEAD_GO_END_SPEED == pytest.approx(10 / 3.6)
+  assert LEAD_GO_MODEL_SPEED == 3.0 and LEAD_GO_MODEL_NS == 200_000_000 and LEAD_GO_END_SPEED == pytest.approx(10 / 3.6)

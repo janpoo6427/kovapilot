@@ -140,6 +140,13 @@ def feed(submaster):
 def run_page(app, submaster, monkeypatch, mode, enabled, destination, frames=30):  # noqa: F811
   """the onroad page in that mode for some frames with these route guidance flags: (what drew, the last screen, the camera area)"""
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+  # KOVA kova_navfade_1223 (janpoo 12/23 13:35 '17.A'): each run starts from new shared wheel fades (hud_renderer / long_indicator keep one
+  #  status_fade per module from the tests before: a leftover drew the wheel 254 in the first run, 255 in the second). Test only, car code 0.
+  # KOVA: 그리기 전 공용 핸들 페이드 둘을 새것으로(앞 시험 찌꺼기면 첫 그림 핸들 254·둘째 255). 시험만, 차 코드 0줄.
+  from openpilot.selfdrive.ui.mici.onroad import hud_renderer, long_indicator
+  from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
+  for module in (hud_renderer, long_indicator):
+    monkeypatch.setattr(module, "status_fade", StatusFade(0.1))
   submaster.frame = 1
   for name, value in (("sm", submaster), ("started", True), ("ignition", True), ("started_time", time.monotonic()), ("_started_frame", 0),
                       ("screen_mode", mode), ("navigation_enabled", enabled), ("nav_destination_set", destination),
@@ -207,3 +214,26 @@ def test_switch_off_pages_draw_route_guidance_as_before(app, sm, params_on, monk
     assert "ClockRouteView" in calls and "NavigationPanel" not in calls and "ClockView" not in calls
   _, screen0, _ = run_page(app, sm, monkeypatch, mode, False, False)
   assert not np.array_equal(screen, screen0)  # the route guidance shows on the screen (the pixel check above sees it)
+
+
+# KOVA kova_navfade_1223 (janpoo 12/23 13:35:28 '17.A'): the clock page pixel for pixel also when a test before left the shared wheel fades
+#  (hud_renderer / long_indicator status_fade, one per module) part way: DISENGAGED weight x, ENGAGED 1 - x. 2.73e-11 (test_clock_view, then
+#  nav[0]), 1e-9 and 3e-6 drew the wheel 254 then 255 (kova_navflaky_1223), 1.0 passed. The driving page's pixels stay out, as above.
+# KOVA: 앞 시험이 공용 핸들 페이드에 찌꺼기(멈춤 x·켬 1-x)를 남겨도 시계 화면 두 그림이 픽셀까지 같음(2.73e-11·1e-9·3e-6 은 고치기 전
+#  핸들 254→255 로 실패, 1.0 은 통과). 운전 화면 픽셀은 위 시험처럼 안 견줌. 차 코드 0줄.
+@headless
+@pytest.mark.parametrize("leftover", [2.73e-11, 1e-9, 3e-6, 1.0])
+def test_switch_on_pages_draw_no_route_guidance_after_a_leftover_status_fade(app, sm, params_on, monkeypatch, leftover):  # noqa: F811
+  from openpilot.selfdrive.ui.mici.onroad import hud_renderer, long_indicator
+  from openpilot.selfdrive.ui.mici.onroad.status import STATUSES, StatusFade
+  weights = {UIStatus.DISENGAGED: leftover, UIStatus.ENGAGED: 1.0 - leftover, UIStatus.OVERRIDE: 0.0}
+  for module in (hud_renderer, long_indicator):
+    fade = StatusFade(0.1)
+    fade._weights.x = np.array([weights[status] for status in STATUSES])
+    fade._weights.initialized = True  # stepped by a test before: it fades on from there
+    monkeypatch.setattr(module, "status_fade", fade)
+  state = fresh_state()
+  calls, screen, area = run_page(app, sm, monkeypatch, SCREEN_MODE_CLOCK, state.navigation_enabled, state.nav_destination_set)
+  calls0, screen0, area0 = run_page(app, sm, monkeypatch, SCREEN_MODE_CLOCK, False, False)
+  assert calls == calls0 and area == area0
+  assert np.array_equal(screen, screen0)

@@ -62,6 +62,12 @@ def test_preparing_while_starting_up_then_gone(monkeypatch, tmp_path):
     assert not _preparing(runtime)
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 def test_held_pedal_starts_the_moment_comma_is_ready(monkeypatch, tmp_path):
   # decision 1: pressed long before the start-up ended, held: the start comes when the conditions held 1 s
   runtime = _runtime(monkeypatch, tmp_path)
@@ -77,12 +83,14 @@ def test_held_pedal_starts_the_moment_comma_is_ready(monkeypatch, tmp_path):
   panda.controlsAllowed = True
   for _ in range(10):
     assert not runtime.step(GAS)
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
   assert not _preparing(runtime)
-  assert runtime.sd.state_machine.state == State.overriding
+  # KOVA kova_lowspeedlead_1220: no start at 18 km/h without a lead - the state stays disabled, the release does not start either
+  assert runtime.sd.state_machine.state == (State.overriding if SLOW_NO_LEAD_STARTS else State.disabled)
   runtime.cs.gasPressed = False
-  assert runtime.step()
-  assert runtime.sd.state_machine.state == State.enabled
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
+  assert runtime.sd.state_machine.state == (State.enabled if SLOW_NO_LEAD_STARTS else State.disabled)
 
 
 def test_held_pedal_without_authority_starts_at_the_release(monkeypatch, tmp_path):
@@ -101,7 +109,8 @@ def test_held_pedal_without_authority_starts_at_the_release(monkeypatch, tmp_pat
   for _ in range(20):
     assert not runtime.step(GAS)
   runtime.cs.gasPressed = False
-  assert runtime.step()
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
 
 
 def test_release_start_soon_after_drive_needs_no_twenty_seconds(monkeypatch, tmp_path):
@@ -121,7 +130,8 @@ def test_release_start_soon_after_drive_needs_no_twenty_seconds(monkeypatch, tmp
     assert not runtime.step(GAS)
   runtime.cs.gasPressed = False
   panda.controlsAllowed = True
-  assert runtime.step()
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
 
 
 def test_release_start_keeps_the_entry_blocks(monkeypatch, tmp_path):

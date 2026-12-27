@@ -11,6 +11,7 @@ import pytest
 
 from openpilot.cereal import log
 from openpilot.kovapilot.tests.test_always_lateral_runtime import Drive
+from openpilot.kovapilot.bridges.always_lateral_runtime import SOFT_FAULT_HOLD_NS, STEP_NS
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET
 
 EventName = log.OnroadEvent.EventName
@@ -54,6 +55,11 @@ def test_gear_change_alone_pauses(gear):
 def test_gear_change_with_a_real_fault_warns(gear, fault):
   d = Drive()
   d.cruise_engage_then_cancel()
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '1. A', 07:55:18 'A'): a SOFT_DISABLE fault counts after 0.5 s in a row - it lasts
+  # that long first, the asserted step is the one past 0.5 s. KOVA: SOFT 오류는 0.5초 넘게 이어 줌(그다음 걸음이 끄는 걸음)
+  if ET.SOFT_DISABLE in EVENTS[fault]:
+    d.cs.gearShifter = gear
+    d.step(EventName.wrongGear, fault, n=SOFT_FAULT_HOLD_NS // STEP_NS)
   assert _gear(d, gear, fault) == [EventName.alwaysLateralUnavailable]
   assert not d.rt.engaged
 
@@ -81,7 +87,7 @@ def test_wrong_gear_without_a_gear_change_warns():
   # an unknown gear (signal fault) is not the driver leaving Drive
   d = Drive()
   d.cruise_engage_then_cancel()
-  assert _gear(d, "unknown") == [EventName.alwaysLateralUnavailable]
+  assert _gear(d, "unknown") == [] and d.step(EventName.wrongGear, n=50) == [EventName.alwaysLateralUnavailable]  # kova_sorrev_1219: > 0.5 s
 
 
 def test_lfa_off_and_cruise_engaged_unchanged():

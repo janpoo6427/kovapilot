@@ -27,6 +27,7 @@ from openpilot.cereal import log
 from openpilot.kovapilot.addon import plannerd as kova_plannerd  # kova_up10_1215 3부: plannerd's KOVA body moved there
 from openpilot.common.realtime import DT_MDL
 import openpilot.kovapilot.config.personality_weights as pw
+from openpilot.kovapilot.config import upstream_v10
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.kovapilot.tests.test_free_road_raise import set_model
 from openpilot.selfdrive.controls import plannerd
@@ -239,6 +240,10 @@ def test_no_overshoot_and_jerk_within_the_cruise_limits(level, scene, model_acce
   # speed is reached, the car does not go further over it than before, and the output moves no faster than before (the cruise
   # jerk limits). Measured exception (kova_personaccel_1204, kept): level 1 slowing down at 0.8 dips further under the lowered
   # set speed (1.8 km/h, before 1.1) and, with the model asking 1.5 m/s^2, comes back over it by 0.8 km/h (before 0.5).
+  # KOVA feature/longitudinal-stock-acceleration (janpoo 12/18 17:16 'A'): checks the KOVA free road policy, as the branch's own
+  # tests do (legacy_acceleration); the stock 1.0 default is test_stock_boost_model_holding_keeps_the_speed.
+  # KOVA: 옛 KOVA 빈 길 정책으로 잼(가지 시험과 같은 꼴), 순정 1.0 기본은 아래 새 시험.
+  monkeypatch.setattr(upstream_v10, "ACCEL_BOOST", False)
   before_kph, after_kph = scene
   kw = {"v0_kph": before_kph, "set_kph": step_set(before_kph, after_kph), "personality": level, "seconds": 55.0,
         "model_accel": model_accel}
@@ -251,6 +256,20 @@ def test_no_overshoot_and_jerk_within_the_cruise_limits(level, scene, model_acce
   # kova_up10_1215 4부: the jerk limit at the speed the cruise candidate was planned from (comma 1.0 #39589, Row.v_plan), was r.v
   speeds = [r.v_plan for r in rows]
   assert jerk_excess([r.a for r in rows], speeds) <= max(jerk_excess([r.a for r in before], [r.v_plan for r in before]), 0.0) + 1e-6
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("scene", ((60.0, 80.0), (80.0, 100.0)))
+def test_stock_boost_model_holding_keeps_the_speed(level, scene, monkeypatch):
+  # KOVA feature/longitudinal-stock-acceleration (janpoo 12/18 17:16 'A'): with the stock 1.0 acceleration (ACCEL_BOOST) the
+  # KOVA free road raise is off, so a raised set speed is not chased while the model holds its speed (measured 12/18: 0 km/h
+  # in 55 s on every level; the KOVA policy reached it in 8.6 to 14.0 s).
+  # KOVA: 순정 1.0 가속에서는 모델이 속도 유지면 설정 속도를 올려도 안 따라감(12/18 잰 값: 55초 0 km/h, 옛 정책 8.6~14.0초).
+  monkeypatch.setattr(upstream_v10, "ACCEL_BOOST", True)
+  before_kph, after_kph = scene
+  rows = drive(v0_kph=before_kph, set_kph=step_set(before_kph, after_kph), personality=level, seconds=55.0, model_accel=0.0)
+  assert reach_time(rows, after_kph) is None
+  assert max(r.v for r in rows) / KPH <= before_kph + 0.5
 
 
 @pytest.mark.parametrize("first,second,model_accel,v0_kph,set_kph,expected", [

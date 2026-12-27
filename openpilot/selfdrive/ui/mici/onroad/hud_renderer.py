@@ -15,6 +15,7 @@ from openpilot.kovapilot.display.limit_hud import LimitHud  # KOVA kova_limithud
 from openpilot.kovapilot.addon.mici_hud_renderer import MiciHudAddon  # KOVA kova_up10_1215 5부: 시계 화면 왼쪽 위(믹스인)
 from openpilot.kovapilot.display.section_hud import SectionHud  # KOVA kova_sectionavgimpl_1213: 구간 평균 한 줄(보기만)
 from openpilot.kovapilot.display.personality_name import personality_text  # KOVA kova_up10_1215 5부: 성향 글 넷째 칸 = 설정 이름
+from openpilot.kovapilot.display.set_speed_display import set_speed_kph  # KOVA kova_teslasetnum_1219: 테슬라 설정 숫자 = TACC 숫자
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -195,7 +196,7 @@ class HudRenderer(MiciHudAddon, Widget):  # KOVA kova_up10_1215 5부: 시계 화
 
     car_state = sm['carState']
 
-    set_speed = car_state.vCruiseCluster
+    set_speed = set_speed_kph(car_state, ui_state.CP)  # KOVA kova_teslasetnum_1219: 테슬라 TACC 켬 = TACC 숫자(낮춘 목표는 옆 LIMIT)
     engaged = sm['selfdriveState'].enabled
     if (set_speed != self.set_speed and engaged) or (engaged and not self._engaged):
       self._set_speed_changed_time = rl.get_time()
@@ -256,6 +257,9 @@ class HudRenderer(MiciHudAddon, Widget):  # KOVA kova_up10_1215 5부: 시계 화
       self._chestnut_fade_time = rl.get_time()
       self._chestnut_icon = icon
     visible = loading or rl.get_time() - self._chestnut_fade_time < SET_SPEED_PERSISTENCE
+    # KOVA kova_egpufix_1218 (janpoo 12/18 18:35:21 '1. B'): connected (green), FAILED and UNCOMPILED (orange) stay on (kovapilot/addon).
+    # KOVA: eGPU 아이콘 연결·FAILED·UNCOMPILED 는 2.5 s 뒤에도 남김(LOADING·DISCONNECTED 그대로).
+    visible = visible or self._kova_chestnut_keep()
     alpha = self._chestnut_alpha_filter.update(visible)
     if alpha < 1e-2:
       return
@@ -301,7 +305,9 @@ class HudRenderer(MiciHudAddon, Widget):  # KOVA kova_up10_1215 5부: 시계 화
     # KOVA: 제한 표시가 보이는 동안(끝나고 2초 포함)에도 설정 속도 보임 — 꺼지면 전처럼(바뀐 뒤 2.5초·알파 필터) 사라짐.
     # KOVA kova_up10_1215: the comma 1.0 personality popup (#39567) keeps its 2.5 s after a change. KOVA: 순정 1.0 성향 글은 바뀐 뒤 2.5초.
     recent = 0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE
-    shown = recent or self._kova_limit.shown(ui_state) is not None
+    # KOVA kova_speedset_1220 (janpoo 12/20 17:19:22 '셋트야'): shown by the one rule of the set speed, the limit display and the section line
+    # (addon _kova_speed_set_on: cruise set, engaged, recent or a limit number). KOVA: 설정 속도·제한·구간 묶음 규칙 하나를 따름.
+    shown = self._kova_speed_set_on(recent)
     engaged = 1 - self._status.weight(UIStatus.DISENGAGED)
     alpha = self._set_speed_alpha_filter.update(shown and self._can_draw_top_icons and not (recent and self._show_personality)) * engaged
     personality_alpha = self._personality_alpha_filter.update(recent and self._can_draw_top_icons and self._show_personality)

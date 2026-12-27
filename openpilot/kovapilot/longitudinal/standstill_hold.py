@@ -5,13 +5,37 @@ janpoo 12/01 08:26: "밀림은 크루즈 상태, 종방향 제어 상태에 상�
 ground. Hyundai CAN-FD angle steering with openpilot longitudinal only (hold_available): opendbc sends the hold frame
 (SCC_CONTROL StopReq with a deceleration, opendbc/car/hyundai/standstill_hold.py) while CarControl.kovaStandstillHold is
 set, and panda accepts it without controls only while the car stands or rolls slower than 1.0 m/s.
+kova_stopgo2_1223 (janpoo 2026-12-23 16:11:02 message 1585192997786484787 'the hill hold works like the car's own, that is
+enough', 16:42:17 message 1585200864056975502 '추천대로' 3 A) changed 12/01's 'whatever the cruise state': no hold starts with
+cruise off or in standby (the car's AUTO HOLD / HAC there), and the planner's start lets go in the frame longcontrol stops
+stopping (no 0.2 s confirm, opendbc no longer keeps StopReq for the slope). Kept: the uphill stop while cruising (-2.0 with
+StopReq), the soft hold, every release below and panda's limits.
+KOVA: (kova_stopgo2_1223, 장푸님 12/23 16:42:17 '추천대로' ③ A — 12/01 '크루즈·종방향 상태와 상관없이' 를 바꿈) 크루즈 꺼짐·대기
+때 잡기 시작 0(순정 AUTO HOLD·HAC 에 맡김) · 콤마 출발은 stopping 이 끝나는 그 장에 같이 놓음(0.2초 확인·경사만큼 StopReq 더
+쥠 뺌) · 크루즈 중 오르막 정차 잡기(-2.0+StopReq)·소프트 홀드·놓는 조건(브레이크·P/R/N·AUTO HOLD·주차 브레이크·악셀)·판다 그대로.
+kova_stopgo3_1223 (janpoo 2026-12-23 17:46:06 message 1585216924869206111: a brake when the car moves against the gear on a slope
+helps safety, not at once, the car's own by default and a user setting to turn it on; 18:01:21 message 1585220762468487201
+'A로하자'): the setting HILL_ROLLBACK_KEY 'Hill rollback brake (cruise off)', off by default, on hold_available cars only
+(condition hillRollbackHold). On, with cruise off or in standby (CarControl.longActive false) a hold also starts in Drive on an
+uphill of HOLD_MIN_PITCH_DEG or more with neither pedal, no stock AUTO HOLD and no parking brake once the car rolls back
+(kovaRollingBackward faster than REGRAB_BACK_SPEED) and slower than REGRAB_MAX_SPEED (panda takes the hold frame below 1.0 m/s
+only and nothing else keeps a rolling back start there); never while it stands or stops (no hold before it rolls). It ends as
+every hold below; rolling back again holds again. Reverse is left out. controlsd reads it on the first frame and then every
+SETTING_READ_EVERY frames (1 s) by the definition's judgement (setting_conditions.car_effective); a failed read runs off.
+KOVA: (kova_stopgo3_1223, 장푸님 12/23 18:01:21 'A로하자') 새 설정 '오르막 밀림 잡기 (크루즈 꺼짐)' 기본 꺼짐 — 켜면 크루즈 꺼짐·대기 때
+D·오르막 1.5° 이상·페달 0·AUTO HOLD·주차 브레이크 아님에서 뒤로 0.05 m/s 넘게(0.8 m/s 밑) 구를 때만 잡음(선 채로·서는 중 안 잡음),
+놓는 조건 그대로·다시 구르면 다시 잡음·R 뺌 · 1초마다 읽음(못 읽으면 끔).
 
-One state, the same for every cruise state (engaged, standby, off with the MAIN off): idle or holding.
+One state, the same for every cruise state until kova_stopgo2_1223 (engaged, standby, off with the MAIN off): idle or holding.
 Holding starts (all of them):
 - Drive, an uphill of HOLD_MIN_PITCH_DEG or more (comma's calibrated pitch), neither pedal, no stock AUTO HOLD holding, no
   parking brake,
 - the car stands, rolls back, or is stopping (slower than HOLD_START_SPEED and slowing down): before it rolls back,
 - with openpilot longitudinal active, only while longcontrol stops (or the car rolls back): driving is the planner's.
+  Since kova_stopgo2_1223 only with openpilot longitudinal active (not with cruise off or in standby; a hold under way still
+  ends only as below).
+- kova_stopgo3_1223: with the setting HILL_ROLLBACK_KEY on, also with cruise off or in standby once the car rolls back (faster
+  than REGRAB_BACK_SPEED, slower than REGRAB_MAX_SPEED), never while it stands or stops.
 Soft hold (decision 1 A, also on flat ground): openpilot engaged standing within SOFT_ENGAGE_WINDOW_NS after the brake was
 released (pedal_resume's soft hold start, standing with the brake longer than 0.6 s) holds until the accelerator, or until
 the planner starts behind a lead (a car ahead that drives off); without a lead it stays until the accelerator.
@@ -23,7 +47,8 @@ Holding ends:
   sooner (kova_holdrel_1202, janpoo 12/02 14:40 decision 1 B): the pedal as deep as the slope needs (gas_depth_needed:
   5 % up to 3 degrees, 10 % up to 6, 20 % above) for GAS_DEPTH_NS. A lighter press keeps the full GAS_RELEASE_NS.
 - openpilot longitudinal starting (longcontrol out of stopping with an acceleration above 0) for GO_CONFIRM_NS: opendbc
-  then keeps StopReq until the sent acceleration holds the slope (decision 3 B).
+  then keeps StopReq until the sent acceleration holds the slope (decision 3 B). Since kova_stopgo2_1223 GO_CONFIRM_NS is 0
+  (in that frame) and opendbc sends the normal frame at once.
 Holding again on the accelerator (kova_holdrel_1202 decision 2 A): after an uphill accelerator release with the car not
 rolling back, while it has not driven off yet (HOLD_START_SPEED), rolling back faster than REGRAB_BACK_SPEED (and slower
 than REGRAB_MAX_SPEED, within panda's hold limit) holds once more although the accelerator is still pressed; that launch
@@ -58,8 +83,14 @@ GAS_DEPTH = (0.05, 0.10, 0.20)         # pedal depth (carState.gas 0..1) that le
 GAS_DEPTH_NS = 100_000_000             # the pedal that deep this long lets go
 REGRAB_BACK_SPEED = 0.05               # m/s backwards after the accelerator release: hold once more (decision 2 A)
 REGRAB_MAX_SPEED = 0.8                 # m/s: only below panda's HYUNDAI_CANFD_HOLD_MAX_SPEED (1.0) with a margin
-GO_CONFIRM_NS = 200_000_000            # longcontrol starting this long before the hold lets go (sunnypilot's 0.2 s)
+# KOVA kova_stopgo2_1223 ③(ㄴ) (janpoo 12/23 16:42:17 '추천대로'): 0 = the hold lets go in the frame longcontrol stops stopping (was
+# 200_000_000, sunnypilot's 0.2 s). KOVA: 0.2초 확인 뺌 — stopping 이 끝나는 그 장에 같이 놓음.
+GO_CONFIRM_NS = 0                      # longcontrol starting this long before the hold lets go
 SOFT_ENGAGE_WINDOW_NS = 1_000_000_000  # an engagement standing this soon after the brake release is a soft hold
+# KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): the setting 'Hill rollback brake (cruise off)', off by default, read
+# every second. KOVA: 오르막 밀림 잡기 설정 키(기본 꺼짐)·1초마다 읽음.
+HILL_ROLLBACK_KEY = "engagement.hill_rollback_hold"
+SETTING_READ_EVERY = 100               # controlsd frames (1 s at 100 Hz): read on the first frame, then every SETTING_READ_EVERY
 CUT_IN_MAX_Y = 1.5                     # m: kova_lead2_1202 decision 2 B, the cut-in car is within my lane
 CUT_IN_GO_SPEED = MIN_DEPARTURE_MPS    # m/s: the cut-in car this fast drives off (slower: it still stands)
 
@@ -105,6 +136,7 @@ class StandstillHoldInputs:
   has_lead: bool            # longitudinalPlan.hasLead
   gas: float = 0.0          # carState.kovaGasDepth 0..1 (0 when the car does not report it: the full GAS_RELEASE_NS)
   cut_in_v: float | None = None  # the cut-in car's speed (cut_in_speed), None without one this frame
+  rollback_hold: bool = False  # KOVA kova_stopgo3_1223: the setting HILL_ROLLBACK_KEY as the car runs it (off: False)
 
 
 def cut_in_speed(sm, now_ns: int) -> float | None:
@@ -121,15 +153,75 @@ def cut_in_speed(sm, now_ns: int) -> float | None:
   return float(two.vLead)
 
 
-def hold_inputs(now_ns: int, CS, CC, stopping: bool, has_lead: bool, cut_in_v: float | None = None) -> StandstillHoldInputs:
+def hold_inputs(now_ns: int, CS, CC, stopping: bool, has_lead: bool, cut_in_v: float | None = None,
+                rollback_hold: bool = False) -> StandstillHoldInputs:
   """controlsd: the inputs from this frame's carState and the carControl it publishes (orientationNED already set)."""
   return StandstillHoldInputs(
     now_ns=now_ns, drive=str(CS.gearShifter) == "drive", pitch_deg=pitch_deg(list(CC.orientationNED)), v_ego=CS.vEgo,
     a_ego=CS.aEgo, standstill=CS.standstill, rolling_backward=CS.kovaRollingBackward, brake_pressed=CS.brakePressed,
     gas_pressed=CS.gasPressed, oem_hold=CS.brakeHoldActive, parking_brake=CS.parkingBrake, enabled=CC.enabled,
     long_active=CC.longActive, stopping=stopping, accel=CC.actuators.accel, has_lead=has_lead, gas=CS.kovaGasDepth,
-    cut_in_v=cut_in_v,
+    cut_in_v=cut_in_v, rollback_hold=rollback_hold,
   )
+
+
+def read_hill_rollback(params) -> int:
+  """KOVA kova_stopgo3_1223: the saved HILL_ROLLBACK_KEY (0 off, 1 on). Never raises: 0 then."""
+  try:
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[HILL_ROLLBACK_KEY]
+    return value if type(value) is int and value in (0, 1) else 0
+  except Exception:
+    return 0
+
+
+def running_hill_rollback(params, CP) -> bool:
+  """KOVA kova_stopgo3_1223: the switch as the car runs it, by the one judgement of the definition (condition hillRollbackHold:
+  hold_available), as KovaLink shows it. Raises when it cannot be read (HillRollbackSetting runs off then)."""
+  from openpilot.kovapilot.config.kova_params import bundled_setting
+  from openpilot.kovapilot.config.kova_params_cache import kova_values
+  from openpilot.kovapilot.config.setting_conditions import car_effective
+  return car_effective(bundled_setting(HILL_ROLLBACK_KEY), kova_values(params), CP, params) == 1
+
+
+class HillRollbackSetting:
+  """KOVA kova_stopgo3_1223: controlsd's reader of HILL_ROLLBACK_KEY (made with the StandstillHold): read on the first frame and
+  then every SETTING_READ_EVERY frames; a failed read runs off (logged once). KOVA: 첫 장과 1초마다 읽음, 못 읽으면 끔.
+  KOVA kova_codeclean_1225 (janpoo 12/25 18:01:19 '1안 진행해줘'): each read looks at the stamps (inode, mtime, size) of the saved
+  KovaParams file and of kova_params.json first and judges again only when one of them changed since the last good judgement (as
+  LiveProfiles and CurveSlowdownPreference: kova_params_cache saved_stamp / file_stamp). The judgement reads nothing else: its one
+  condition hillRollbackHold is this start's CarParams only. A stamp that cannot be seen (no saved file) or a failed read: judged
+  again at the next read, as before. Before: the whole judgement every second, about 0.48 ms on the worker.
+  KOVA: (kova_codeclean_1225) 1초마다 저장 파일·정의 파일 도장만 보고 바뀐 때만 다시 판단 — 값·늦음(1초 안)·못 읽음 처리 같음."""
+
+  def __init__(self, CP, params):
+    self.CP = CP
+    self.params = params
+    self.on = False
+    self.frame = 0  # controlsd frames since the last read (read when 0)
+    self.reads = 0  # reads so far (tests)
+    self.read_failed = False
+    self.stamp = None  # KOVA kova_codeclean_1225: the stamps of the last good judgement
+
+  def update(self) -> bool:
+    if self.frame == 0:
+      self.reads += 1
+      from openpilot.kovapilot.config.kova_params import CATALOG_PATH
+      from openpilot.kovapilot.config.kova_params_cache import file_stamp, saved_stamp
+      stamp = (saved_stamp(self.params), file_stamp(CATALOG_PATH))
+      if None in stamp or stamp != self.stamp:
+        self.stamp = None
+        try:
+          self.on = bool(running_hill_rollback(self.params, self.CP))
+          self.stamp = stamp
+        except Exception:
+          self.on = False
+          if not self.read_failed:
+            self.read_failed = True
+            from openpilot.common.swaglog import cloudlog
+            cloudlog.exception("kova_hill_rollback: the setting could not be read, runs off")
+    self.frame = (self.frame + 1) % SETTING_READ_EVERY
+    return self.on
 
 
 class StandstillHold:
@@ -218,5 +310,11 @@ class StandstillHold:
       self.holding = True
     elif uphill:
       stopping_now = i.standstill or i.rolling_backward or (i.v_ego < HOLD_START_SPEED and i.a_ego < HOLD_START_DECEL)
-      self.holding = stopping_now and (not i.long_active or i.stopping or i.rolling_backward)
+      # KOVA kova_stopgo2_1223 ③(ㄱ) (janpoo 12/23 16:42:17 '추천대로'): only with openpilot longitudinal active - cruise off and standby
+      # are the car's AUTO HOLD / HAC (was: `not i.long_active or ...`). KOVA: 크루즈 꺼짐·대기는 안 잡음(순정에 맡김).
+      self.holding = stopping_now and i.long_active and (i.stopping or i.rolling_backward)
+      # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): the setting on - cruise off or standby holds once the car rolls back
+      # (faster than REGRAB_BACK_SPEED, slower than REGRAB_MAX_SPEED: panda's hold limit), never before. KOVA: 설정 켬 = 뒤로 구를 때만 잡음.
+      if not self.holding and i.rollback_hold and not i.long_active and rolling_back and i.v_ego < REGRAB_MAX_SPEED:
+        self.holding = True
     return self.holding

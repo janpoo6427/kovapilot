@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import socket
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession, TCPConnector, web
@@ -26,6 +27,7 @@ from openpilot.kovapilot.gateway.kovaweb.app import CSRF_HEADER, create_web_app
 from openpilot.kovapilot.gateway.kovaweb.pairing import owner_part
 from openpilot.kovapilot.gateway.kovaweb.sessions import COOKIE, SESSIONS_FILE, WebSessions, csrf_token
 from openpilot.kovapilot.gateway.lan import TAILNET_KEY
+from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing
 from openpilot.kovapilot.gateway.runtime import prepare_tls_identity
 from openpilot.kovapilot.tests.test_gateway_app import MemoryBackend
@@ -74,6 +76,8 @@ class World:
       probe.bind(("127.0.0.1", 0))
       self.tailnet = probe.getsockname()[1]
     self.link[TAILNET_KEY] = self.tailnet
+    self.link[TAILSCALE_KEY] = SimpleNamespace(daemon=SimpleNamespace(returncode=None),
+                                               tailnet_address=lambda: "100.64.0.9", tailscaled_only=lambda local, peer: True)
 
 
 def _run(world, scenario):
@@ -101,7 +105,7 @@ def _run(world, scenario):
           bearer = {"Authorization": f"Bearer {OLD_TOKEN}"}
           async with client.get(wifi + "/v1/health", headers=bearer) as r:
             over_wifi = r.status
-          async with client.get(vpn + "/v1/kova-params", headers=bearer) as r:
+          async with client.get(vpn + "/v1/kova-params", headers={**bearer, "Host": f"100.64.0.9:{world.tailnet}"}) as r:
             over_vpn = r.status
           # a change with the old session to a route that changes nothing: 401 when it is no session, 404 when it still is one
           headers = {"Origin": page, "Cookie": f"{COOKIE}={world.old_session}", CSRF_HEADER: csrf_token(world.old_session)}

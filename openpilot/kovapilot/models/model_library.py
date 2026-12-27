@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import tempfile
 from pathlib import Path
+
+from openpilot.kovapilot.models.catalog import is_sha256  # KOVA kova_codeclean_1225: one is_sha256 (stdlib only module)
 
 MODEL_FILE = "big_driving_tinygrad.pkl"
 VERIFIED_FILE = "verified.json"
@@ -25,7 +26,6 @@ ACTIVE_VERSION = 1
 MAX_STORED_MODELS = 3
 # the loggerd deleter keeps 5 GiB free (system/loggerd/deleter.py); a model download leaves that plus 256 MiB
 RESERVE_BYTES = 5 * 1024 ** 3 + 256 * 1024 ** 2
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _MAX_SMALL_FILE = 64 * 1024
 
 
@@ -41,10 +41,6 @@ def default_root() -> Path:
     from openpilot.common.hardware.hw import Paths
     return Path(Paths.comma_home()) / "kova_models"
   return Path("/data/kova_models")
-
-
-def is_sha256(value) -> bool:
-  return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
 def atomic_write_json(path: Path, document) -> None:
@@ -112,7 +108,8 @@ def selected_big_model(bundled: Path, root: Path | None = None) -> tuple[Path, s
   # KOVA kova_up10_1215 4부 (janpoo 12/16 08:45:19 '모델도 새 모델을 썼으면해'): a stored model the shipped list marks runtime 'mismatch'
   # (built for another tinygrad: comma 1.0's tinygrad 9ae5c0bd cannot unpickle the ec91b74b models) is not loaded - the bundled model
   # (Springbock) runs, instead of a failed load, the onroad retry and the small model at every ignition.
-  # KOVA: 다른 tinygrad 로 만든 저장 모델(목록 'mismatch')은 안 올리고 판에 든 큰 모델(Springbock)로.
+  # kova_chestnut_1222: the bundled model is now Impala (tinygrad e63b7b7e); Springbock and Fairy Tale (9ae5c0bd) are marked so.
+  # KOVA: 다른 tinygrad 로 만든 저장 모델(목록 'mismatch')은 안 올리고 판에 든 큰 모델(지금 Impala)로.
   if runtime_mismatch(active["sha256"]):
     return Path(bundled), None
   root = default_root() if root is None else Path(root)

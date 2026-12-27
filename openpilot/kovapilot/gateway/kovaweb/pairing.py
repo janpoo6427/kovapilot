@@ -105,6 +105,8 @@ def owner_part(pairing, state=None, registry=None):
   def describe(request: web.Request) -> dict:
     allowed = None
     if pairing is not None and pairing.available:
+      # KOVA kova_gwlight_1222: the stop is read here first - the gateway watches it only while a code is shown
+      observe()
       try:
         allowed = bool(pairing.allowed())
       except Exception:

@@ -5,6 +5,7 @@ import usb1
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.hardware.usb import CHESTNUT_USB_PRODUCT, get_usb_state, is_chestnut_usb_id
+from openpilot.kovapilot.addon.chestnut_monitoring import open_chestnut  # KOVA kova_egpufix_1222
 
 
 def read_chestnut_state(handle, gpu_state=None):
@@ -33,6 +34,7 @@ def chestnut_state_thread(end_event):
         if handle is None:
           devices = [d for d in get_usb_state() if is_chestnut_usb_id(d['vendorId'], d['productId']) and
                      d['product'] == CHESTNUT_USB_PRODUCT]
+          handle, devices = open_chestnut(context, devices)  # KOVA kova_egpufix_1222: open by sysfs bus/devnum, then skip the stock list open
           if len(devices) == 1:
             try:
               handle = context.openByVendorIDAndProductID(devices[0]['vendorId'], devices[0]['productId'], skip_on_error=True)

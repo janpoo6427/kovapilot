@@ -68,6 +68,8 @@ class OwnerPairing:
     self.expires = 0.0
     self.attempts = 0
     self.started = -math.inf
+    # KOVA kova_gwlight_1222: told once a code is shown (the gateway's watch_pairing then watches the stop until it is gone)
+    self.on_code: Callable[[], None] | None = None
 
   @property
   def available(self) -> bool:
@@ -110,6 +112,8 @@ class OwnerPairing:
     except BaseException:
       self._clear()
       raise
+    if self.on_code is not None:
+      self.on_code()  # KOVA kova_gwlight_1222
     return CODE_SECONDS
 
   def confirm(self, code: str, previous: bytes | None = None) -> str:

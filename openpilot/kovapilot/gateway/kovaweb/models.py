@@ -10,7 +10,7 @@ import asyncio
 
 from aiohttp import web
 
-from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json
+from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json, session_secret
 
 NAMES = ("request", "cancel", "retry", "unschedule")
 
@@ -21,7 +21,7 @@ def models_part(service=None):
     if service is None:
       return error(503, "models_unavailable", "models are unavailable")
     try:
-      return answer(await asyncio.to_thread(service.document, True))
+      return answer(await asyncio.to_thread(service.document, session_secret(request) is not None))
     except Exception:
       return error(503, "models_unavailable", "models are unavailable")
 

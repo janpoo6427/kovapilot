@@ -57,9 +57,22 @@ KEY_TEXT = {
   "cruise.accelerator_sync_stock_shadow": {"openpilot/kovapilot/config/kova_params.py"},
   # kova_paramstree_1208: the labs switch (its constant LABS_ENABLED_KEY)
   "labs.enabled": {"openpilot/kovapilot/config/kova_params.py"},
+  "labs.small_model_first": {"openpilot/kovapilot/models/small_first.py"},  # KOVA kova_smallfirst_1217: the new key (its constant)
   "power.auto_power_off_minutes": {"openpilot/kovapilot/config/power_off_settings.py"},
   "cruise.openpilot_longitudinal": {"openpilot/kovapilot/gateway/native_longitudinal.py"},
   "software.auto_update": {"openpilot/kovapilot/gateway/auto_update.py"},
+  "steering.lateral_delay": {"openpilot/kovapilot/lateral/lateral_delay.py"},  # KOVA kova_latdelay_1219: the new key (its constant)
+  "steering.torque_limit": {"openpilot/kovapilot/vehicle/steer_torque_limit.py"},  # KOVA kova_latdelay_1219: the new key (its constant)
+  "steering.low_speed_gain": {"openpilot/kovapilot/lateral/low_speed_gain.py"},  # KOVA kova_lowsteer_1219: the new key (its constant)
+  "engagement.auto_cruise_no_lead_speed": {"openpilot/kovapilot/config/auto_engage_settings.py"},  # KOVA kova_lowspeedlead_1220: the new key (its constant)
+  "steering.low_speed_curvature": {"openpilot/kovapilot/lateral/low_speed_curvature.py"},  # KOVA kova_lowspeedsteer_1222: the new key (its constant)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key (its constant). KOVA: 새 키(그 모듈 상수)
+  "engagement.hill_rollback_hold": {"openpilot/kovapilot/longitudinal/standstill_hold.py"},
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key (its constant). KOVA: 새 키(그 모듈 상수)
+  "display.clock_timezone": {"openpilot/kovapilot/display/screen_mode.py"},
+  # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the two new keys (their constants). KOVA: 새 키 둘(그 모듈 상수)
+  "steering.always_on_min_speed": {"openpilot/kovapilot/vehicle/always_lateral.py"},
+  "engagement.auto_cruise_min_speed_lead": {"openpilot/kovapilot/config/auto_engage_settings.py"},
 }
 
 
@@ -103,7 +116,15 @@ def test_t1_keys_are_unique_and_written_only_where_they_were():
   # kova_adrvhold2_1209: + steering.lane_change_one_touch_tap_off and steering.driver_blinker_adrv_hold (26)
   # KOVA kova_adrvonly2_1210 (proposed, janpoo 12/10 10:17 '가'): - steering.driver_blinker_adrv_hold (25)
   # KOVA kova_mobilecam_1215: + navigation.mobile_camera_slowdown (26)
-  assert len(KEYS) == len(set(KEYS)) == 26
+  # KOVA kova_smallfirst_1217: + labs.small_model_first (27)
+  # KOVA kova_latdelay_1219: + steering.lateral_delay (28), + steering.torque_limit (29)
+  # KOVA kova_lowsteer_1219: + steering.low_speed_gain (30)
+  # KOVA kova_lowspeedlead_1220: + engagement.auto_cruise_no_lead_speed (31)
+  # KOVA kova_lowspeedsteer_1222: + steering.low_speed_curvature (32)
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (32 + 1). KOVA: 새 키 하나 더함(옛 32 그대로)
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): + display.clock_timezone (32 + 2). KOVA: 새 키 하나 더함
+  # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): + steering.always_on_min_speed, engagement.auto_cruise_min_speed_lead (32 + 4). KOVA: 새 키 둘 더함
+  assert len(KEYS) == len(set(KEYS)) == 32 + 4
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -157,6 +178,19 @@ def _readers():
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.lateral.lane_departure_haptic import read_lane_departure_haptic  # kova_ldwvib_1209
   from openpilot.kovapilot.navigation.navcamd import read_mobile_camera  # kova_mobilecam_1215
+  from openpilot.kovapilot.models.small_first import read_small_model_first  # KOVA kova_smallfirst_1217
+  from openpilot.kovapilot.lateral.lateral_delay import read_lateral_delay  # KOVA kova_latdelay_1219
+  from openpilot.kovapilot.vehicle.steer_torque_limit import read_steer_torque_limit  # KOVA kova_latdelay_1219
+  from openpilot.kovapilot.lateral.low_speed_gain import read_low_speed_gain  # KOVA kova_lowsteer_1219
+  from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise_no_lead_speed  # KOVA kova_lowspeedlead_1220
+  from openpilot.kovapilot.lateral.low_speed_curvature import read_low_speed_curvature  # KOVA kova_lowspeedsteer_1222
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key's reader. KOVA: 새 키 읽기
+  from openpilot.kovapilot.longitudinal.standstill_hold import read_hill_rollback
+  # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key's reader. KOVA: 새 키 읽기
+  from openpilot.kovapilot.display.screen_mode import load_clock_timezone
+  # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the new keys' readers. KOVA: 새 키 읽기 둘
+  from openpilot.kovapilot.vehicle.always_lateral import read_always_on_min_speed
+  from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise_min_speed_lead
 
   def store(params):
     from openpilot.kovapilot.config.kova_params import ParamsKovaParamsBackend
@@ -189,6 +223,19 @@ def _readers():
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),
     "navigation.speed_bump_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_bump_profile"),
     "navigation.mobile_camera_slowdown": read_mobile_camera,  # kova_mobilecam_1215
+    "labs.small_model_first": read_small_model_first,  # KOVA kova_smallfirst_1217: the new key
+    "steering.lateral_delay": stored(read_lateral_delay),  # KOVA kova_latdelay_1219: the new key
+    "steering.torque_limit": stored(read_steer_torque_limit),  # KOVA kova_latdelay_1219: the new key
+    "steering.low_speed_gain": stored(read_low_speed_gain),  # KOVA kova_lowsteer_1219: the new key
+    "engagement.auto_cruise_no_lead_speed": read_auto_cruise_no_lead_speed,  # KOVA kova_lowspeedlead_1220: the new key
+    "steering.low_speed_curvature": read_low_speed_curvature,  # KOVA kova_lowspeedsteer_1222: the new key
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): the new key. KOVA: 새 키
+    "engagement.hill_rollback_hold": read_hill_rollback,
+    # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key. KOVA: 새 키
+    "display.clock_timezone": load_clock_timezone,
+    # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the new keys. KOVA: 새 키 둘
+    "steering.always_on_min_speed": stored(read_always_on_min_speed),
+    "engagement.auto_cruise_min_speed_lead": read_auto_cruise_min_speed_lead,
     "navigation.road_speed_limit_lower": stored(read_road_limit_sync),  # KOVA kova_limitlower_1208: the new key
     "display.onroad_screen_mode": load_screen_mode,
     "display.onroad_brightness_mode": lambda p: load_display_brightness(p).mode,
@@ -295,7 +342,11 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
                                                               # kova_paramstree_1208: the parent of the one-touch hold, the labs switch
                                                               "steering.auto_blinker": 2, "labs.enabled": 1,
                                                               # kova_adrvhold2_1209: the parent value of the labs one-touch switch
-                                                              "steering.lane_change_one_touch_hold": 1}
+                                                              "steering.lane_change_one_touch_hold": 1,
+                                                              # KOVA kova_lowspeedlead_1220: the parent value of the speed to start without a lead
+                                                              "engagement.auto_cruise": 1,
+                                                              # KOVA kova_clocktzpush_1225: the parent value of the clock time zone
+                                                              "display.onroad_screen_mode": 1}
   shown = sc.evaluate(SETTINGS, values, _all_met(), CATALOG["conditions"])
   assert {key for key, item in shown.items() if item["visibility"] != sc.SHOWN} == set()
   for setting in SETTINGS:

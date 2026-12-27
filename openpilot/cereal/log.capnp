@@ -151,6 +151,12 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     # KOVA kova_kovaweb_1216_fix3b (janpoo 12/16 D9 A, 12/17 00:48:25 '추천대로해'): the values reserved for this boot were not applied as one
     # bundle (kovapilot/engagement/settings_not_applied.py): no driving assistance this boot. KOVA: 설정 반영 실패 부팅 — 주행 보조 켜기 거절.
     kovaSettingsNotApplied @117;
+    # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '2. A'): comma steering stopped by a fault, or by a cruise end after a fault released the
+    # steering that outlives cruise (kovapilot/bridges/steer_stop_warning.py). KOVA: 오류로 콤마 조향이 멈춘 순간 'TAKE CONTROL / Steering Off'.
+    kovaSteeringFaultOff @118;
+    # KOVA kova_steerfix_1223b (janpoo 12/23 10:00:03 '9. B'): turned on again by itself after a fault release with cruise off - one short
+    # engage sound, no text (kovapilot/bridges/always_lateral_runtime.py). KOVA: 크루즈 꺼진 채 저절로 다시 켤 때 짧은 켜짐 소리(글 0).
+    kovaSteeringResumed @119;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -2686,7 +2692,8 @@ struct Event {
     kovaNavigation @112 :Custom.KovaNavigation;
     kovaLaneLine @113 :Custom.KovaLaneLine;
     kovaRoadLimitSync @114 :Custom.KovaRoadLimitSync;
-    customReserved8 @115 :Custom.CustomReserved8;
+    # KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22): card's automatic cruise press times (customReserved8 renamed, its ID and struct kept)
+    kovaAutoCruisePress @115 :Custom.KovaAutoCruisePress;
     customReserved9 @116 :Custom.CustomReserved9;
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;

@@ -122,12 +122,12 @@ def test_07_following_the_lead_off_lets_go_half_a_second_later(level, monkeypatc
   new = lg.drive(level)
   monkeypatch.setitem(pw.LAUNCH_PROFILE, level, zeroed(level))
   base = lg.drive(level)
-  k = lg.first_confirmed_frame()
+  k = lg.first_confirmed_frame() - 22  # KOVA kova_jamfix_1223 A: the former evidence's 1.5 m (1.0 m/s from 1.80 m)
   # kovaLeadGo departed / following and so the alerts in the same frames
   assert [r["lg"] for r in new] == [r["lg"] for r in base] and new[k]["lg"] == LeadGoState.following
   assert events(new) == events(base) and events(new)
   off_new, off_base = lg.first(new, lambda r: not r["stop"]), lg.first(base, lambda r: not r["stop"])
-  assert k <= off_base and off_new == off_base + WAIT
+  assert k <= off_base and off_new == off_base + 0  # KOVA kova_jamfix_1223 (나): no confirm while following (WAIT before)
   assert all(r["stop"] for r in new[:off_new]) and new[:k] == base[:k]
 
 
@@ -254,8 +254,8 @@ def test_15_level_1_following_the_lead_off_catches_up_too():
   one, two = lead_go_scene(P.aggressive), lead_go_scene(P.standard)
   k = next(i for i, r in enumerate(one) if r[2] == LeadGoState.following)
   assert k == next(i for i, r in enumerate(two) if r[2] == LeadGoState.following)
-  assert one[k:k + WAIT] == [(1.0, True, LeadGoState.following)] * WAIT  # the confirm: the others' target as it comes in
-  rel = k + WAIT
+  assert one[k:k + 0] == [(1.0, True, LeadGoState.following)] * 0  # the confirm (0 while following, KOVA kova_jamfix_1223 (나))
+  rel = k + 0
   assert one[rel][0] == pytest.approx(two[rel][0], abs=1e-9) and one[rel][1] == two[rel][1]
   up = next(i for i in range(rel, len(one)) if one[i][0] == 1.0)
   assert np.diff([one[k - 1][0]] + [r[0] for r in one[rel:up + 1]]).max() <= 0.1 + 1e-9
@@ -323,7 +323,8 @@ def scenario(make, level, seed=1208, frames=3000):
 # kova_standrelease2_1208 r2/scripts/base459_sr.py 12/08 (the module of that commit loaded apart, the same scenario)
 BASE_459B44901 = {
   P.aggressive: "d5dbaf980bbeddfcd7ae4e5b7effad195b571e7de555fa3b0da210286afe1085",
-  P.standard: "59547cbbbe7c591c0964bc7a62fcbf05f3bb2069e03e0a3826531410fe821d0b",
+  # KOVA kova_boostgo2_1224 (janpoo 12/24 12:12:43 '1. A'): 459b44901 + kova_boostgo_1224 ② rolling lead, frames 264-266. KOVA: 구르는 앞차 따라 출발 3장
+  P.standard: "7a263cccd97bbfd952445858af858cba712864ab8418a5253e71a97a75652ee5",
   P.relaxed: "467ac665930a023cd195d038f048cd362841872182d79a3e9534d8e74e1b8ab7",
   P.moreRelaxed: "34bcada2a0a9fc8ae504b1b9d6b4523ba410561a77b46582faa8792ab9f02005",
 }

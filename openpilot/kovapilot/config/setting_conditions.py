@@ -62,6 +62,21 @@ class CarFacts:
   # KOVA kova_teslanavlimitimpl_1211 (janpoo 12/11 09:13:08): the road speed limit sync takes the comma target only on this car once
   # openpilot longitudinal runs (the car keeps the set speed, stock_plan.road_limit_path). KOVA: 테슬라 = 목표만 길.
   road_limit_target: bool | None = None
+  # KOVA kova_latdelay_1219 (janpoo 12/19 08:36:51 '토크 차량에서만', 09:14:24 승인): torqueSteering (steering.lateral_delay).
+  # KOVA kova_latdelay_1219: 토크 조향 차 조건.
+  torque_steering: bool | None = None
+  # KOVA kova_latdelay_1219 (janpoo 12/19 09:14:24 '3.A'): steerTorqueLimitRaisable (steering.torque_limit).
+  # KOVA kova_latdelay_1219: 조향 힘 한도 올림 차 조건.
+  steer_torque_raisable: bool | None = None
+  # KOVA kova_teslatick_1219 (janpoo 12/19 17:27:18 '추천대로 진행해봐'): the Tesla whose TACC number the accelerator sync raises with
+  # wheel ticks (any longitudinal). KOVA kova_teslatick_1219: 악셀 동기화 휠 올림 테슬라(종방향 무관) 조건.
+  set_speed_tick: bool | None = None
+  # KOVA kova_lowspeedsteer_1222 (janpoo 12/22 11:27:10 '2. A'): angleSteering (steering.low_speed_curvature).
+  # KOVA kova_lowspeedsteer_1222: 각도 조향 차 조건.
+  angle_steering: bool | None = None
+  # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): hillRollbackHold (engagement.hill_rollback_hold).
+  # KOVA kova_stopgo3_1223: 오르막 밀림 잡기 차 조건.
+  hill_rollback_hold: bool | None = None
 
 
 def _guarded(predicate, cp) -> bool | None:
@@ -131,6 +146,51 @@ def road_limit_target_capable(cp) -> bool:
   return stock_plan_only(cp)  # card road_limit_path (ROAD_LIMIT_TARGET with openpilot longitudinal and PCM cruise)
 
 
+# KOVA kova_latdelay_1219 (janpoo 12/19 08:36:51 '토크 차량에서만'): a torque steering car - lagd runs the fixed lateral delay
+# (steering.lateral_delay) only there (kovapilot/lateral/lateral_delay.py running_lateral_delay, by car_effective).
+# KOVA kova_latdelay_1219: 토크 조향 차(각도 조향 차는 늘 자동 늦음) — 판단은 이 한 곳.
+def torque_steering(cp) -> bool:
+  from opendbc.car.structs import car
+  if cp.dashcamOnly or cp.notCar or cp.passive:
+    return False  # no steering at all (as card publishes a dashcam car)
+  return cp.steerControlType == car.CarParams.SteerControlType.torque  # lagd LateralDelaySetting.read
+
+
+# KOVA kova_lowspeedsteer_1222 (janpoo 12/22 11:27:10 '2. A' = angle steering cars only): an angle steering car - modeld runs the labs
+# low speed curvature (steering.low_speed_curvature) only there (kovapilot/lateral/low_speed_curvature.py, by car_effective).
+# KOVA kova_lowspeedsteer_1222: 각도 조향 차(토크 조향 차는 저속 조향 방식이 달라 아직 안 됨) - 판단은 이 한 곳.
+def angle_steering(cp) -> bool:
+  from opendbc.car.structs import car
+  if cp.dashcamOnly or cp.notCar or cp.passive:
+    return False  # no steering at all (as card publishes a dashcam car)
+  return cp.steerControlType == car.CarParams.SteerControlType.angle  # modeld LowSpeedCurvature (the labs switch)
+
+
+# KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): a car comma holds on a slope (Hyundai/Kia CAN FD angle steering with
+# openpilot longitudinal in this start: controlsd StandstillHold) - the setting 'Hill rollback brake (cruise off)' runs only there
+# (kovapilot/longitudinal/standstill_hold.py running_hill_rollback, by car_effective).
+# KOVA kova_stopgo3_1223: 밀림 방지 차(현대·기아 CAN FD 각도 조향 + 이 시동 openpilot 종방향) — 판단은 hold_available 한 곳.
+def hill_rollback_hold_capable(cp) -> bool:
+  from openpilot.kovapilot.longitudinal.standstill_hold import hold_available
+  return hold_available(cp)  # controlsd StandstillHold and its HillRollbackSetting
+
+
+# KOVA kova_latdelay_1219 (janpoo 12/19 09:14:24 '3.A', 09:19 받음): a car whose steering torque limit may go above the stock 255 -
+# the one judgement in opendbc (hyundai/kova_steer_limit.raisable: the CAN torque cars of the 255 list whose panda limit is 384);
+# card sets the bit only there (kovapilot/vehicle/steer_torque_limit.py). KOVA kova_latdelay_1219: 조향 힘 한도 올림 차 — 판단은 opendbc 한 곳.
+def steer_torque_limit_raisable(cp) -> bool:
+  from opendbc.car.hyundai.kova_steer_limit import raisable
+  return raisable(cp)  # card apply_steer_torque_limit
+
+
+# KOVA kova_teslatick_1219 (janpoo 12/19 17:19:10 '1. A', 17:27:18 '추천대로 진행해봐'): the Tesla Model Y HW4.5 whose TACC number the
+# accelerator sync raises with copies of one right scroll wheel tick (the tick form measured; card apply_set_speed_tick with openpilot
+# longitudinal). KOVA kova_teslatick_1219: 휠 올림 테슬라(HW4.5) — 판단은 이 한 곳.
+def set_speed_tick_capable(cp) -> bool:
+  from openpilot.kovapilot.vehicle.stock_set_speed_tick import set_speed_tick_car
+  return set_speed_tick_car(cp)  # card apply_set_speed_tick (and openpilot longitudinal)
+
+
 def openpilot_auto_engage_capable(cp) -> bool:
   """openpilot longitudinal engages by itself (bridges/auto_engage_runtime.py AutoEngageRuntime.supported). KOVA
   kova_sorentolongimpl_1207 (janpoo 12/07 15:11:13 '나', RESULT2 3-1 decision 4 A): on a Hyundai/Kia only where its panda
@@ -163,7 +223,12 @@ def car_facts(cp) -> CarFacts:
                   hands_off_clear=_guarded(hands_off_clear_capable, cp), auto_cruise=_guarded(auto_cruise_capable, cp),
                   lane_departure_haptic=_guarded(lane_departure_haptic_capable, cp),  # KOVA kova_ldwvib_1209
                   adrv_blinker_hold=_guarded(adrv_blinker_hold_capable, cp),  # KOVA kova_adrvhold2_1209
-                  road_limit_target=_guarded(road_limit_target_capable, cp))  # KOVA kova_teslanavlimitimpl_1211
+                  road_limit_target=_guarded(road_limit_target_capable, cp),  # KOVA kova_teslanavlimitimpl_1211
+                  torque_steering=_guarded(torque_steering, cp),  # KOVA kova_latdelay_1219
+                  steer_torque_raisable=_guarded(steer_torque_limit_raisable, cp),  # KOVA kova_latdelay_1219
+                  angle_steering=_guarded(angle_steering, cp),  # KOVA kova_lowspeedsteer_1222
+                  hill_rollback_hold=_guarded(hill_rollback_hold_capable, cp),  # KOVA kova_stopgo3_1223
+                  set_speed_tick=_guarded(set_speed_tick_capable, cp))  # KOVA kova_teslatick_1219
 
 
 def longitudinal_state(release_branch: bool, facts: CarFacts | None) -> tuple[bool | None, bool, bool | None]:
@@ -209,8 +274,12 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
   # the comma target only (Tesla: TACC keeps the set speed) - unsupported with openpilot longitudinal off, saved or on (off showed 'turn
   # openpilot longitudinal on and start again', then unsupported once on). Other cars as before; roadLimitSyncCapable is set above.
   # KOVA kova_teslasettingsimpl_1212: 테슬라(목표만 길 차) = 콤마 종방향 끔·저장만·켬 모두 '지원 안 함'(안내 어긋남 바로잡음), 다른 차 그대로.
+  # KOVA kova_teslatick_1219 (janpoo 12/19 17:19:10 '1. A', 17:27:18 '추천대로 진행해봐' = plan ④ '콤마 종방향을 켰을 때 지원 안 함을 푼니다(현대와
+  # 같은 조건)'): the Tesla whose TACC number the sync raises with wheel ticks (set_speed_tick) takes the openpilot longitudinal state
+  # (met once it runs; off or saved: 'turn it on and start again'); the other Teslas of the target path stay unsupported.
+  # KOVA kova_teslatick_1219: 휠 올림 테슬라(HW4.5) = 콤마 종방향 상태(켬이면 됨), 그 밖 테슬라 그대로 '지원 안 함'.
   if pcm_cruise and facts is not None and facts.road_limit_target:
-    openpilot_speed_owner = UNSUPPORTED
+    openpilot_speed_owner = longitudinal if facts.set_speed_tick else UNSUPPORTED
 
   def fact(name):
     return _condition(getattr(facts, name) if facts is not None else None)
@@ -230,6 +299,10 @@ def condition_states(facts: CarFacts | None, *, release_branch: bool, longitudin
     "autoCruiseCapable": fact("auto_cruise"),
     "laneDepartureHaptic": fact("lane_departure_haptic"),  # KOVA kova_ldwvib_1209. KOVA: 차선 이탈 진동 지원 차
     "adrvBlinkerHold": fact("adrv_blinker_hold"),  # KOVA kova_adrvhold2_1209. KOVA: 운전자 깜빡이 0x1EA 유지 지원 차
+    "torqueSteering": fact("torque_steering"),  # KOVA kova_latdelay_1219. KOVA: 토크 조향 차
+    "steerTorqueLimitRaisable": fact("steer_torque_raisable"),  # KOVA kova_latdelay_1219. KOVA: 조향 힘 한도 올림 차
+    "angleSteering": fact("angle_steering"),  # KOVA kova_lowspeedsteer_1222. KOVA: 각도 조향 차
+    "hillRollbackHold": fact("hill_rollback_hold"),  # KOVA kova_stopgo3_1223. KOVA: 오르막 밀림 잡기 차(밀림 방지 차)
     # KOVA kova_paramstree2_1208: stockLfaGreenCapable (kova_lfagreen3_1208) retired with its setting. KOVA: LFA 켜기 차 조건 은퇴.
   }
 

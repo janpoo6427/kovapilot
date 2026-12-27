@@ -16,6 +16,9 @@ function message(text, kind) {
 async function api(path, body) {
   const options = { credentials: "same-origin", headers: {} };
   if (body !== undefined) {
+    if ((!kw.session || !kw.session.loggedIn) && !path.startsWith("/api/pair/")) {
+      throw new Error("설정 변경은 소유자 등록 후 가능합니다.");
+    }
     options.method = "POST";
     options.headers["Content-Type"] = "application/json";
     if (kw.session && kw.session.csrf) options.headers["X-Kovaweb-Csrf"] = kw.session.csrf;
@@ -60,9 +63,9 @@ const STAGE_REASON = {
   busy: "다른 준비가 도는 중입니다",
   invalidTarget: "가지나 커밋 요청이 틀렸습니다",
   previousPending: "직전에 바꾼 판이 아직 확인 전입니다(잘 켜지면 다시 할 수 있습니다)",
-  noSpace: "저장 공간이 모자랍니다",
-  fetchFailed: "받지 못했습니다(연결)",
-  targetMissing: "그 커밋이 그 가지에 없습니다",
+  noSpace: "저장 공간이 부족합니다. 여유 공간을 확보한 뒤 다시 시도하세요",
+  fetchFailed: "브랜치를 받지 못했습니다. 콤마의 인터넷 연결과 원격 브랜치 이름을 확인하세요",
+  targetMissing: "선택한 브랜치에서 이 커밋을 찾을 수 없습니다. 브랜치와 커밋 번호를 확인하세요",
   guardUnsupported: "이 판은 켜지지 않을 때 되돌리는 보호 코드가 없어 준비하지 않았습니다",
   submoduleFetchFailed: "하위 저장소를 받지 못했습니다",
   lfsFailed: "큰 파일(LFS)을 받지 못했습니다",
@@ -161,40 +164,117 @@ async function pairConfirm(mode) {
 }
 
 // ---- settings ----
-function settingRow(setting, revision) {
-  const row = document.createElement("div");
-  row.className = "kw-row";
-  const text = document.createElement("div");
-  text.className = "kw-grow";
-  const name = document.createElement("div");
-  name.className = "kw-name";
-  name.textContent = title(setting.title);
-  const badges = document.createElement("div");
-  const timing = document.createElement("span");
-  timing.className = "kw-badge" + (setting.applyTiming === "reboot" ? " reboot" : "");
+// KOVA kova_kovawebcompact_1220 (장푸님 12/20 11:08:42 '세로로 너무 영역을 많이 차지 · 각 설정별 설명 아이콘'): one setting = one
+// line on a wide screen (name ⓘ · badges · control), two lines on a phone; 'ⓘ' opens the catalog description, a web-only example
+// (HELP_EXAMPLE below) and the apply line. A choice of up to SEGMENTED_MAX short options is a row of buttons (radio inputs),
+// the rest stay a select. KOVA: 한 줄(넓은 화면)·두 줄(휴대폰) · ⓘ = 카탈로그 설명 + 웹 예시 + 적용 시점 · 짧은 2~3개는 버튼 묶음.
+const SEGMENTED_MAX = 3;
+const SEGMENTED_TEXT_MAX = 14;  // the options' names together (characters) - longer ones stay a select
+const helpOpen = new Set();  // the settings whose ⓘ box is open (kept through save/cancel re-renders)
+// KOVA kova_kovawebcompact_1220: the example line of each ⓘ box (web only; the catalog description is not repeated or changed
+// here). Every number is the code's (RESULT.md 4 table: file:line). A setting without a line shows no example.
+const HELP_EXAMPLE = {
+  "steering.always_on": "켬: 크루즈로 달리다 브레이크를 밟아 크루즈가 꺼져도 핸들은 콤마가 계속 잡습니다. 현대·기아 CAN 순정 크루즈 차는 시동 뒤 D에서 20초 지나고 첫 가속 페달부터 조향합니다.",
+  "steering.always_on_min_speed": "30: 크루즈가 꺼진 채 항시 조향만 켜져 있으면 시속 30 밑에서 조향을 조용히 쉬고(경고 없음), 시속 33부터 다시 잡습니다(짧은 소리). 크루즈가 켜져 있으면 속도와 상관없이 그대로 조향합니다.",
+  "steering.stock_hands_off_clear": "켬: 콤마가 조향하는 동안에는 계기판의 순정 손 놓음 경고(소리·표시)가 나오지 않습니다. 콤마 화면의 운전자 감시 경고는 그대로 나옵니다.",
+  "steering.lane_centering": "켬: 시속 60 곧은 길에서 차가 차로 한쪽으로 치우쳐 달리면, 1초에 걸쳐 가운데 쪽으로 살짝(옆 가속 최대 0.15 m/s²) 당깁니다. 핸들을 직접 돌리면 그동안과 놓은 뒤 1초는 쉽니다.",
+  "steering.lane_centering_low": "켬: 시속 20으로 막히는 길에서 차가 늘 가운데보다 10 cm 오른쪽에 있으면, 그만큼을 천천히 배워 목표를 1초에 1 cm씩 가운데로 옮깁니다(최대 30 cm). 시속 25~30에서 줄어 시속 30부터는 0입니다.",
+  "steering.lane_change_mode": "자동(주행 성향 표준): 시속 30 넘게 달리며 방향지시등을 켜면 1.0초 뒤 핸들을 밀지 않아도 옆 차로로 옮깁니다. 그쪽 후측방 경고가 3초 동안 없어야 시작합니다.",
+  "steering.lane_change_one_touch_hold": "켬: 레버를 살짝 눌러 방향지시등을 켰는데 옆 차로가 막혀 있으면, 순정 깜빡임(약 5초)이 끝나도 콤마가 방향지시등을 이어 켜고 누른 때부터 20초까지 빈 틈을 기다립니다.",
+  "steering.auto_blinker": "시속 40에서 TMAP이 앞 우회전을 안내하면 지점 약 78 m 앞(40 km/h × 7초)에서 오른쪽 방향지시등이 켜지고, 돌고 나서 핸들이 20도 안으로 돌아오면 꺼집니다.",
+  "steering.lateral_delay": "자동: 시속 80 넘게 달리는 동안 배운 값을 씁니다. 0.35초로 고르면 재부팅 뒤 첫 시동부터 조향 계획과 제어가 모두 0.35초로 고정됩니다.",
+  "steering.torque_limit": "288(+13%)을 고르면 급커브에서 핸들을 지금(255)보다 13% 세게 돌릴 수 있습니다. 계기판에 조향 장치 경고가 뜨면 255로 되돌리세요.",
+  "steering.low_speed_gain": "75%를 고르면 시속 30까지는 차로를 되잡는 힘이 75%, 시속 40에서는 약 85%, 시속 55부터는 100%입니다.",
+  "engagement.auto_cruise": "켬: D에서 가속 페달을 밟으면 크루즈가 저절로 켜지고, 브레이크로 꺼진 뒤 다시 밟으면 다시 켜집니다. 테슬라 모델 Y HW4.5는 가속 페달을 뗄 때와 달리다 브레이크를 뗄 때 켜집니다('앞차 없이 켜는 속도' 이상이거나 앞차가 보일 때).",
+  "engagement.auto_cruise_no_lead_speed": "25(기본): 시속 25 밑에서는 콤마가 앞차를 볼 때만 크루즈를 켭니다(서 있어도 앞차가 보이면 켬). 시속 25부터는 앞차가 없어도 지금처럼 켭니다. 0이면 속도·앞차와 상관없이 켭니다. 서서 0.6초 넘게 밟았다 뗀 언덕 멈춤은 그대로입니다.",
+  "engagement.auto_cruise_min_speed_lead": "켬 + '앞차 없이 켜는 속도' 25: 시속 15에서 앞차가 보여도 크루즈를 스스로 켜지 않고, 시속 25부터 켭니다. 서서 0.6초 넘게 밟았다 뗀 언덕 멈춤은 그대로 켜집니다.",
+  "engagement.lane_departure_haptic": "켬: 시속 60에서 방향지시등 없이 선을 넘으려 하면 핸들이 1초 떨리고, 3초 쉰 뒤에도 계속 넘으려 하면 다시 떨립니다. 방향지시등을 끈 뒤 5초 동안은 떨리지 않습니다.",
+  "navigation.speed_camera_profile": "목표 60 km/h 카메라 안내를 600 m 앞에서 받으면 여유는 450 m 앞, 균형은 300 m 앞, 근접은 100 m 앞에서 60이 됩니다(늦어도 100 m 앞). 지난 뒤 빨라지는 세기는 여유 0.35·균형 0.55·근접 0.8 m/s²입니다.",
+  "navigation.mobile_camera_slowdown": "켬(카메라 감속 프로필 균형): TMAP이 이동식 카메라를 알려 주면 고정식 카메라와 같은 지점에서 줄입니다. 끔: 이동식 카메라에서는 속도를 줄이지 않습니다.",
+  "navigation.road_speed_limit_lower": "설정 100으로 달리다 제한 80이 3초 이어지면 설정이 80으로 내려갑니다. 그 뒤 제한 100이 3초 이어지면 다시 100으로 올라가고, 제한 110이어도 운전자가 정한 100 위로는 올리지 않습니다.",
+  "navigation.speed_bump_profile": "과속방지턱 안내를 200 m 앞에서 받으면 여유는 150 m 앞, 균형은 100 m 앞, 근접은 20 m 앞에서 시속 35가 됩니다. 지난 뒤 빨라지는 세기는 여유 0.35·균형 0.55·근접 0.8 m/s²입니다.",
+  "display.onroad_screen_mode": "시계: 주행 중 카메라 화면 자리에 시·분·초와 날짜가 크게 보입니다. 길 안내가 시작되면 그 자리에 길 안내가 나옵니다. 차 제어는 같습니다.",
+  "display.clock_timezone": "한국: 콤마가 세계 표준시 08:00이어도 시계는 한국 시각 17:00으로, 세계 표준시 15:30이면 다음 날 00:30(요일도 다음 날)으로 보입니다. 콤마 시스템 시간대: 콤마에 설정된 시간대를 그대로 따릅니다.",
+  "display.onroad_brightness_mode": "자동(어둡게): 밤처럼 주변이 어두우면 기본 자동보다 더 어둡게, 최저 10%까지 낮춥니다. 고정: 아래 '화면 밝기' 값을 그대로 씁니다.",
+  "display.onroad_brightness_fixed": "고정 + 60: 밤낮 상관없이 늘 60%. 자동 + 60: 주변 밝기에 따라 바뀌지만 60%를 넘지 않습니다.",
+  "cruise.accelerator_sync": "설정 80에서 가속 페달로 95까지 밟으면 밟는 동안 설정 속도가 따라 올라 95가 되고, 페달을 놓아도 95로 이어 갑니다. 0.15초보다 짧게 밟거나 1 km/h도 안 빨라지면 그대로입니다.",
+  "cruise.curve_slowdown": "켬: 앞에 반경 200 m 커브가 보이면 약 72 km/h(옆 가속 2 m/s² 기준)로 미리 줄이고, 벗어나면 0.5 m/s²로 설정 속도까지 다시 올립니다.",
+  "cruise.nav_turn_slowdown": "켬: TMAP이 앞 우회전을 안내하면 그 지점에서 약 20 km/h(유턴은 약 12 km/h)가 되게 미리 줄이고, 지나면 설정 속도로 돌아옵니다.",
+  "cruise.lane_change_speed": "시속 80에서 방향지시등을 켜고 기다리는데 옆 차로 앞차가 가까우면 그 뒤로 들어가게 줄이되 60까지만(켤 때보다 20 아래, 시속 35 밑으로는 안 감), 뒤차가 빠르게 다가오면 95까지만 높입니다(설정 속도는 넘지 않음).",
+  "labs.enabled": "켬: 이 칸 밑에 '순정 ACC 동기화 진단'·'작은 모델로 먼저 출발' 같은 시험 기능이 보입니다. 끄면 숨고 차에서도 꺼지며, 다시 켜면 전에 고른 값 그대로입니다.",
+  "cruise.accelerator_sync_stock_shadow": "켬: 순정 크루즈로 달리다 가속 페달을 놓을 때마다 그때의 동기화 후보 속도와 차의 설정 속도가 주행 기록에 남습니다. 기록만 하고 설정 속도는 바꾸지 않습니다.",
+  "steering.lane_change_one_touch_tap_off": "끔: 유지 중 같은 쪽을 다시 살짝 누르면 그때부터 20초를 다시 기다립니다. 켬: 같은 누름이면 기다림이 끝나고, 차가 깜빡이는 동안(최대 7초) 자동 차선 변경을 하지 않습니다.",
+  "labs.small_model_first": "켬: 시동 뒤 큰 모델을 기다리지 않고 작은 모델로 바로 출발합니다. 큰 모델이 준비되면 신호 대기처럼 완전히 섰을 때 넘기고, 핸들·가감속은 2초에 걸쳐 이어 붙입니다. 60초 안에 못 불러오면 그 시동은 작은 모델로 갑니다.",
+  "steering.low_speed_curvature": "켬: 시속 7 km 밑 굽은 램프에서는 핸들을 지금의 1.5배까지 돌립니다(시속 7~9 km 는 차츰 줄어듦). 느릴수록 0.1~0.4초 다듬어 튀지 않게 하고, 시속 9 km 위는 지금과 같습니다.",
+  "engagement.hill_rollback_hold": "켬: 크루즈를 끈 채 D 로 3° 오르막에서 브레이크를 떼어 차가 뒤로 구르기 시작하면(시속 0.18 km 넘게) 콤마가 그 자리에서 브레이크를 잡습니다. 브레이크·기어 바꿈·오토 홀드는 바로, 가속 페달은 1초 뒤 놓습니다.",
+  "power.auto_power_off_minutes": "2시간을 고르면 시동을 끄고 2시간 뒤 콤마가 꺼집니다. 30분을 골라도 시동을 끈 뒤 5분 안에는 꺼지지 않습니다.",
+  "cruise.openpilot_longitudinal": "켬: 앞차 따라가기·멈춤·출발의 가속과 감속을 콤마가 맡습니다. 끔: 차의 순정 크루즈가 맡고, 콤마는 조향만 돕습니다.",
+  "software.auto_update": "켬: 저녁에 시동을 끄면 그동안 새 판을 받아 두고, 다음에 켤 때 새 판으로 바뀝니다. 끔: 받던 것과 받아 둔 판을 버려 다음에 켜도 지금 판 그대로입니다.",
+};
+
+function applyText(setting) {
   const offAtOnce = setting.applyTiming === "reboot" && (setting.immediateValues || []).length > 0;
-  timing.textContent = setting.applyTiming === "reboot" ? (offAtOnce ? "재부팅 후 · 끄기는 바로" : "재부팅 후") : "즉시";
-  badges.appendChild(timing);
-  if (setting.reserved !== null && setting.reserved !== undefined) {
-    const reserved = document.createElement("span");
-    reserved.className = "kw-badge reserved";
-    reserved.textContent = " 예약: " + optionText(setting, setting.reserved) + " (재부팅 후)";
-    badges.appendChild(document.createTextNode(" "));
-    badges.appendChild(reserved);
+  return setting.applyTiming === "reboot" ? (offAtOnce ? "재부팅 후 · 끄기는 바로" : "재부팅 후") : "즉시";
+}
+
+function applyHelpText(setting) {
+  if (setting.applyTiming !== "reboot") return "저장하면 바로 적용됩니다(즉시).";
+  if ((setting.immediateValues || []).length > 0) {
+    return "끄기는 저장하면 바로, 켜기는 다음 재부팅 때 적용됩니다(그때까지 예약).";
   }
-  const now = document.createElement("div");
-  now.className = "kw-small kw-muted";
-  now.textContent = "지금: " + optionText(setting, setting.current);
-  text.append(name, badges, now);
-  row.appendChild(text);
-  if (setting.access !== "readWrite") {
-    const ro = document.createElement("span");
-    ro.className = "kw-small kw-muted";
-    ro.textContent = setting.availability === "unsupported" ? "이 차 미지원" : "읽기만";
-    row.appendChild(ro);
-    return row;
+  return "다음 재부팅 때 적용됩니다(그때까지 예약, 지금 값은 그대로).";
+}
+
+function segmented(setting) {
+  if (setting.type !== "enum" || !(setting.options || []).length || setting.options.length > SEGMENTED_MAX) return false;
+  return setting.options.map((option) => optionText(setting, option)).join("").length <= SEGMENTED_TEXT_MAX;
+}
+
+function helpBox(setting, id) {
+  const box = document.createElement("div");
+  box.className = "kw-help";
+  box.id = id;
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", title(setting.title) + " 설명");
+  const parts = [["하는 일", title(setting.description)], ["예시", HELP_EXAMPLE[setting.key] || ""],
+                 ["언제 적용", applyHelpText(setting)]];
+  for (const [label, body] of parts) {
+    if (!body) continue;
+    const p = document.createElement("p");
+    const b = document.createElement("strong");
+    b.textContent = label;
+    p.append(b, document.createTextNode(" " + body));
+    box.appendChild(p);
   }
-  const picked = setting.reserved !== null && setting.reserved !== undefined ? setting.reserved : setting.current;
+  box.hidden = !helpOpen.has(setting.key);
+  return box;
+}
+
+function settingControl(setting, picked) {
+  const save = async (raw) => {
+    const value = setting.type === "number" ? Number(raw) : parseInt(raw, 10);
+    await saveSetting(setting.key, value);
+  };
+  if (segmented(setting)) {
+    const group = document.createElement("div");
+    group.className = "kw-seg";
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", title(setting.title));
+    for (const option of setting.options) {
+      const label = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "kw-seg-" + setting.key;
+      radio.value = String(option);
+      radio.checked = option === picked;
+      radio.addEventListener("change", () => { if (radio.checked) save(radio.value); });
+      const text = document.createElement("span");
+      text.textContent = optionText(setting, option);
+      label.append(radio, text);
+      group.appendChild(label);
+    }
+    return group;
+  }
   let input;
   if (setting.type === "enum") {
     input = document.createElement("select");
@@ -214,18 +294,83 @@ function settingRow(setting, revision) {
     input.value = picked;
   }
   input.setAttribute("aria-label", title(setting.title));
-  input.addEventListener("change", async () => {
-    let value = input.value;
-    value = setting.type === "number" ? Number(value) : parseInt(value, 10);
-    await saveSetting(setting.key, value);
-  });
-  row.appendChild(input);
-  if (setting.reserved !== null && setting.reserved !== undefined) {
-    const cancel = document.createElement("button");
-    cancel.textContent = "예약 취소";
-    cancel.addEventListener("click", () => cancelSetting(setting.key));
-    row.appendChild(cancel);
+  input.addEventListener("change", () => save(input.value));
+  return input;
+}
+
+function settingRow(setting, revision) {
+  const row = document.createElement("div");
+  const reservedNow = setting.reserved !== null && setting.reserved !== undefined;
+  const readOnly = setting.access !== "readWrite";
+  row.className = "kw-row kw-setting" + (reservedNow ? " kw-reserved" : "") + (readOnly ? " kw-readonly" : "");
+  row.dataset.key = setting.key;
+  const head = document.createElement("div");
+  head.className = "kw-head";
+  const name = document.createElement("span");
+  name.className = "kw-name";
+  name.textContent = title(setting.title);
+  const helpId = "kw-help-" + setting.key.replace(/[^\w-]/g, "-");
+  const info = document.createElement("button");
+  info.type = "button";
+  info.className = "kw-info";
+  info.textContent = "ⓘ";
+  info.setAttribute("aria-label", title(setting.title) + " 설명");
+  info.setAttribute("aria-controls", helpId);
+  info.setAttribute("aria-expanded", String(helpOpen.has(setting.key)));
+  head.append(name, info);
+  const meta = document.createElement("div");
+  meta.className = "kw-meta";
+  const timing = document.createElement("span");
+  timing.className = "kw-badge" + (setting.applyTiming === "reboot" ? " reboot" : "");
+  timing.textContent = applyText(setting);
+  meta.appendChild(timing);
+  if (reservedNow) {
+    const reserved = document.createElement("span");
+    reserved.className = "kw-badge reserved";
+    reserved.textContent = "예약: " + optionText(setting, setting.reserved) + " (재부팅 후)";
+    meta.appendChild(reserved);
   }
+  // the value in effect: its own line only when the control does not show it (a reservation, a read-only setting)
+  if (reservedNow || readOnly) {
+    const now = document.createElement("span");
+    now.className = "kw-small kw-muted kw-now";
+    now.textContent = "지금: " + optionText(setting, setting.current);
+    meta.appendChild(now);
+  }
+  const control = document.createElement("div");
+  control.className = "kw-control";
+  if (readOnly) {
+    const ro = document.createElement("span");
+    ro.className = "kw-badge kw-ro";
+    ro.textContent = setting.availability === "unsupported" ? "이 차 미지원" : "읽기만";
+    meta.appendChild(ro);
+  } else {
+    control.appendChild(settingControl(setting, reservedNow ? setting.reserved : setting.current));
+    if (setting.unit && setting.type !== "enum") {
+      const unit = document.createElement("span");
+      unit.className = "kw-small kw-muted";
+      unit.textContent = title(setting.unit);
+      control.appendChild(unit);
+    }
+    if (reservedNow) {
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "kw-cancel";
+      cancel.textContent = "예약 취소";
+      cancel.addEventListener("click", () => cancelSetting(setting.key));
+      control.appendChild(cancel);
+    }
+  }
+  const help = helpBox(setting, helpId);
+  info.addEventListener("click", () => {
+    const open = help.hidden;
+    help.hidden = !open;
+    info.setAttribute("aria-expanded", String(open));
+    if (open) helpOpen.add(setting.key); else helpOpen.delete(setting.key);
+  });
+  row.append(head, meta);
+  if (!readOnly) row.appendChild(control);
+  row.appendChild(help);
   return row;
 }
 
@@ -253,6 +398,7 @@ function renderSettings(doc) {
   apply.className = "kw-state " + (doc.reservedApply && doc.reservedApply.state !== "unfinished" ? "error" : "warning");
   show(apply, Boolean(doc.reservedApply));
   const list = $("kw-settings-list");
+  const expanded = new Set(Array.from(list.querySelectorAll("details[open]")).map((node) => node.dataset.group));
   list.replaceChildren();
   const groups = new Map();
   for (const group of doc.groups) groups.set(group.id, { group: group, items: [] });
@@ -262,11 +408,24 @@ function renderSettings(doc) {
   }
   for (const { group, items } of groups.values()) {
     if (!items.length) continue;
-    const card = document.createElement("div");
-    card.className = "kw-card";
-    const h = document.createElement("h2");
-    h.textContent = title(group.title);
-    card.appendChild(h);
+    // Category disclosure is local presentation: no extra reads or writes.
+    // Preserve expansion through save/cancel refreshes; never filter unknown groups.
+    const card = document.createElement("details");
+    card.className = "kw-card kw-category";
+    card.dataset.group = group.id;
+    card.open = expanded.has(group.id);
+    const summary = document.createElement("summary");
+    const label = document.createElement("span");
+    const h = document.createElement("span");
+    h.className = "kw-category-title";
+    h.textContent = ({ engagement: "주행 보조", steering: "조향·차선", cruise: "속도·감속", display: "화면·표시", power: "전원", software: "업데이트", labs: "실험실" })[group.id] || title(group.title);
+    label.appendChild(h);
+    const description = document.createElement("span");
+    description.className = "kw-category-description";
+    description.textContent = title(group.description) || items.map((item) => title(item.title)).slice(0, 3).join(" · ");
+    label.appendChild(description);
+    summary.appendChild(label);
+    card.appendChild(summary);
     for (const s of items) card.appendChild(settingRow(s, doc.revision));
     list.appendChild(card);
   }
@@ -317,10 +476,13 @@ function renderGit(doc) {
   if (stage.reason) text += " · " + (STAGE_REASON[stage.reason] || stage.reason);
   if (stage.detail) text += " (" + stageDetail(stage) + (stage.path ? " · " + stage.path : "") + ")";
   if (stage.checkedAt === "boot") text += " · 부팅 직전 검사에서 지금 판 그대로 둠";
+  if (doc.branchesError) text += " · 최신 브랜치 목록을 받지 못했습니다. 콤마의 인터넷 연결을 확인하고 목록을 새로 고치세요.";
   box.textContent = text;
   box.className = "kw-state " + (stage.phase === "failed" || stage.phase === "rolledBack" ? "error" :
     stage.phase === "ready" || stage.phase === "installed" ? "success" : "waiting");
   show($("kw-git-cancel"), stage.phase === "ready" || stage.phase === "preparing");
+  // KOVA kova_kovawebreboot_1220: '지금 재부팅' only while a version is ready (whoever prepared it), where the device tab's restart is
+  show($("kw-git-reboot"), stage.phase === "ready" && restartPart());
   const select = $("kw-git-branch");
   const keep = select.value;
   select.replaceChildren();
@@ -331,6 +493,7 @@ function renderGit(doc) {
     if (b.name === (keep || cur.branch)) o.selected = true;
     select.appendChild(o);
   }
+  askRebootOnce(stage);  // KOVA kova_kovawebreboot_1220: after the stage is drawn
 }
 
 // a guard gap reads "<스크립트> — <글>"; every other detail is one word of STAGE_DETAIL
@@ -343,6 +506,7 @@ function stageDetail(stage) {
 async function loadGit(refresh) {
   stopGitWatch();
   const doc = await gitCall("/api/git" + (refresh ? "?branches=1" : ""));
+  knownGit();
   renderGit(doc);
   watchGit(doc);
 }
@@ -376,9 +540,20 @@ function gitPreparing(doc) {
   return Boolean(doc && doc.stage && doc.stage.phase === "preparing");
 }
 
+// A lost POST response is not a failed operation. Reconcile using reads only.
+let preparePending = false;
+let gitUnknown = false;
+function unknownGit() {
+  gitUnknown = true;
+  message("판 변경 결과 미확인 — 다시 연결하면 콤마의 상태만 확인합니다. 변경 요청을 다시 보내지 마세요.", "warning");
+}
+function knownGit() {
+  if (gitUnknown) message("");
+  gitUnknown = false;
+}
 function watchGit(doc) {
   stopGitWatch();
-  if (!gitPreparing(doc) || kw.tab !== "git" || !kw.session || !kw.session.loggedIn) return;
+  if ((!gitUnknown && !gitPreparing(doc)) || kw.tab !== "git" || !kw.session || !kw.session.loggedIn) return;
   gitWatch.until = Date.now() + GIT_POLL.limitMs;
   gitWatch.timer = setTimeout(gitTick, GIT_POLL.everyMs);
 }
@@ -386,40 +561,59 @@ function watchGit(doc) {
 async function gitTick() {
   gitWatch.timer = null;
   const gen = gitWatch.gen;
-  if (kw.tab !== "git" || !kw.session || !kw.session.loggedIn || Date.now() >= gitWatch.until || gitWatch.pending > 0) return;
+  if (kw.tab !== "git" || !kw.session || !kw.session.loggedIn || gitWatch.pending > 0) return;
+  if (Date.now() >= gitWatch.until) { unknownGit(); return; }
   let doc;
   try {
     doc = await gitCall("/api/git");
   } catch (e) {
     if (gen !== gitWatch.gen) return;
-    if (e.status === 401) await refreshSession().catch(() => {}); else message(e.message, "error");
+    if (e.status === 401) await refreshSession().catch(() => {});
+    else if (!e.status || e.status >= 500) {
+      unknownGit();
+      if (Date.now() < gitWatch.until) gitWatch.timer = setTimeout(gitTick, GIT_POLL.everyMs);
+    } else message(e.message, "error");
     return;
   }
   if (gen !== gitWatch.gen || kw.tab !== "git") return;  // stopped or started again meanwhile: this answer is not drawn
+  knownGit();
   renderGit(doc);
-  if (gitPreparing(doc) && Date.now() < gitWatch.until) gitWatch.timer = setTimeout(gitTick, GIT_POLL.everyMs);
+  if (gitPreparing(doc)) {
+    if (Date.now() < gitWatch.until) gitWatch.timer = setTimeout(gitTick, GIT_POLL.everyMs);
+    else unknownGit();
+  }
 }
 
 async function gitBack() {
   if (document.visibilityState !== "visible" || kw.tab !== "git" || !kw.session || !kw.session.loggedIn || gitWatch.reading) return;
   gitWatch.reading = true;
   try { await loadGit(false); }
-  catch (e) { if (e.status === 401) await refreshSession().catch(() => {}); else message(e.message, "error"); }
+  catch (e) { if (e.status === 401) await refreshSession().catch(() => {}); else if (!e.status || e.status >= 500) { unknownGit(); watchGit(kw.git); } else message(e.message, "error"); }
   finally { gitWatch.reading = false; }
 }
 
 async function gitPrepare() {
+  if (preparePending || gitUnknown || gitPreparing(kw.git)) return;
   const branch = $("kw-git-branch").value;
   const commit = $("kw-git-commit").value.trim() || null;
   if (!branch) { message("가지를 골라 주세요.", "warning"); return; }
   if (commit !== null && !/^[0-9a-f]{40}$/.test(commit)) { message("커밋은 40자리 소문자 16진수입니다.", "warning"); return; }
+  preparePending = true;
   stopGitWatch();
+  gitReboot.mine = null;  // KOVA kova_kovawebreboot_1220: only the answer of this preparation names the version to ask about
   try {
     const doc = await gitCall("/api/git/prepare", { branch: branch, commit: commit });
+    rememberPrepared(doc);
     renderGit(doc);
     watchGit(doc);
-    message("준비를 시작했습니다. 지금 판은 그대로 돌고, 끝나면 다음 재부팅 때 바뀝니다.", "success");
-  } catch (e) { message(e.message, "error"); watchGit(kw.git); }
+    if (gitPreparing(doc)) message("준비를 시작했습니다. 지금 판은 그대로입니다.", "waiting");
+    else message("");  // renderGit already displays the actual result, including an immediate failure.
+  } catch (e) {
+    if (!e.status || e.status >= 500) unknownGit();
+    else if (e.code === "git_busy") message("다른 판을 준비 중입니다. 상태를 확인한 뒤 다시 시도하세요.", "warning");
+    else message(e.message, "error");
+    watchGit(kw.git);
+  } finally { preparePending = false; }
 }
 
 // KOVA kovaweb_1216 Git 통합(부모 12/16): 취소 답이 받았는지를 말함 — 못 받음(cancelDeferred)이면 다시 누르라고, 준비 중 취소를
@@ -436,6 +630,91 @@ async function gitCancel() {
     else if (answer.cancelRequested) message("취소를 받았습니다 — 준비를 멈추는 중이며, 이 판은 다음 부팅에 들어가지 않습니다.", "success");
     else message("준비한 판을 취소했습니다.", "success");
   } catch (e) { message(e.message, "error"); watchGit(kw.git); }
+}
+
+// KOVA kova_kovawebreboot_1220 (janpoo 12/20 13:43:03 글 1584068596424904816 '코바웹에서 판 바꾸기를 하면 재부팅 바로 할꺼냐고, 기기의
+// 재시작 기능에 붙여놓은걸 바로 호출' · 14:42:05 글 1584083450988859434 'A' = 주행 중이어도 똑같이 물음): a version this page
+// prepared asks once, right after its 'ready' is drawn, whether to reboot now. Yes reads /api/git once more (gitCall) and only
+// while that same version is still ready sends the request of the device tab's restart button (/api/device/restart
+// {confirm: true}) once; no sends nothing (it goes in at the next reboot, as before) and that version is not asked again. The
+// version is told by the stage's jobId (git_stage.spawn writes it with 'preparing', the ready record keeps it). A version read
+// first after a reload or prepared elsewhere, a lost prepare answer (unknownGit), not registered or no device part: not asked.
+// The '지금 재부팅' button (ready only, whoever prepared it) asks the same and goes the same way.
+// KOVA: 이 화면이 준비한 판(jobId)이 준비 끝으로 그려지면 한 번 물음 → 확인 = 다시 읽어 같은 판이 준비 끝일 때만 기기 재시작과
+// 같은 요청 한 번 · 취소 = 요청 0(다음 재부팅 때 바뀜), 같은 판 다시 안 물음 · 새로 고침·다른 기기 준비·결과 미확인·등록 안 함·기기 칸 없음 = 안 물음.
+const gitReboot = { mine: null, asked: new Set(), waiting: null, busy: false };
+
+// the device tab's restart: the comma has the device part (its route), and this browser is registered
+function restartPart() {
+  return Boolean(kw.session && (kw.session.parts || []).includes("device"));
+}
+
+function canRestart() {
+  return Boolean(kw.session && kw.session.loggedIn) && restartPart();
+}
+
+// the version a stage names: its preparation (jobId), else its branch and commit
+function stageKey(stage) {
+  return stage.jobId ? "job " + stage.jobId : "at " + (stage.branch || "") + " " + (stage.commit || "");
+}
+
+// the answer of this page's own '이 판 준비' (a lost answer is unknownGit and names nothing)
+function rememberPrepared(doc) {
+  const stage = (doc && doc.stage) || {};
+  if (stage.jobId) gitReboot.mine = stage.jobId;
+}
+
+function rebootQuestion(stage) {
+  return "새 판 준비가 끝났습니다(" + (stage.branch || "(가지 없음)") + " " + (stage.commit || "").slice(0, 12) + ").\n" +
+    "지금 재부팅해서 새 판으로 바꿀까요?\n주행 중이면 조향·가감속이 곧바로 끝납니다.\n취소하면 다음 재부팅 때 바뀝니다.";
+}
+
+// asked once the stage line is on the screen: after a frame, in the next task (setTimeout 0 where there are no frames)
+function afterPaint(fn) {
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => setTimeout(fn, 0));
+  else setTimeout(fn, 0);
+}
+
+function askRebootOnce(stage) {
+  const job = stage.jobId;
+  if (stage.phase !== "ready" || !job || job !== gitReboot.mine || gitReboot.asked.has(job) || gitReboot.waiting === job || !canRestart()) return;
+  gitReboot.waiting = job;
+  afterPaint(() => {
+    gitReboot.waiting = null;
+    const now = (kw.git && kw.git.stage) || {};
+    // not on the screen now (another tab, the page hidden, no longer ready): asked when it is drawn ready on the screen again
+    if (gitReboot.asked.has(job) || now.phase !== "ready" || now.jobId !== job || kw.tab !== "git" || !canRestart() ||
+        document.visibilityState !== "visible") return;
+    rebootNow(now);
+  });
+}
+
+async function rebootNow(stage) {
+  if (gitReboot.busy || stage.phase !== "ready" || !canRestart()) return;
+  if (stage.jobId) gitReboot.asked.add(stage.jobId);
+  if (!window.confirm(rebootQuestion(stage))) return;  // no: nothing is sent, the version goes in at the next reboot
+  gitReboot.busy = true;
+  try {
+    stopGitWatch();
+    let doc;
+    try { doc = await gitCall("/api/git"); }
+    catch (e) { message("준비 상태를 다시 읽지 못해 재부팅하지 않았습니다 — " + e.message, "error"); watchGit(kw.git); return; }
+    knownGit();
+    renderGit(doc);
+    watchGit(doc);
+    const now = doc.stage || { phase: "none" };
+    if (now.phase !== "ready" || stageKey(now) !== stageKey(stage)) {
+      message("준비한 판이 바뀌어 재부팅하지 않았습니다 — 지금 준비 상태를 다시 그렸습니다.", "warning");
+      return;
+    }
+    // the same request as the device tab's restart button (restart())
+    try { await api("/api/device/restart", { confirm: true }); message("재시작을 요청했습니다.", "success"); }
+    catch (e) { message(e.message, "error"); }
+  } finally { gitReboot.busy = false; }
+}
+
+function gitRebootClick() {
+  rebootNow((kw.git && kw.git.stage) || { phase: "none" });
 }
 
 // ---- network ----
@@ -545,48 +824,6 @@ async function labInstall() {
   catch (e) { message(e.message, "error"); }
 }
 
-// ---- app connection: KovaLink's read-only token for the VPN (KOVA kova_kovaweb_1216_fix2 [인증 고침 A1], D10 A) ----
-// The page makes a one-time code (2 minutes, 5 tries) and shows it here only; KovaLink on the comma's Wi-Fi sends it to the comma
-// and gets its token from the comma - the token never comes to this page. KOVA: 앱 연결 코드(이 화면에만) · 모두 지우기.
-function renderAppLink(doc) {
-  const on = Boolean(doc && doc.available);
-  show($("kw-applink"), on);
-  if (!on) return;
-  $("kw-applink-state").textContent = doc.connected ? "보기만 하는 앱 연결 " + doc.connected + "개" : "연결된 앱 없음";
-  show($("kw-applink-clear"), doc.connected > 0);
-}
-
-async function loadAppLink() {
-  if (!kw.session || !(kw.session.parts || []).includes("appLink")) return;
-  renderAppLink(await api("/api/app-link"));
-}
-
-function hideAppLinkCode() {
-  clearTimeout(kw.appLinkTimer);
-  $("kw-applink-code").textContent = "";
-  show($("kw-applink-code"), false);
-}
-
-async function appLinkStart() {
-  try {
-    const doc = await api("/api/app-link/start", {});
-    renderAppLink(doc);
-    hideAppLinkCode();
-    $("kw-applink-code").textContent = doc.code;
-    show($("kw-applink-code"), true);
-    message("KovaLink '연결' 화면의 'VPN 으로 보기 연결'에 이 코드를 " + Math.round(doc.expiresIn / 60) + "분 안에 넣어 주세요(같은 Wi-Fi).", "waiting");
-    kw.appLinkTimer = setTimeout(() => { hideAppLinkCode(); loadAppLink().catch(() => {}); }, doc.expiresIn * 1000);
-  } catch (e) {
-    message(e.code === "app_link_busy" ? "방금 코드를 만들었습니다. 잠시 뒤 다시 눌러 주세요." : e.message, "error");
-  }
-}
-
-async function appLinkClear() {
-  if (!window.confirm("KovaLink 앱의 VPN 보기 연결을 모두 지웁니다. 다시 쓰려면 새 코드로 연결해야 합니다. 계속할까요?")) return;
-  try { renderAppLink(await api("/api/app-link/clear", {})); hideAppLinkCode(); message("앱 연결을 모두 지웠습니다.", "success"); }
-  catch (e) { message(e.message, "error"); }
-}
-
 // ---- device ----
 function requestId() {
   const bytes = new Uint8Array(12);
@@ -594,16 +831,72 @@ function requestId() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// KOVA kova_modelpick_1219 A: the comma model and the eGPU on their own lines, '지금' only for what really runs (offroad: the last
+// drive), every reason in Korean, the stored state as it is. KOVA: 콤마 안·eGPU 두 줄, 실제로 돈 모델, 까닭 모두, 받은 상태 그대로.
+const MODEL_STORED_TEXT = { builtin: "판에 듦", verified: "받아 둠", partial: "받다 멈춤", none: "안 받음" };
+const EGPU_STATUS_TEXT = { connected: "연결됨", not_connected: "지금 안 보임(전에 본 적 있음)", never_seen: "한 번도 안 봄" };
+
+function modelPlace(target) { return target === "egpu" ? "eGPU" : target === "comma" ? "콤마 안" : ""; }
+
+function modelRan(name, target) { return (name || "이름 모름") + (modelPlace(target) ? " (" + modelPlace(target) + ")" : ""); }
+
+function modelSummary(doc) {
+  const current = doc.current || {};
+  const hw = doc.hardware || {};
+  const offroad = Boolean(doc.device && doc.device.offroad);
+  const lines = ["콤마 안: " + ((current.commaModel && current.commaModel.displayName) || "이름 모름")];
+  let egpu = EGPU_STATUS_TEXT[hw.egpuStatus] || "상태 모름";
+  if (hw.egpuStatus === "load_failed")
+    egpu = "연결됐지만 " + (offroad ? "지난 주행에" : "이번 시동에") + " 못 올림(" + (hw.egpuFailureText || hw.egpuFailure || "까닭 모름") + ")";
+  lines.push("eGPU: " + egpu);
+  const run = current.lastRun;
+  if (!offroad && current.state === "running") lines.push("지금: " + modelRan(current.displayName, current.target));
+  else if (!offroad && current.state === "loading") lines.push("지금: 큰 모델 올리는 중");
+  else if (!offroad) lines.push("지금: 확인 중");
+  else lines.push("지난 주행: " + (run && run.target ? modelRan(run.displayName, run.target) : "기록 없음"));
+  const chosen = (doc.models || []).find((m) => m.isCurrent);
+  if (chosen && hw.egpuSeen) lines.push("고른 eGPU 모델: " + chosen.displayName);
+  if (doc.next) lines.push("다음 시동: " + (doc.next.displayName || doc.next.modelId));
+  return lines;
+}
+
+function modelCanPick(m) { return Boolean(m.request && (m.request.allowed || m.request.meteredConsentAllowed)) && !m.isNext; }
+
+function modelNote(m) {
+  const tags = [];
+  if (m.isRunning) tags.push("지금 달리는 중");
+  else if (m.isCurrent) tags.push("고른 모델");
+  if (m.isNext) tags.push("다음 시동");
+  tags.push(MODEL_STORED_TEXT[m.stored] || String(m.stored));
+  return tags.join(" · ");
+}
+
+function modelWhyNot(m) {
+  if (modelCanPick(m) || m.isNext) return "";
+  const texts = (m.reasonTexts && m.reasonTexts.length ? m.reasonTexts : m.unselectableReasons) || [];
+  return texts.length ? "고를 수 없음: " + texts.join(", ") : "";
+}
+
 function renderModels(doc) {
   kw.models = doc;
-  const current = doc.current || {};
   const next = doc.next;
-  $("kw-models-current").textContent = "지금: " + (current.displayName || current.modelId || "기본 모델") +
-    (next ? " · 다음 시동: " + (next.displayName || next.modelId) : "");
+  const summary = $("kw-models-current");
+  summary.replaceChildren();
+  for (const line of modelSummary(doc)) {
+    const div = document.createElement("div");
+    div.textContent = line;
+    summary.appendChild(div);
+  }
   const unschedule = doc.actions && doc.actions.unschedule;
   show($("kw-models-unschedule"), Boolean(next && unschedule && unschedule.allowed));
   const list = $("kw-models-list");
   list.replaceChildren();
+  if (!(doc.models || []).some(modelCanPick)) {
+    const none = document.createElement("p");
+    none.className = "kw-muted kw-models-none";
+    none.textContent = "지금 이 판에서 고를 수 있는 모델이 없습니다.";
+    list.appendChild(none);
+  }
   for (const m of doc.models || []) {
     const row = document.createElement("div");
     row.className = "kw-row";
@@ -614,12 +907,18 @@ function renderModels(doc) {
     name.textContent = m.displayName + " " + m.version;
     const note = document.createElement("div");
     note.className = "kw-small kw-muted";
-    note.textContent = (m.isCurrent ? "지금 · " : "") + (m.isNext ? "다음 시동 · " : "") + (m.stored ? "받아 둠" : "안 받음") +
-      (m.request && !m.request.allowed && m.request.reason ? " · " + m.request.reason : "");
+    note.textContent = modelNote(m);
     text.append(name, note);
+    const why = modelWhyNot(m);
+    if (why) {
+      const whyEl = document.createElement("div");
+      whyEl.className = "kw-small kw-muted";
+      whyEl.textContent = why;
+      text.appendChild(whyEl);
+    }
     const pick = document.createElement("button");
     pick.textContent = "다음 시동 때 이 모델";
-    pick.disabled = !(m.request && (m.request.allowed || m.request.meteredConsentAllowed)) || m.isNext;
+    pick.disabled = !modelCanPick(m);
     pick.addEventListener("click", () => modelRequest(m));
     row.append(text, pick);
     list.appendChild(row);
@@ -679,14 +978,16 @@ async function openTab(tab) {
   try {
     if (tab === "settings") await loadSettings();
     else if (tab === "git") await loadGit(false);
-    else if (tab === "network") { await loadNetwork(); await loadAppLink(); }
+    else if (tab === "network") await loadNetwork();
     else if (tab === "models") await loadModels();
   } catch (e) {
-    if (e.status === 401) await refreshSession(); else message(e.message, "error");
+    if (e.status === 401 && kw.session && kw.session.loggedIn) await refreshSession(); else message(e.message, "error");
   }
 }
 
 async function refreshSession() {
+  stopVpnWatch();
+  stopGitWatch();
   kw.session = await api("/api/session");
   const loggedIn = kw.session.loggedIn;
   const device = kw.session.device || {};
@@ -694,18 +995,24 @@ async function refreshSession() {
   $("kw-drive").textContent = device.offroad ? "시동 꺼짐" : device.parked ? "주차" : "주행 중";
   show($("kw-login"), !loggedIn);
   show($("kw-vpn-first"), !loggedIn && Boolean(kw.session.viaVpn));
-  show($("kw-nav"), loggedIn);
+  show($("kw-nav"), true);
   const parts = new Set(kw.session.parts || []);
   for (const button of document.querySelectorAll("nav.kw-nav button")) show(button, parts.has(button.dataset.tab));
-  if (!loggedIn) {
-    stopVpnWatch();
-    stopGitWatch();
-    for (const section of document.querySelectorAll("section[data-part]")) show(section, false);
-    show($("kw-pair-start"), parts.has("owner"));
-    return;
-  }
+  show($("kw-pair-start"), !loggedIn && parts.has("owner"));
+  for (const id of ["kw-git-prepare", "kw-git-cancel", "kw-git-reboot", "kw-vpn-connect", "kw-vpn-stop", "kw-vpn-disconnect",
+                     "kw-lab-install", "kw-restart", "kw-logout"]) $(id).disabled = !loggedIn;
   const first = parts.has(kw.tab) ? kw.tab : ["settings", "git", "network", "models", "device"].find((t) => parts.has(t));
   if (first) await openTab(first);
+}
+
+let sessionStarting = false;
+async function connectPage() {
+  if (kw.session || sessionStarting) return;
+  sessionStarting = true;
+  try { await refreshSession(); }
+  catch (e) {
+    message(e.status ? e.message : "콤마에 연결하지 못했습니다. 같은 와이파이 또는 VPN에 연결하고 콤마 주소를 확인하세요. 다시 연결하거나 이 화면으로 돌아오면 재시도합니다.", "error");
+  } finally { sessionStarting = false; }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -714,13 +1021,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("kw-pair-recover").addEventListener("click", () => pairConfirm("recover"));
   $("kw-git-prepare").addEventListener("click", gitPrepare);
   $("kw-git-cancel").addEventListener("click", gitCancel);
+  $("kw-git-reboot").addEventListener("click", gitRebootClick);
   $("kw-git-refresh").addEventListener("click", () => loadGit(true).catch((e) => message(e.message, "error")));
   $("kw-vpn-connect").addEventListener("click", () => vpn("connect"));
   $("kw-vpn-stop").addEventListener("click", () => vpn("stop"));
   $("kw-vpn-disconnect").addEventListener("click", () => vpn("disconnect"));
   $("kw-lab-install").addEventListener("click", labInstall);
-  $("kw-applink-start").addEventListener("click", appLinkStart);
-  $("kw-applink-clear").addEventListener("click", appLinkClear);
   $("kw-restart").addEventListener("click", restart);
   $("kw-models-unschedule").addEventListener("click", modelUnschedule);
   $("kw-logout").addEventListener("click", logout);
@@ -729,5 +1035,8 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("focus", networkBack);
   document.addEventListener("visibilitychange", gitBack);
   window.addEventListener("focus", gitBack);
-  refreshSession().catch((e) => message(e.message, "error"));
+  window.addEventListener("online", gitBack);
+  window.addEventListener("online", connectPage);
+  window.addEventListener("focus", connectPage);
+  connectPage();
 });

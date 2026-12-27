@@ -15,6 +15,10 @@ sourceSha256 (local only) is the sha256 of the onnx that pkl was built from, fro
 that record names exactly this sha256Full; else null. Hashed once per load: the Gateway never hashes model files.
 KOVA kova_modelsel_impl_1202: big may also hold selectedSha256 (the chosen downloaded model this modeld uses, absent for
 the bundled one) and failure (why the big model did not load: load_failed, load_timeout, sha_mismatch, egpu_absent).
+KOVA kova_egpuretry_1219: big may also hold loadDetail - how its child loads went with the small model first switch on:
+{"tries": n, "kind": "not_ready" | "usb" | "memory" | null, "why": <the last error, 200 characters at most>, "stop": <why there
+was no other try: not_retryable, tries, window, egpu_absent, cancelled, child_alive, off>} after a failure, {"tries": n, "kind",
+"loaded": true} when it loaded on a later try; absent when the first try loaded or modeld did not use a child.
 """
 from __future__ import annotations
 
@@ -139,6 +143,7 @@ class ModelProvenance:
       self._identities[slot] = _identity(Path(path))
       if slot == BIG:
         model["state"] = "loading"
+        model.pop("loadDetail", None)  # kova_egpuretry_1219: a new load's own
     self._event(change)
 
   def loaded(self, slot: str, path) -> None:
@@ -174,6 +179,15 @@ class ModelProvenance:
         model.pop("failure", None)
       if self.running == slot:
         self.running, self.running_since = None, None
+    self._event(change)
+
+  def big_detail(self, detail: dict | None) -> None:
+    """KOVA kova_egpuretry_1219: how the big model's child loads went (loadDetail, the module text); None removes it."""
+    def change():
+      if detail is None:
+        self.models[BIG].pop("loadDetail", None)
+      else:
+        self.models[BIG]["loadDetail"] = {k: v for k, v in dict(detail).items() if isinstance(v, (str, int, float, bool)) or v is None}
     self._event(change)
 
   def run(self, slot: str) -> None:

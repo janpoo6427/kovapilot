@@ -47,5 +47,6 @@ def test_names_also_come_from_the_model_list():
   assert lookup(LOCAL_BUILD, ls2) is None
   assert lookup(EGPU_RELEASE, ls2, {}) is None  # an explicit table is used alone
   # kova_up10_1215 4부: the table's big model is comma 1.0's Springbock (was Fairy Tale e62c2ae9)
+  # kova_chestnut_1222: the table's big model is Impala now (table first); Springbock is named from the model list
   spring = lookup(EGPU_RELEASE, "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0")
-  assert spring["displayName"] == "Springbock Model" and spring["evidence"]["kind"] == "upstream-commit"  # table first
+  assert spring["displayName"] == "Springbock Model" and spring["evidence"]["kind"] == "model-catalog"

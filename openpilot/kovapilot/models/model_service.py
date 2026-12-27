@@ -44,6 +44,39 @@ ERROR_MESSAGES = {"invalid_request": "요청 모양이 틀렸습니다", "not_au
                   "insufficient_space": "공간이 모자랍니다", "models_unavailable": "모델 상태를 읽지 못했습니다"}
 RETRYABLE_ERRORS = {"models_changed", "job_running", "models_unavailable"}
 TRIAL_WARNING = "이 기기에서 첫 주행 검사에 실패했던 모델입니다. 다시 고르면 검사를 처음부터 다시 받고, 또 실패하면 이전 모델로 돌아갑니다."
+# KOVA kova_modelpick_1219 (janpoo 12/19 11:18:02 'A+B1'): every reason a model cannot be chosen, in Korean, for the page (all of
+# them, not the first only); the codes in unselectableReasons stay as they were (KovaLink reads them).
+# KOVA: 고를 수 없는 까닭을 한국말로 모두(코드는 그대로).
+REASON_TEXTS = {"catalog_invalid": "모델 목록을 읽지 못함", "not_authorized": "주인만 바꿀 수 있음",
+                "already_current": "지금 고른 모델", "already_next": "다음 시동에 쓸 모델로 예약됨",
+                "retired": "더 이상 안 쓰는 모델", "target_not_supported": "eGPU 용 모델이 아님",
+                "license_unknown": "사용 허락 확인 안 됨", "runtime_mismatch": "이 판에서 못 돌림(다른 tinygrad 로 구운 모델)",
+                "runtime_unverified": "이 판에서 돌려 본 적 없음", "warp_mismatch": "카메라 변환 파일이 맞지 않음",
+                "nav_inputs_unsupported": "내비 입력 모델(아직 못 넣음)", "egpu_not_seen": "eGPU 를 아직 한 번도 못 봄",
+                "job_running": "다른 모델을 받는 중", "insufficient_space": "저장 공간 모자람",
+                "metered_network": "데이터 요금 망(받기 전에 물어봄)"}
+# why the big model did not run (model_apply.LOAD_FAILURES) / 큰 모델을 못 올린 까닭
+FAILURE_TEXTS = {"load_failed": "불러오기 실패", "load_timeout": "불러오기 시간 넘김", "sha_mismatch": "파일이 고른 모델과 다름",
+                 "file_missing": "고른 모델 파일이 없음", "egpu_absent": "eGPU 가 안 보임"}
+EGPU_STATUSES = ("connected", "load_failed", "not_connected", "never_seen")
+
+
+def reason_text(code: str) -> str:
+  return REASON_TEXTS.get(code, code)
+
+
+def failure_text(code: str | None) -> str | None:
+  return None if code is None else FAILURE_TEXTS.get(code, code)
+
+
+def egpu_status(present: bool | None, seen: bool, failure: str | None) -> str:
+  """The eGPU line of the page: connected / connected but the big model did not load (this or the last ignition) /
+  not seen now (seen before) / never seen on this comma. failure = model_apply.failure_code of the last modeld record."""
+  if failure is not None and failure != "egpu_absent":
+    return "load_failed"
+  if present is True:
+    return "connected"
+  return "not_connected" if seen else "never_seen"
 
 
 def error_body(code: str, **extra) -> dict:
@@ -108,7 +141,7 @@ class ModelService:
                start_time: Callable[[int], int | None] | None = None, commit: Callable[[], str | None] = lambda: None,
                opener=None, free: Callable[[Path], int] = library.free_bytes, reserve: int = library.RESERVE_BYTES,
                monotonic_ns: Callable[[], int] = time.monotonic_ns, sleep: Callable[[float], None] = time.sleep,
-               names=None):
+               names=None, comma_model: Callable[[], dict | None] | None = None):
     from openpilot.kovapilot.vehicle.model_provenance import process_start_time
     self.params = params
     self.root = library.default_root() if root is None else Path(root)
@@ -126,6 +159,7 @@ class ModelService:
     self.monotonic_ns = monotonic_ns
     self.sleep = sleep
     self.names = names
+    self.comma_model = self._read_comma_model if comma_model is None else comma_model
     self.store = StateStore(self.root, clock=self.clock)
     builtin = self.catalog.builtin
     self.builtin_sha = builtin["sha256"] if builtin else None
@@ -359,6 +393,52 @@ class ModelService:
                           "since": model_apply._stamp_of(obs, record.get("runningSince"))}
     return base
 
+  # KOVA kova_modelpick_1219 A: the comma model (what runs without the eGPU) and what the last modeld ran, shown only
+  # (nothing is chosen from them). KOVA: 콤마 안 모델과 지난(이번) 주행에 실제로 돈 모델 — 보이기만.
+  def _read_comma_model(self) -> dict | None:
+    """The comma model's name from the build record next to driving_tinygrad.pkl (written by the build; no model file
+    is hashed here)."""
+    from openpilot.selfdrive.modeld.helpers import modeld_pkl_path
+    from openpilot.kovapilot.vehicle.model_names import LOCAL_BUILD, lookup, read_build_record
+    record = read_build_record(modeld_pkl_path(False))
+    if record is None:
+      return None
+    entry = lookup(LOCAL_BUILD, record["sourceSha256"], self.names)
+    return {"displayName": entry["displayName"] if entry else None, "sourceSha256": record["sourceSha256"], "tool": record["tool"]}
+
+  def _comma(self) -> dict:
+    try:
+      found = self.comma_model()
+    except Exception:
+      found = None
+    found = found if isinstance(found, dict) else {}
+    return {"target": "comma", "displayName": found.get("displayName"), "sourceSha256": found.get("sourceSha256"),
+            "tool": found.get("tool")}
+
+  def _last_run(self, state: dict, obs: Observation) -> dict | None:
+    """What this modeld runs or the last one ran (its record stays after the ignition is off, until the next manager
+    start): which model, and why the big model did not run."""
+    record = obs.record
+    if record is None:
+      return None
+    slot = record["running"]
+    name = sha = None
+    if slot is not None and record[slot].get("sha256Full") is not None:
+      model = record[slot]
+      sha = model.get("sourceSha256") if slot == "local" else model["sha256Full"]
+      entry = self.catalog.by_sha.get(sha) if slot == "big" else None
+      try:
+        from openpilot.kovapilot.gateway.vehicle_info import _named
+        name = entry["displayName"] if entry else _named(slot, model, self.names)["displayName"]
+      except Exception:
+        name = None
+    try:
+      failure = model_apply.failure_code(record, (self._shown(state) or {}).get("sha256"), self.root)
+    except Exception:
+      failure = None
+    return {"alive": bool(obs.modeld_alive), "target": {"big": "egpu", "local": "comma"}.get(slot), "displayName": name,
+            "sha256": sha, "bigState": record["big"].get("state"), "bigFailure": failure}
+
   def _actions(self, state: dict, authorized: bool) -> dict:
     if not authorized:
       return {key: {"allowed": False, "reason": "not_authorized"} for key in ("unschedule", "cancel", "retry")}
@@ -395,6 +475,10 @@ class ModelService:
     device = self._device()
     metered = device.get("networkMetered")
     storage = self._storage(state)
+    current = self._current(state, obs)
+    last_run = self._last_run(state, obs)
+    current["commaModel"], current["lastRun"] = self._comma(), last_run
+    running_sha = current["sha256"] if current["state"] == "running" and current["target"] == "egpu" else None
     models = []
     for entry in self.catalog.models:
       stored = self._stored(entry)
@@ -412,7 +496,9 @@ class ModelService:
         "license": dict(entry["license"]), "nav": entry["nav"], "stored": stored,
         "isCurrent": entry["sha256"] == active_sha, "isNext": state["next"] is not None and state["next"]["sha256"] == entry["sha256"],
         "isPrevious": entry["sha256"] == previous_sha,
-        "selectable": not reasons, "unselectableReasons": reasons,
+        # KOVA kova_modelpick_1219 A: running on the eGPU now (isCurrent stays 'the chosen one', also when it did not load)
+        "isRunning": running_sha is not None and entry["sha256"] == running_sha,
+        "selectable": not reasons, "unselectableReasons": reasons, "reasonTexts": [reason_text(r) for r in reasons],
         "request": {"allowed": not reasons, "reason": reasons[0] if reasons else None,
                     # 판4: only a metered network stands in the way, so the driver's consent (allowMetered) is enough
                     "meteredConsentAllowed": reasons == ["metered_network"]},
@@ -429,6 +515,8 @@ class ModelService:
              "target": entry["target"] if entry else "egpu", "sha256": nxt["sha256"], "kind": nxt["kind"],
              "scheduledAt": nxt["scheduledAt"], "appliesAt": "next_ignition"}
     stamp = obs.stamp
+    present = device.get("chestnutPresent") if isinstance(device.get("chestnutPresent"), bool) else None
+    failure = (last_run or {}).get("bigFailure")
     return {
       "schemaVersion": SCHEMA_VERSION,
       "revision": state["revision"],
@@ -437,9 +525,12 @@ class ModelService:
       "catalog": {"source": "repo", "version": self.catalog.version, "commit": self._commit()},
       "device": {"offroad": obs.offroad, "parked": bool(self.parked()) if self.parked is not None else obs.offroad,
                  "networkMetered": metered if isinstance(metered, bool) else None},
-      "hardware": {"egpuPresent": device.get("chestnutPresent") if isinstance(device.get("chestnutPresent"), bool) else None,
-                   "egpuSeen": state["egpuSeen"]},
-      "current": self._current(state, obs),
+      "hardware": {"egpuPresent": present, "egpuSeen": state["egpuSeen"],
+                   # KOVA kova_modelpick_1219 A / eGPU 줄: 연결됨·못 올림(까닭)·지금 안 보임·한 번도 안 봄
+                   "egpuStatus": egpu_status(present, state["egpuSeen"], failure),
+                   "egpuFailure": failure if failure != "egpu_absent" or state["egpuSeen"] else None,
+                   "egpuFailureText": failure_text(failure if failure != "egpu_absent" or state["egpuSeen"] else None)},
+      "current": current,
       "next": nxt,
       "previous": {"modelId": prev_entry["modelId"] if prev_entry else None,
                    "displayName": prev_entry["displayName"] if prev_entry else None, "sha256": previous_sha},

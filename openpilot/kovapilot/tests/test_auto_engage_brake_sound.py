@@ -14,7 +14,7 @@ from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 from openpilot.cereal import custom, log
-from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
+from openpilot.kovapilot.bridges.always_lateral_runtime import SOFT_FAULT_HOLD_NS, STEP_NS, AlwaysLateralRuntime
 from openpilot.kovapilot.config import auto_engage_settings
 from openpilot.kovapilot.config.kova_params import AUTO_CRUISE_KEY
 from openpilot.kovapilot.tests.test_auto_engage import Inputs, SelfdriveStep
@@ -156,6 +156,10 @@ def test_cancel_button_with_auto_engage_keeps_the_disengage_sound(monkeypatch, t
 
 def test_brake_together_with_a_fault_keeps_the_sounds(monkeypatch, tmp_path):
   d = Drive(monkeypatch, tmp_path)
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '1. A', 07:55:18 'A'): a SOFT_DISABLE fault counts after 0.5 s in a row - it lasts
+  # that long first, the asserted step is the one past 0.5 s. KOVA: SOFT 오류는 0.5초 넘게 이어 줌(그다음 걸음이 끄는 걸음)
+  for _ in range(SOFT_FAULT_HOLD_NS // STEP_NS):
+    d.step(EventName.steerTempUnavailable)
   sounds, texts = d.brake(EventName.steerTempUnavailable, steps=2)
   assert sounds[0] != AudibleAlert.none
   # always-on steering ends on the fault and warns as before

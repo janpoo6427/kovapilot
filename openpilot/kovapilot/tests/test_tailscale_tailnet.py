@@ -23,7 +23,7 @@ from openpilot.kovapilot.config.kova_params import KovaParamsStore
 from openpilot.kovapilot.gateway import lan
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LOOPBACK_GUARD_KEY, TAILNET_KEY, LanAccess
-from openpilot.kovapilot.gateway.tailscale import Tailscale
+from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY, Tailscale
 
 
 TOKEN = "c" * 64
@@ -198,7 +198,7 @@ def test_loopback_connection_owner_is_found_by_process(tmp_path):
       child.wait()
 
 
-def test_full_gateway_over_the_vpn_needs_the_owner_and_loopback_refuses_tailscaled(tmp_path, monkeypatch):
+def test_verified_vpn_roadview_is_tokenless_and_loopback_refuses_tailscaled(tmp_path, monkeypatch):
   key = tmp_path / "server.key"
   cert = tmp_path / "server.pem"
   subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -216,26 +216,28 @@ def test_full_gateway_over_the_vpn_needs_the_owner_and_loopback_refuses_tailscal
   async def run():
     app = create_app(KovaParamsStore(MemoryBackend()), lambda: True, lan_access=access)
     app[TAILNET_KEY] = tailnet
+    app[TAILSCALE_KEY] = SimpleNamespace(daemon=SimpleNamespace(returncode=None), tailnet_address=lambda: IP,
+                                        tailscaled_only=lambda local, peer: True)
     app[LOOPBACK_GUARD_KEY] = lambda local, peer: from_tailscaled["value"]
     task = asyncio.create_task(lan.serve_lan(app, port, server_ssl, lambda: pytest.fail("bind failed")))
     try:
       origin = f"https://127.0.0.1:{tailnet}"
       owner = {"Authorization": f"Bearer {TOKEN}"}
-      async with ClientSession(timeout=ClientTimeout(total=3)) as client:
+      async with ClientSession(timeout=ClientTimeout(total=3), headers={"Host": f"{IP}:{tailnet}"}) as client:
         for _ in range(100):
           with suppress(OSError):
             async with client.get(f"{origin}/v1/health", ssl=client_ssl) as response:
               break
           await asyncio.sleep(0.05)
         async with client.get(f"{origin}/v1/health", ssl=client_ssl) as response:
-          assert response.status == 401
-          assert response.headers["WWW-Authenticate"] == "Bearer"
+          assert response.status == 200
+          assert (await response.json())["owner"] is False
         async with client.get(f"{origin}/v1/health", ssl=client_ssl, headers={"Authorization": "Bearer " + "d" * 64}) as response:
           assert response.status == 401
         async with client.get(f"{origin}/v1/health", ssl=client_ssl, headers=owner) as response:
           body = await response.json()
           assert response.status == 200
-          assert body["bindScope"] == "tailnet" and body["authentication"] == "bearer"
+          assert body["bindScope"] == "tailnet" and body["authentication"] == "localNetwork"
           assert body["owner"] is True and body["ownerPairing"] is False
         async with client.get(f"{origin}/v1/kova-params", ssl=client_ssl, headers=owner) as response:
           assert response.status == 200
@@ -243,10 +245,10 @@ def test_full_gateway_over_the_vpn_needs_the_owner_and_loopback_refuses_tailscal
           assert response.status == 403
         async with client.post(f"{origin}/v1/owner/pair", ssl=client_ssl, headers=owner) as response:
           assert response.status != 200, "no owner pairing over the VPN"
-        async with client.get(f"http://127.0.0.1:{port}/v1/health") as response:
+        async with client.get(f"http://127.0.0.1:{port}/v1/health", headers={"Host": f"127.0.0.1:{port}"}) as response:
           assert (await response.json())["bindScope"] == "loopback"
         from_tailscaled["value"] = True
-        async with client.get(f"http://127.0.0.1:{port}/v1/health") as response:
+        async with client.get(f"http://127.0.0.1:{port}/v1/health", headers={"Host": f"127.0.0.1:{port}"}) as response:
           assert response.status == 403
     finally:
       task.cancel()

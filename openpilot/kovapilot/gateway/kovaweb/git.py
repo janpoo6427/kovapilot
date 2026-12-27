@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from openpilot.kovapilot.gateway import git_stage, link_switch
-from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json
+from openpilot.kovapilot.gateway.kovaweb.app import answer, error, read_json, session_secret
 
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 LS_REMOTE_TIMEOUT = 10
@@ -31,6 +31,22 @@ def remote_branches(repo) -> list[dict]:
     if ref.startswith("refs/heads/") and link_switch.SHA.fullmatch(sha):
       rows.append({"name": ref[len("refs/heads/"):], "commit": sha})
   return rows[:256]
+
+
+def local_branches(repo) -> list[dict]:
+  """Already-fetched refs only: no network, fetch or credential helper for anonymous reads."""
+  try:
+    out = subprocess.run(["git", "--no-optional-locks", "for-each-ref", "--count=256",
+                          "--format=%(refname:strip=3)%09%(objectname)%09%(symref)", "refs/remotes/origin/"],
+                         cwd=repo, capture_output=True, text=True, timeout=LS_REMOTE_TIMEOUT, check=True).stdout
+  except (OSError, subprocess.SubprocessError):
+    return []
+  rows = []
+  for line in out.splitlines():
+    fields = line.split("\t")
+    if len(fields) == 3 and not fields[2] and link_switch.SHA.fullmatch(fields[1]):
+      rows.append({"name": fields[0], "commit": fields[1]})
+  return rows
 
 
 def git_part(repo, *, stage_root=None, spawn=git_stage.spawn, ls_remote=None):
@@ -52,6 +68,18 @@ def git_part(repo, *, stage_root=None, spawn=git_stage.spawn, ls_remote=None):
             "stage": git_stage.status(stage), "branches": cache["branches"] or [], "branchesError": cache["error"]}
 
   async def get_git(request: web.Request) -> web.Response:
+    if session_secret(request) is None:
+      # No anonymous remote requests or credential-helper execution, even with ?branches=1.
+      def local_document():
+        try:
+          commit, branch = link_switch.checkout(repo)
+        except (subprocess.SubprocessError, OSError):
+          commit = branch = None
+        state = git_stage.status(stage)
+        return {"current": {"commit": commit, "branch": branch},
+                "stage": {k: state[k] for k in ("phase", "reason", "branch", "commit") if k in state},
+                "branches": local_branches(repo), "branchesError": None}
+      return answer(await asyncio.to_thread(local_document))
     return answer(await asyncio.to_thread(document, request.query.get("branches") == "1"))
 
   async def prepare(request: web.Request) -> web.Response:

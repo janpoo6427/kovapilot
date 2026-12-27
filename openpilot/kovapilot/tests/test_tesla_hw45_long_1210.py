@@ -25,6 +25,7 @@ from opendbc.car.tesla.values import CAR
 from openpilot.cereal import log
 from openpilot.kovapilot.addon import plannerd as kova_plannerd  # kova_up10_1215 3부: plannerd's KOVA body moved there
 from openpilot.kovapilot.config import setting_conditions as sc
+from openpilot.kovapilot.config import upstream_v10
 from openpilot.kovapilot.config.personality_weights import mpc_jerk_factor
 from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons, stock_plan_only
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import SCC_TRACK_ID
@@ -166,6 +167,12 @@ def test_planner_no_stopped_lead_brake_or_early_approach_on_tesla():
   assert any(row["approach"] is not None for row in run_planner("hyundai", lead=slower))
 
 
-def test_planner_no_free_road_raise_on_tesla():
+def test_planner_no_free_road_raise_on_tesla(monkeypatch):
+  assert {row["raise"] for row in run_planner("tesla")} == {("off",)}
+  # KOVA feature/longitudinal-stock-acceleration (janpoo 12/18 17:16 'A'): the stock 1.0 acceleration (ACCEL_BOOST, default) turns
+  # the KOVA free road raise off on every car; with the KOVA policy Hyundai still raises and Tesla does not.
+  # KOVA: 순정 1.0 가속(기본)이면 빈 길 올림은 모든 차 0, 옛 KOVA 정책이면 현대만 올림.
+  assert {row["raise"] for row in run_planner("hyundai")} == {("off",)}
+  monkeypatch.setattr(upstream_v10, "ACCEL_BOOST", False)
   assert {row["raise"] for row in run_planner("tesla")} == {("off",)}
   assert {row["raise"] for row in run_planner("hyundai")} != {("off",)}

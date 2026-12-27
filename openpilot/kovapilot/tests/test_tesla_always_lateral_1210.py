@@ -20,7 +20,7 @@ from opendbc.car.tesla.tests.test_gen2_layout import gen2_fingerprint, get_param
 from opendbc.car.tesla.values import CAR, TeslaKovaFlags, TeslaSafetyFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.cereal import custom, log
-from openpilot.kovapilot.bridges.always_lateral_runtime import TX_BLOCKED_LIMIT, AlwaysLateralRuntime
+from openpilot.kovapilot.bridges.always_lateral_runtime import SOFT_FAULT_HOLD_NS, STEP_NS, TX_BLOCKED_LIMIT, AlwaysLateralRuntime
 from openpilot.kovapilot.gateway import native_longitudinal
 from openpilot.kovapilot.vehicle.always_lateral import (always_on_lateral_enabled, always_on_lateral_supported, apply_always_on_lateral,
                                                         lfa_button_engages, tesla_always_on_lateral)
@@ -133,6 +133,33 @@ def test_other_tesla_platforms_unsupported():
   fp = gen2_fingerprint()
   fp[1].pop(0x3F5, None)  # no vehicle bus: dashcam only
   assert not always_on_lateral_supported(get_params(CAR.TESLA_MODEL_Y_HW45, fp))
+
+
+def test_gen2_can_receive_layout_does_not_enable_control_features():
+  from openpilot.kovapilot.config.setting_conditions import car_facts, longitudinal_state
+  from openpilot.kovapilot.lateral.auto_lane_change import tesla_auto_lane_change_supported
+  from openpilot.kovapilot.vehicle.stock_auto_cruise import stock_auto_cruise_available
+
+  fp = gen2_fingerprint()
+  for alpha_long in (False, True):
+    verified = get_params(CAR.TESLA_MODEL_Y_HW45, fp, alpha_long)
+    receive_only = get_params(CAR.TESLA_MODEL_Y_L, fp, alpha_long)
+    assert verified.kovaFlags == receive_only.kovaFlags
+    # KOVA kova_modelyl_1218 (장푸님 12/18 05:39:07 'YL 도 활성해줘'·05:50:10 'B'): pinned the Model Y L dashcam with noOutput -> its control path
+    # (not dashcam, the panda tesla mode); no openpilot longitudinal and the features off below as before, the stock cruise (pcmCruise) is read
+    # now (was None for a dashcam car). KOVA kova_modelyl_1218: 기대값 — Y L 제어 길(대시캠 아님·tesla), 종방향 못 함·기능 지원 안 함 그대로,
+    # KOVA kova_modelyl_1218: 종방향 상태 셋째(순정 크루즈) None → True
+    assert not verified.dashcamOnly and not receive_only.dashcamOnly
+    assert [str(config.safetyModel) for config in receive_only.safetyConfigs] == ["tesla"]
+    assert longitudinal_state(False, car_facts(verified)) == (True, alpha_long, True)
+    # KOVA kova_modelyl_1218_b (장푸님 12/18 07:41:45 글 1583252893199372391 'YL도 Y와 같은 hw45 … Y에서 되는 기능은 모두 동일하게 허용'):
+    # pinned the Model Y L longitudinal state (False, False, True) and always-on lateral, the automatic cruise and the lane change
+    # unsupported -> the HW4.5's (the same longitudinal state, all supported); the test name stays.
+    # KOVA kova_modelyl_1218_b: 기대값 Y L 종방향 못 함·기능 지원 안 함 → HW4.5 와 같음(시험 이름 그대로)
+    assert longitudinal_state(False, car_facts(receive_only)) == (True, alpha_long, True)
+    for supports in (always_on_lateral_supported, stock_auto_cruise_available, tesla_auto_lane_change_supported):
+      assert supports(verified)
+      assert supports(receive_only)
 
 
 def test_flag_follows_the_setting():
@@ -384,6 +411,9 @@ def test_door_or_belt_while_stopped_pauses(event):
 
 def test_faults_and_panda_blocking_end_as_before():
   d = _alone()
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '1. A', 07:55:18 'A'): a SOFT_DISABLE fault counts after 0.5 s in a row - it lasts
+  # that long first, the asserted step is the one past 0.5 s. KOVA: SOFT 오류는 0.5초 넘게 이어 줌(그다음 걸음이 끄는 걸음)
+  d.step(EventName.steerTempUnavailable, n=SOFT_FAULT_HOLD_NS // STEP_NS)
   assert d.step(EventName.steerTempUnavailable) == TAKE_CONTROL
   assert not d.rt.engaged
   d = _alone()

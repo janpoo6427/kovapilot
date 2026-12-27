@@ -25,6 +25,8 @@ from openpilot.kovapilot.gateway.kovaweb.listener import SplitSite
 from openpilot.kovapilot.gateway.owner_registry import OWNER_FILE, READER_FILE, OwnerRegistry
 from openpilot.kovapilot.gateway.wifi import PRIVATE_NETWORKS, WIFI_INTERFACE
 
+VERIFIED_NETWORK = web.RequestKey("verified_network", bool)
+
 TOKEN_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 

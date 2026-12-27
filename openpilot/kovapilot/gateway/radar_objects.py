@@ -114,6 +114,37 @@ def _lane_lines(model):
   return lines
 
 
+class _ArrayLine:
+  """KOVA kova_gwlight2_1222: a lane line's x and y as the float arrays np.interp and side_radar_objects make of them."""
+  __slots__ = ("x", "y")
+
+  def __init__(self, line):
+    self.x = np.asarray(line.x, dtype=float)
+    self.y = np.asarray(line.y, dtype=float)
+
+
+class _LaneLinesOnce:
+  """KOVA kova_gwlight2_1222 (janpoo6427 12/22 20:56:01): the model as point_lane reads it (laneLines only), its current lane
+  lines (1 and 2) made float arrays once a frame - point_lane's np.interp and side_radar_objects made them from the capnp lists
+  for every track and both sides (up to 12 times a track). The very arrays, so the very lanes.
+  KOVA: 지금 차선 두 줄을 한 장에 한 번만 배열로 — 물체마다·양쪽마다 만들던 같은 배열."""
+  __slots__ = ("laneLines",)
+
+  def __init__(self, lines):
+    lane_lines = list(lines)
+    lane_lines[1], lane_lines[2] = _ArrayLine(lines[1]), _ArrayLine(lines[2])
+    self.laneLines = lane_lines
+
+
+_UNMADE = object()
+
+
+def _lane_model(model):
+  """The model for point_lane: _LaneLinesOnce when it has current lane lines, else model itself (point_lane: None)."""
+  lines = _lane_lines(model)
+  return model if lines is None else _LaneLinesOnce(lines)
+
+
 def point_lane(point, model) -> str | None:
   """ego, left, right or None (on a lane line, or no current lane lines)."""
   lines = _lane_lines(model)
@@ -191,6 +222,7 @@ class RadarObjects:
     if yaw_rate == 0 and abs(getattr(car, "steeringAngleDeg", 0)) > 5 and abs(v_ego) > 1:
       yaw_rate = math.nan
     crossings = self.cross_traffic.update(points, sm.logMonoTime["radarTracks"], v_ego, yaw_rate)
+    lane_model = _UNMADE  # KOVA kova_gwlight2_1222: made at the first track whose lane is looked up (_lane_model)
     objects = []
     for point in points:
       track_id = int(point.trackId)
@@ -202,12 +234,16 @@ class RadarObjects:
       if track_id in leads:
         lane, is_lead = LANE_EGO, leads[track_id]
       elif crossing is not None:
-        lane = point_lane(point, model) or (LANE_LEFT if y_rel >= 0 else LANE_RIGHT)
+        if lane_model is _UNMADE:
+          lane_model = _lane_model(model)
+        lane = point_lane(point, lane_model) or (LANE_LEFT if y_rel >= 0 else LANE_RIGHT)
         is_lead, moving = False, True
       else:
         if self.seen.get(track_id, 0) < RADAR_HOLD_FRAMES or d_rel > CUT_IN_MAX_DIST or not moving:
           continue
-        lane, is_lead = point_lane(point, model), False
+        if lane_model is _UNMADE:
+          lane_model = _lane_model(model)
+        lane, is_lead = point_lane(point, lane_model), False
         if lane is None:
           continue
       objects.append({"id": track_id, "kind": "vehicle", "distanceMeters": round(d_rel, 2), "leftMeters": round(y_rel, 2),

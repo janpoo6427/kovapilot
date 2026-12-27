@@ -35,6 +35,12 @@ def _status():
   return status["lateral"], status["longitudinal"]
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 def test_pulling_away_from_a_stop_engages_at_the_press(monkeypatch, tmp_path):
   runtime = _runtime(monkeypatch, tmp_path)
   _stop_in_drive(runtime)
@@ -49,7 +55,8 @@ def test_pulling_away_from_a_stop_engages_at_the_press(monkeypatch, tmp_path):
   runtime.cs.standstill = False
   runtime.cs.vEgo = 0.5
   plan.shouldStop = False
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_press_at_standstill_engages_when_nothing_stops(monkeypatch, tmp_path):
@@ -57,7 +64,8 @@ def test_press_at_standstill_engages_when_nothing_stops(monkeypatch, tmp_path):
   _stop_in_drive(runtime)
   assert not runtime.step()
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_brake_before_and_in_drive_does_not_lock(monkeypatch, tmp_path):
@@ -72,7 +80,8 @@ def test_brake_before_and_in_drive_does_not_lock(monkeypatch, tmp_path):
     assert not runtime.step()
   assert _status() == ("waiting", "waiting")
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_reverse_and_neutral_before_drive_keep_waiting(monkeypatch, tmp_path):
@@ -84,7 +93,8 @@ def test_reverse_and_neutral_before_drive_keep_waiting(monkeypatch, tmp_path):
       assert not runtime.step()
   _stop_in_drive(runtime)
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == SLOW_NO_LEAD_STARTS
 
 
 def test_drive_without_park_in_this_session_does_not_start(monkeypatch, tmp_path):
@@ -135,7 +145,8 @@ def test_cancel_and_main_lock_the_start(monkeypatch, tmp_path):
 
 
 def test_lfa_turning_always_on_lateral_on_keeps_waiting_and_off_locks(monkeypatch, tmp_path):
-  for engaged_before, starts in ((False, True), (True, False)):
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  for engaged_before, starts in ((False, SLOW_NO_LEAD_STARTS), (True, False)):
     (tmp_path / str(engaged_before)).mkdir()
     runtime = _runtime(monkeypatch, tmp_path / str(engaged_before))
     runtime.sd.always_lateral = SimpleNamespace(engaged=engaged_before, update=lambda *args: None)

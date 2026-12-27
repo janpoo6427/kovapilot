@@ -22,7 +22,11 @@ LOOPBACK_HOST = "127.0.0.1"
 DEFAULT_PORT = 8082
 # KOVA kova_cpufix_1203 (배치 C, janpoo 12/03 08:13): core 7 at normal priority, under modeld (FIFO 54) there;
 # its threads and the processes it starts follow
-GATEWAY_CORE = 7
+# KOVA kova_gwlight_1222 (janpoo 12/22 19:47:46 '2.B'): the small cores 0-3 instead, still at normal priority - offroad power
+# saving takes the big cores 4-7 away (12/22 17:52:28 'no longer affine to cpu7') and the gateway stayed on 0-3 after that
+# anyway; on 0-3 it runs under the realtime ones there (pandad and encoderd FIFO on 3, sensord on 2, locationd & co. FIFO 5
+# on 0-3). KOVA: 게이트웨이는 작은 코어 0~3, 우선순위는 그대로(보통).
+GATEWAY_CORE = [0, 1, 2, 3]
 
 
 @cache
@@ -34,7 +38,7 @@ def vpn_device_info() -> dict:
 
 
 def main() -> None:
-  set_core_affinity([GATEWAY_CORE])
+  set_core_affinity(GATEWAY_CORE)
   parser = argparse.ArgumentParser(description="KovaLink gateway")
   parser.add_argument("--port", type=int, default=DEFAULT_PORT)
   args = parser.parse_args()
@@ -98,7 +102,8 @@ def main() -> None:
 
   def vehicle_info() -> dict:
     model_v2 = telemetry.model_v2()
-    return build_vehicle_info(device_state_params, model_v2, offroad=is_offroad(), now_ns=time.monotonic_ns())
+    return {**build_vehicle_info(device_state_params, model_v2, offroad=is_offroad(), now_ns=time.monotonic_ns()),
+            "device": vpn_device_info()}
 
   # the running model's name in every telemetry frame (and /v1/vpn/device), kova_modelname_1202
   telemetry.driving_model = DrivingModelName(device_state_params, telemetry.last_model_v2, is_offroad)
@@ -120,7 +125,9 @@ def main() -> None:
   if not PC and lan is not None and lan[0].token_digest is None:
     from openpilot.cereal.messaging import SubMaster
     from openpilot.kovapilot.gateway.pairing_stop import SERVICES, PairingStop
-    pairing_stop = PairingStop(is_offroad, SubMaster(list(SERVICES)))
+    from openpilot.kovapilot.gateway.quiet_sub import quiet
+    # KOVA kova_gwlight2_1222: the registration watch's subscription made in the parked thread as well (gateway/quiet_sub.py)
+    pairing_stop = PairingStop(is_offroad, quiet(SubMaster)(list(SERVICES)))
     # Invalidate a leftover device alert after an unclean Gateway restart.
     show_pairing_code(device_state_params, None)
     owner_pairing = OwnerPairing(lan[0], pairing_stop, partial(show_pairing_code, device_state_params, local_deadline=True))
@@ -189,7 +196,10 @@ def main() -> None:
     web_parts.append(owner_part(owner_pairing, pairing_stop if owner_pairing is not None else None, lan[0].registry))
     # device settings, any vehicle state: immediate or reserved for the next boot (kovaweb/settings.py, [전달 ①])
     from openpilot.kovapilot.gateway.kovaweb.settings import settings_part
-    web_parts.append(settings_part(store, native=native_longitudinal, auto_update=auto_update))
+    # KOVA kova_latdelay_1219 (janpoo 12/19 09:14:24 '㉠.B'): and the KovaLink condition source, so kovaweb lists only what this car takes
+    # KOVA kova_latdelay_1219: 링크와 같은 조건 출처 — 코바웹은 이 차가 하는 설정만 보임
+    web_parts.append(settings_part(store, native=native_longitudinal, auto_update=auto_update,
+                                   conditions=partial(vehicle_dependency_conditions, vehicle_params)))
     # Git: a picked origin version prepared outside the running folder, for the next boot (kovaweb/git.py, git_stage.py, [전달 ③])
     from openpilot.kovapilot.gateway.kovaweb.git import git_part
     web_parts.append(git_part(BASEDIR))

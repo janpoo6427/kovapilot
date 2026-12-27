@@ -61,6 +61,12 @@ def test_accelerator_press_and_release_start_with_the_turn_signal_on(kph):
   assert driver.step(authority=True)
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("kph", [0, 15, 50, 100])
 def test_runtime_accelerator_press_engages_with_the_turn_signal_on(monkeypatch, tmp_path, kph, side):
@@ -70,9 +76,10 @@ def test_runtime_accelerator_press_engages_with_the_turn_signal_on(monkeypatch, 
   runtime.cs.vEgo = runtime.cs.vEgoCluster = kph * KPH
   setattr(runtime.cs, f"{side}Blinker", True)
   runtime.cs.gasPressed = True
-  assert runtime.step()
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step() == (kph in (50, 100) or SLOW_NO_LEAD_STARTS)
   runtime.cs.gasPressed = False
-  assert runtime.step()
+  assert runtime.step() == (kph in (50, 100) or SLOW_NO_LEAD_STARTS)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -82,7 +89,8 @@ def test_first_start_with_the_turn_signal_on(monkeypatch, tmp_path, speed, side)
   _moving_in_drive(runtime, speed)
   setattr(runtime.cs, f"{side}Blinker", True)
   runtime.cs.gasPressed = True
-  assert runtime.step(GAS)
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step(GAS) == (speed != 3.0 or SLOW_NO_LEAD_STARTS)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])

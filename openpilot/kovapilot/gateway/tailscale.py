@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import stat
@@ -20,6 +21,12 @@ from openpilot.kovapilot.vpn_switch import NETWORK_CUT, RUNTIME_DIR, VPN_OFF
 
 
 PORT = 8084
+# KOVA kova_gwlight_1222 (janpoo 12/22 18:48:10 '게이트웨이는 최대한 가벼워야해'): while driving (not offroad nor in Park
+# disengaged) with the VPN in a settled state, `tailscale status --json` runs every STATUS_DRIVING_SECONDS instead of every
+# 3 s; offroad, parked, or while it changes (starting, signing in, approval) it stays every 3 s, and the cut-network flag,
+# the daemon and the install are still looked at every 3 s. KOVA: 주행 중·상태 그대로면 tailscale 상태는 30초마다.
+STATUS_DRIVING_SECONDS = 30.0
+SETTLED_STATES = ("connected", "stopped", "needsLogin")
 # A failed automatic install is retried after this, doubling up to the cap.
 INSTALL_RETRY = 30.0
 INSTALL_RETRY_MAX = 900.0
@@ -60,6 +67,7 @@ class Tailscale:
     # access (kova_labkey_1204, lab_view); None when that status had none
     self.dns_name: str | None = None
     self.ipv4: str | None = None
+    self.status_at = -math.inf  # KOVA kova_gwlight_1222: loop time of the last `tailscale status --json`
 
   def installed(self) -> bool:
     try:
@@ -187,10 +195,24 @@ class Tailscale:
                 env={**os.environ, "TS_NO_LOGS_NO_SUPPORT": "true"},
               )
             await self._network_cut_by_user()
-            await self._refresh()
+            if self._status_due():
+              self.status_at = asyncio.get_running_loop().time()
+              await self._refresh()
           except OSError:
             self.current = {"state": "daemonUnavailable"}
       await asyncio.sleep(3)
+
+  def _status_due(self) -> bool:
+    """KOVA kova_gwlight_1222: the 3 s status as before, except while driving with a settled state: every
+    STATUS_DRIVING_SECONDS."""
+    if self.current.get("state") not in SETTLED_STATES or (self.login is not None and not self.login.done()):
+      return True
+    if asyncio.get_running_loop().time() - self.status_at >= STATUS_DRIVING_SECONDS:
+      return True
+    try:
+      return bool(self.offroad())
+    except Exception:
+      return True
 
   async def _authorize(self) -> None:
     await self._command("up", "--accept-dns=false", "--accept-routes=false", "--timeout=180s", deadline=185)
@@ -229,7 +251,8 @@ class Tailscale:
     return self.access.can_read(request.headers.getall("Authorization", []))
 
   async def manage(self, request: web.Request) -> web.Response:
-    allowed = self._has_owner_token(request) if request.method == "POST" else self._can_read(request)
+    from openpilot.kovapilot.gateway.lan import VERIFIED_NETWORK
+    allowed = self._has_owner_token(request) if request.method == "POST" else (request.get(VERIFIED_NETWORK, False) or self._can_read(request))
     if not request.secure or request.app.get(LAN_ACCESS_KEY) is not self.access or not allowed:
       raise web.HTTPForbidden()
     if request.method == "POST":
@@ -237,7 +260,8 @@ class Tailscale:
         if not self.offroad():
           raise web.HTTPConflict(text="VPN registration requires Park or offroad mode.")
         await self._apply(request.match_info["action"])
-    return web.json_response(self.current, headers={"Cache-Control": "no-store"})
+    body = self.current if self._has_owner_token(request) else {k: self.current[k] for k in ("state", "host", "port") if k in self.current}
+    return web.json_response(body, headers={"Cache-Control": "no-store"})
 
   async def _apply(self, action: str) -> None:
     """connect, stop or disconnect (self.lock held)."""

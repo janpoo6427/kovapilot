@@ -17,8 +17,11 @@ def test_bundled_catalog_is_valid_and_has_the_three_models():
   catalog = load_catalog()
   assert catalog.valid and catalog.version
   # kova_up10_1215 4부: the bundled model is comma 1.0's Springbock (was Fairy Tale, no longer bundled); Light speed 2 stays listed
-  assert [m["modelId"] for m in catalog.models] == ["springbock-165e00a3", "light-speed-2-b4dead3e", "n16-nav-52205044"]
-  assert catalog.builtin["modelId"] == "springbock-165e00a3"
+  # kova_modelpick_1219 B1: Fairy Tale rebuilt for tinygrad 9ae5c0bd (a7c2a1f1d) listed again, after Springbock
+  # kova_chestnut_1222: the bundled model is comma's Impala (#39712 build for tinygrad e63b7b7e), first; Springbock leaves the bundle
+  assert [m["modelId"] for m in catalog.models] == ["impala-783a9875", "springbock-165e00a3", "fairy-tale-8891809d",
+                                                    "light-speed-2-b4dead3e", "n16-nav-52205044"]
+  assert catalog.builtin["modelId"] == "impala-783a9875"
   ls2 = catalog.by_id["light-speed-2-b4dead3e"]
   assert ls2["source"]["url"].startswith("https://huggingface.co/") and ls2["source"]["url"].endswith(ls2["sha256"])
   assert ls2["sizeBytes"] == 767228907
@@ -43,7 +46,7 @@ def test_builtin_entry_is_the_bundled_big_model():
 def test_broken_entries_are_left_out_and_a_broken_list_names_nothing():
   document = json.loads(CATALOG_PATH.read_text())
   good = parse_catalog(document)
-  assert len(good.models) == 3
+  assert len(good.models) == 5  # kova_modelpick_1219 B1: was 3 (Fairy Tale 8891809d added) · kova_chestnut_1222: 4 -> 5 (Impala)
   bad_cases = []
   for change in (lambda e: e.update(sha256="x"), lambda e: e.update(modelId="light-speed-2-00000000"),
                  lambda e: e["source"].update(url="http://huggingface.co/x"),
@@ -53,10 +56,12 @@ def test_broken_entries_are_left_out_and_a_broken_list_names_nothing():
     broken = copy.deepcopy(document)
     change(broken["models"][1])
     bad_cases.append([m["modelId"] for m in parse_catalog(broken).models])
-  assert all(ids == ["springbock-165e00a3", "n16-nav-52205044"] for ids in bad_cases)  # kova_up10_1215 4부: was fairy-tale-e62c2ae9
+  # kova_up10_1215 4부: was fairy-tale-e62c2ae9 · kova_modelpick_1219 B1: models[1] is now Fairy Tale 8891809d (was Light speed 2)
+  # kova_chestnut_1222: models[1] is now Springbock (Impala first)
+  assert all(ids == ["impala-783a9875", "fairy-tale-8891809d", "light-speed-2-b4dead3e", "n16-nav-52205044"] for ids in bad_cases)
   doubled = copy.deepcopy(document)
   doubled["models"].append(copy.deepcopy(doubled["models"][1]))
-  assert len(parse_catalog(doubled).models) == 3
+  assert len(parse_catalog(doubled).models) == 5  # kova_modelpick_1219 B1: was 3 · kova_chestnut_1222: 4 -> 5
   for broken in ({}, {"version": 2, "models": []}, {"version": 1, "models": {}}, []):
     catalog = parse_catalog(broken)
     assert not catalog.valid and catalog.models == []

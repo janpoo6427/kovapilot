@@ -75,8 +75,8 @@ def test_first_automatic_start_plays_no_engage_sound(monkeypatch, tmp_path):
     assert not d.step()
   d.cs.gasPressed = True
   assert d.step()
-  assert d.sound() == AudibleAlert.none
-  assert AudibleAlert.engage not in _sounds(d)
+  assert d.sound() == AudibleAlert.engage  # KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22 A): the first engagement of this start keeps it
+  assert AudibleAlert.engage not in _sounds(d)[2:]  # KOVA kova_engagesound_1220: that engage alert runs out (0.2 s), no other one
 
 
 @pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.decelCruise])

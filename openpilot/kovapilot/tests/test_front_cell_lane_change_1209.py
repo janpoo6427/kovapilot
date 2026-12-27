@@ -38,7 +38,7 @@ LANE_CAMERA_KEY = "steering.lane_camera_nav_edge"  # the retired key (kova_param
 
 
 def gap_limit(kph):
-  return max(10.0, 1.0 * kph / 3.6)
+  return max(10.0, 0.7 * kph / 3.6)  # kova_lcgapab_1223: 0.7 s (1.0 s before)
 
 
 def cell(distance=25.0, detected=None, status=None):
@@ -90,16 +90,16 @@ def frames(d, seconds, set_frame=None):
 
 # ---- 1 the rule ------------------------------------------------------------------------------------------------------
 def test_the_same_constants_as_the_radar_side_front_gap():
-  assert (alc_mod.RADAR_FRONT_GAP_TIME, alc_mod.RADAR_FRONT_GAP_MIN, alc_mod.RADAR_FRONT_GAP_HORIZON) == (1.0, 10.0, 2.0)
+  assert (alc_mod.RADAR_FRONT_GAP_TIME, alc_mod.RADAR_FRONT_GAP_MIN, alc_mod.RADAR_FRONT_GAP_HORIZON) == (0.7, 10.0, 2.0)
   assert (alc_mod.REAR_CELL_RATE_FRAMES, alc_mod.REAR_CELL_JUMP, REAR_CELL_HOLD_FRAMES, RADAR_CLEAR_TIME) == (10, 2.0, 3, 1.0)
   assert REAR_CELL_HOLD_FRAMES * DT_MDL == pytest.approx(0.15)
-  # 80 km/h 22.2 m, 100 km/h 27.8 m, 10 m at 36 km/h and below
-  assert [round(gap_limit(k), 1) for k in (30, 36, 50, 80, 100)] == [10.0, 10.0, 13.9, 22.2, 27.8]
+  # kova_lcgapab_1223: 80 km/h 15.6 m, 100 km/h 19.4 m, 10 m below 51 km/h (1.0 s: 22.2 / 27.8 m, 36 km/h)
+  assert [round(gap_limit(k), 1) for k in (30, 36, 50, 80, 100)] == [10.0, 10.0, 10.0, 15.6, 19.4]
 
 
 @pytest.mark.parametrize("distance,kph,short", [
-  (8.0, 80, True), (22.0, 80, True), (22.3, 80, False), (0.0, 80, True),  # beside the front of the car
-  (5.0, 100, True), (27.7, 100, True), (27.9, 100, False),
+  (8.0, 80, True), (22.0, 80, False), (22.3, 80, False), (0.0, 80, True),  # beside the front of the car; 22.0: allowed (0.7 s)
+  (5.0, 100, True), (19.3, 100, True), (27.9, 100, False),  # kova_lcgapab_1223: 19.3 the new boundary (19.4 m; 1.0 s: 27.7)
   (9.5, 35, True), (10.5, 35, False), (9.9, 20, True), (10.1, 20, False),
 ])
 def test_gap_now(distance, kph, short):
@@ -108,8 +108,8 @@ def test_gap_now(distance, kph, short):
 
 
 @pytest.mark.parametrize("start,closing,kph,short", [
-  (26.0, 3.0, 80, True),  # 24.5 m now (past 22.2 m), 18.5 m 2 s from now
-  (29.5, 3.0, 80, True),  # 28.0 m now, 22.0 m 2 s from now
+  (19.5, 3.0, 80, True),  # 18.0 m now (past 15.6 m), 12.0 m 2 s from now (kova_lcgapab_1223; 1.0 s: 26.0)
+  (22.8, 3.0, 80, True),  # 21.3 m now, 15.3 m 2 s from now (kova_lcgapab_1223: the new boundary; 1.0 s: 29.5)
   (30.0, 3.0, 80, False),  # 28.5 m now, 22.5 m 2 s from now
   (40.0, 3.0, 80, False),
   (8.0, -2.6, 80, True),  # moving away: the gap now (9.3 m)
@@ -194,21 +194,22 @@ def test_the_automatic_start_waits_until_the_cell_car_is_past_the_gap(kph, near)
 
 
 def test_a_closing_cell_car_counts_its_gap_two_seconds_ahead():
-  # 80 km/h: 28 m ahead closing at 3 m/s is past 22.2 m now but within it 2 s from now (after the 0.5 s for the speed)
+  # 80 km/h: 21 m ahead closing at 3 m/s is past 15.6 m now but within it 2 s from now (after the 0.5 s for the speed)
+  # (kova_lcgapab_1223: 0.7 s; 1.0 s: 28 m, 22.2 m)
   d = drive(80)
   d.blinker("left")
   out = []
-  dist = 28.0
+  dist = 21.0
   for _ in range(round(2.0 / DT_MDL)):
     d.cs.sideCells = side_cells(left=cell(dist))
     d.step()
     out.append((d.dh.lane_change_state, d.alc.block_reason(LCD.left)))
     dist -= 3.0 * DT_MDL
   assert all(s == LCS.preLaneChange for s, _ in out) and out[-1][1] == "radar_tracks_wait" and not any(d.blocked)
-  # the same car not closing (28 m, past the gap): it starts after the start delay
+  # the same car not closing (21 m, past the gap): it starts after the start delay
   d2 = drive(80)
   d2.blinker("left")
-  out2 = frames(d2, 2.0, lambda d, i: setattr(d.cs, "sideCells", side_cells(left=cell(28.0))))
+  out2 = frames(d2, 2.0, lambda d, i: setattr(d.cs, "sideCells", side_cells(left=cell(21.0))))
   assert any(f[0] == LCS.laneChangeStarting for f in out2)
 
 

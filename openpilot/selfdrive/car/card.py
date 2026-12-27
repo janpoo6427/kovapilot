@@ -99,8 +99,10 @@ class Car(CarAddon):  # KOVA
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
-      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
-                        **self._kova_get_car_kwargs())  # KOVA: the radar rewiring of an earlier start
+      # KOVA kova_seltosobd_1224 (janpoo 12/24 22:13 'A로' — 정할 것 5 A): get_car through the addon, with the keywords of
+      # earlier starts (the radar rewiring, the OBD multiplexing skip) and the OBD side measure after it. KOVA: get_car 는 addon 으로.
+      self.CI = self._kova_get_car(get_car, *self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release,
+                                   cached_params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 

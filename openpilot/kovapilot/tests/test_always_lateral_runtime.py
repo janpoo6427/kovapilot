@@ -7,12 +7,12 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.cereal import custom, log
-from openpilot.kovapilot.bridges.always_lateral_runtime import TX_BLOCKED_LIMIT, AlwaysLateralRuntime
+from openpilot.kovapilot.bridges.always_lateral_runtime import SOFT_FAULT_HOLD_NS, STEP_NS, TX_BLOCKED_LIMIT, AlwaysLateralRuntime
 from openpilot.kovapilot.config.kova_params import KovaParamsError
 from openpilot.kovapilot.gateway import native_longitudinal
 from openpilot.kovapilot.vehicle.always_lateral import (always_on_lateral_enabled, always_on_lateral_supported, apply_always_on_lateral,
                                                         lfa_button_engages, read_always_on_steering)
-from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Events
 # KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
 from opendbc.car.kova_flags import KovaFlags
 from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, kova_flags_kw
@@ -214,6 +214,10 @@ def test_lfa_while_openpilot_engaged_drops_it_after_cruise():
 def test_system_faults_turn_it_off_with_take_control(event):
   d = Drive()
   d.cruise_engage_then_cancel()
+  # KOVA kova_steerfix_1223 (janpoo 12/23 07:47:24 '1. A', 07:55:18 'A'): a SOFT_DISABLE fault counts after 0.5 s in a row - it lasts
+  # that long first, the asserted step is the one past 0.5 s. KOVA: SOFT 오류는 0.5초 넘게 이어 줌(그다음 걸음이 끄는 걸음)
+  if ET.SOFT_DISABLE in EVENTS[event]:
+    d.step(event, n=SOFT_FAULT_HOLD_NS // STEP_NS)
   assert d.step(event) == [EventName.alwaysLateralUnavailable]
   assert not d.rt.engaged
 

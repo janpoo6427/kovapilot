@@ -100,7 +100,9 @@ def test_building_the_backup_runs_every_program_once_and_leaves_the_memory_as_it
   before = m.memory()
   b = StateBackup(m)
   assert m.memory() == before and b.saves == 0
-  assert all(len(j._linears) == 1 for j in (b._save, b._restore, b._check_before, b._check_after, b._read))  # linked
+  # linked (kova_chestnut_1222: tinygrad e63b7b7e keeps the one linked linear in _linked, before that in the _linears dict)
+  assert all((len(j._linears) == 1) if hasattr(j, "_linears") else (j._linked is not None)
+             for j in (b._save, b._restore, b._check_before, b._check_after, b._read))
 
 
 # --- ② the rule on the one-read way (the 12/14 tests run the rest unchanged) -------------------------------------------------

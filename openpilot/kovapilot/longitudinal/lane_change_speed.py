@@ -19,8 +19,11 @@ cannot fall in behind (being_passed: within STOP_DISTANCE, or more than ACCEL_MI
 STOP_DISTANCE, or slower than the lowest speed allowed below) is being passed: it does not set the side front speed and the
 lane change waits until it is behind (2026-11-29 IONIQ 9 drive 000007ab segment 18: the driver signalled with a car 4 m
 ahead in the left lane 3.2 m/s slower and passed it). Each other one gives gap_speed: its speed plus the error to the gap
-STOP_DISTANCE + following time (driving personality, as the lead) at its speed, removed over GAP_CLOSE_TIME, within
-REL_SPEED_MAX of its speed. The lowest is the side front speed, an upper limit.
+the lane change start allows from it (auto_lane_change.radar_front_gap_short, max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME
+x the own speed)) plus SIDE_FRONT_GAP_MARGIN, removed over GAP_CLOSE_TIME, within REL_SPEED_MAX of its speed; the following
+time (driving personality) is not used for it, so it is the same at every distance level (kova_lcgapab_1223, janpoo
+2026-12-23 15:51:22 '가'; before: STOP_DISTANCE + the following time at its speed, as the lead: 80 km/h 29.6 to 47.1 m by
+the level, now 18.6 m). The lowest is the side front speed, an upper limit.
 
 Side rear: the stock rear cell on that side (carState.sideCells, trusted only with the stock HDA on, as the lane change
 check, and only on a road the car's own navigation reports as controlled access, side_cells_on_stock_highway) once it
@@ -58,8 +61,9 @@ import numpy as np
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
-from openpilot.kovapilot.lateral.auto_lane_change import (REAR_CELL_RATE_FRAMES, radar_object_stationary, rear_cell,
-                                                          side_cells_on_stock_highway, side_cells_trusted, side_radar_objects)
+from openpilot.kovapilot.lateral.auto_lane_change import (RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME, REAR_CELL_RATE_FRAMES,
+                                                          radar_object_stationary, rear_cell, side_cells_on_stock_highway, side_cells_trusted,
+                                                          side_radar_objects)
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -70,6 +74,7 @@ SETTING_POLL_NS = 1_000_000_000
 
 STOP_DISTANCE = 6.0  # m, the lead MPC stop distance (longitudinal_mpc_lib.long_mpc.STOP_DISTANCE)
 REAR_GAP_TIME = 1.0  # s the side rear car is behind us at its speed after the change
+SIDE_FRONT_GAP_MARGIN = 3.0  # m the side front target is past the gap a lane change start allows (kova_lcgapab_1223)
 GAP_CLOSE_TIME = 4.0  # s to remove a gap error
 REL_SPEED_MAX = 3.0  # m/s a target is at most this far from the other car speed
 SEEN_FRAMES = 3  # model frames (0.15 s) a side front track must be seen in a row (auto_lane_change RADAR_HOLD_FRAMES)
@@ -125,10 +130,15 @@ def rear_closing(history) -> float | None:
 
 
 def read_lane_change_speed(params) -> bool:
-  """Never raises: a missing or broken store means SPEED_DEFAULT."""
+  """Never raises: a missing or broken store means SPEED_DEFAULT.
+  KOVA kova_codeclean_1225 (janpoo 12/25 18:01:19 '1안 진행해줘'): read through the one cache of this Params (kova_params_cache.
+  kova_values, as the other readers): the same values, the store and its catalog copy made again only when kova_params.json changed
+  and the saved values decoded again only when their bytes changed (plannerd made a new store every second before: a deepcopy of
+  the 100 KB catalog, 0.83 ms on the worker). KOVA: 1초마다 새로 만들던 설정 가게(카탈로그 100 KB 복사) 대신 Params 하나의 캐시 —
+  값·기본값·못 읽음 처리 같음, 저장 값이 바뀌면 다음 읽기에."""
   try:
-    from openpilot.kovapilot.config.kova_params import KovaParamsStore, ParamsKovaParamsBackend
-    value = KovaParamsStore(ParamsKovaParamsBackend(params)).values()[LANE_CHANGE_SPEED_KEY]
+    from openpilot.kovapilot.config.kova_params_cache import kova_values
+    value = kova_values(params)[LANE_CHANGE_SPEED_KEY]
     return value == 1 if type(value) is int and value in (0, 1) else SPEED_DEFAULT
   except Exception:
     return SPEED_DEFAULT
@@ -222,6 +232,10 @@ class LaneChangeSpeed:
     low = max(self.v_start - DROP_MAX, MIN_SPEED)
 
     # side front: radar tracks in the target lane
+    # kova_lcgapab_1223 (janpoo 2026-12-23 15:51:22 '가'): the target is SIDE_FRONT_GAP_MARGIN past the gap the lane change
+    # start allows (auto_lane_change.radar_front_gap_short), not STOP_DISTANCE + t_follow at its speed (the own lead keeps it)
+    # KOVA: 옆 앞차 늦춤 목표 = 허용 거리 max(10 m, 0.7초 x 내 속도) + 3 m, 간격 단계 안 씀(내 차로 앞차 한도는 그대로).
+    front_gap = max(RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME * v_ego) + SIDE_FRONT_GAP_MARGIN
     seen, front = {}, None
     for track_id, d_rel, v_rel, _ in side_radar_objects(self.tracks.points, sm["modelV2"], side):
       seen[track_id] = self.seen.get(track_id, 0) + 1
@@ -230,7 +244,7 @@ class LaneChangeSpeed:
       v_other = max(v_ego + v_rel, 0.0)
       if being_passed(d_rel, v_rel, v_other, low):
         continue
-      speed = front_speed(d_rel, v_other, t_follow)
+      speed = gap_speed(v_other, d_rel, front_gap)
       front = speed if front is None else min(front, speed)
     self.seen = seen
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "KOVA kova_modelname_1202: driving model names by sha256 (vehicle/model_names.py). Add a model only with evidence that ties this exact sha256 to the name: the commit that put the file in, whose Git LFS oid is this sha256. local-build = the onnx a local pkl is built from; egpu-release = the released big pkl itself. kova_up10_1215 4부 (janpoo 12/16 08:45:19 '모델도 새 모델을 썼으면해'): comma openpilot 1.0's two models (Scarab small, Springbock big) in place of Cheddar and Fairy Tale.",
+  "about": "KOVA kova_modelname_1202: driving model names by sha256 (vehicle/model_names.py). Add a model only with evidence that ties this exact sha256 to the name: the commit that put the file in, whose Git LFS oid is this sha256. local-build = the onnx a local pkl is built from; egpu-release = the released big pkl itself. kova_up10_1215 4부 (janpoo 12/16 08:45:19 '모델도 새 모델을 썼으면해'): comma openpilot 1.0's two models (Scarab small, Springbock big) in place of Cheddar and Fairy Tale. kova_chestnut_1222: comma's Impala (#39613, the #39712 build for tinygrad e63b7b7e) in place of Springbock (built for 9ae5c0bd; still named from the model list).",
   "models": [
     {
       "displayName": "Scarab Model",
@@ -21,20 +21,20 @@
       }
     },
     {
-      "displayName": "Springbock Model",
-      "modelId": "f22e06e5-3b3f-48d2-a6b9-2f32dc20e707/56320/96459b27-133d-440c-9c50-3eb0f95bcb58/32768",
+      "displayName": "Impala Model",
+      "modelId": "817790d4-5c07-4489-93d1-d96f3608f42d/56320/7b28765f-05db-4829-9f83-ad42645e1906/24576",
       "source": "egpu-release",
       "file": "big_driving_tinygrad.pkl",
-      "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
-      "size": 764648487,
+      "sha256": "783a98750558ec313a4896833210c2f0c836facf594c6a08f5d8d030266a4ce1",
+      "size": 762157906,
       "evidence": {
         "kind": "upstream-commit",
         "repository": "commaai/openpilot",
-        "commit": "83fa09bf8b2979aed56d5e638e4a0d2d3c0aadb8",
-        "title": "Springbock model (#39609)",
-        "url": "https://github.com/commaai/openpilot/commit/83fa09bf8b2979aed56d5e638e4a0d2d3c0aadb8",
-        "pullRequest": "https://github.com/commaai/openpilot/pull/39609",
-        "lfsOid": "sha256:165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+        "commit": "91a66769c5749449798f226acbb2811414018025",
+        "title": "modeld: bump tinygrad for the Chestnut cache invalidation fix (#39712)",
+        "url": "https://github.com/commaai/openpilot/commit/91a66769c5749449798f226acbb2811414018025",
+        "pullRequest": "https://github.com/commaai/openpilot/pull/39712",
+        "lfsOid": "sha256:783a98750558ec313a4896833210c2f0c836facf594c6a08f5d8d030266a4ce1",
         "modelIdFrom": "pkl metadata model_checkpoint"
       }
     }

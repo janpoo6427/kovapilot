@@ -202,6 +202,12 @@ def _steps(runtime, count, **fields):
   return [runtime.step() for _ in range(count)]
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 def test_runtime_p_to_d_nothing_in_19_9_s_then_the_next_press(monkeypatch, tmp_path):
   runtime = _runtime_in_park(monkeypatch, tmp_path)
   _shift(runtime, "drive", 3.0)
@@ -211,7 +217,8 @@ def test_runtime_p_to_d_nothing_in_19_9_s_then_the_next_press(monkeypatch, tmp_p
   assert not any(_steps(runtime, 1, gasPressed=False))        # release 19.9 s
   assert not any(_steps(runtime, 5))                          # 20.0-20.4 s: the end of the wait starts nothing
   assert auto_engage_settings.read_auto_engage_status()["longitudinal"] == "waiting"
-  assert _steps(runtime, 1, gasPressed=True) == [True]        # 20.5 s: the next press
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert _steps(runtime, 1, gasPressed=True) == [SLOW_NO_LEAD_STARTS]  # 20.5 s: the next press
 
 
 def test_runtime_press_at_19_9_s_and_the_first_press_after_20_1_s(monkeypatch, tmp_path):
@@ -224,7 +231,8 @@ def test_runtime_press_at_19_9_s_and_the_first_press_after_20_1_s(monkeypatch, t
   _shift(runtime, "drive", 3.0)
   assert not runtime.step()
   assert not any(_steps(runtime, WAIT_STEPS))                 # to 20.0 s, no pedal
-  assert _steps(runtime, 1, gasPressed=True) == [True]        # 20.1 s: the first press starts
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert _steps(runtime, 1, gasPressed=True) == [SLOW_NO_LEAD_STARTS]  # 20.1 s: the first press starts
 
 
 def test_runtime_press_held_over_20_s_starts_at_the_release(monkeypatch, tmp_path):
@@ -233,7 +241,8 @@ def test_runtime_press_held_over_20_s_starts_at_the_release(monkeypatch, tmp_pat
   assert not runtime.step()
   assert not any(_steps(runtime, 189))                        # to 18.9 s
   assert not any(_steps(runtime, 26, gasPressed=True))        # 19.0-21.5 s held: none at 20.0 s
-  assert _steps(runtime, 1, gasPressed=False) == [True]       # 21.6 s release
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert _steps(runtime, 1, gasPressed=False) == [SLOW_NO_LEAD_STARTS]  # 21.6 s release
 
 
 def test_runtime_brake_release_and_soft_hold_wait_too(monkeypatch, tmp_path):
@@ -265,7 +274,8 @@ def test_runtime_reverse_and_neutral_fill_the_wait_again(monkeypatch, tmp_path):
   assert not any(_steps(runtime, 1, gasPressed=True))         # 10.3 s
   assert not any(_steps(runtime, 1, gasPressed=False))
   assert not any(_steps(runtime, WAIT_STEPS - 104))           # to 20.0 s
-  assert _steps(runtime, 1, gasPressed=True) == [True]
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert _steps(runtime, 1, gasPressed=True) == [SLOW_NO_LEAD_STARTS]
   # moving, N for one step: 20 s again
   runtime = _runtime_in_park(monkeypatch, tmp_path / "neutral")
   _shift(runtime, "drive", 10.0)
@@ -312,4 +322,5 @@ def test_runtime_ignition_p_to_d_waits_from_the_shift(monkeypatch, tmp_path):
   assert not any(_steps(runtime, 1, gasPressed=True))         # 5.0 s
   assert not any(_steps(runtime, 1, gasPressed=False))
   assert not any(_steps(runtime, WAIT_STEPS - 51))
-  assert _steps(runtime, 1, gasPressed=True) == [True]
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert _steps(runtime, 1, gasPressed=True) == [SLOW_NO_LEAD_STARTS]

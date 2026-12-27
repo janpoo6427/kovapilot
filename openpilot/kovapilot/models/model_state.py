@@ -18,7 +18,6 @@ import json
 import os
 import random
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -217,10 +216,3 @@ def add_trial_failure(state: dict, sha: str, failure: dict) -> None:
 def save_request(requests: dict, request_id: str, digest: str, status: int, body: dict, stamp: dict) -> None:
   requests["entries"].append({"requestId": request_id, "digest": digest, "status": status, "body": body, "at": stamp})
   requests["entries"] = requests["entries"][-REQUEST_KEEP_COUNT:]
-
-
-def now_stamp(clock) -> dict:
-  if clock is not None:
-    return clock.stamp()
-  return {"unixMs": int(time.time() * 1000), "unixSynced": False, "monotonicMs": time.monotonic_ns() // 1_000_000,  # noqa: TID251
-          "bootId": "unknown"}

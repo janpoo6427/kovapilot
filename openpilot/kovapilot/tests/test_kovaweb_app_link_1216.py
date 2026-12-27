@@ -18,6 +18,7 @@ import json
 import os
 import socket
 import stat
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession, TCPConnector, web
@@ -76,6 +77,8 @@ class World:
     self.vpn = Tailscale(tmp_path / "tailscale", self.access, lambda: True, lambda: {"speedMps": 0.0},
                          lambda: {"branch": "kova/kovaweb-1216", "version": "1.0", "commit": "0" * 40})
     self.vpn.current = {"state": "connected", "host": "100.64.0.9", "port": lan.TAILNET_PORT}
+    self.vpn.daemon = SimpleNamespace(returncode=None)
+    monkeypatch.setattr(self.vpn, "tailscaled_only", lambda local, peer: True)
     self.api[TAILSCALE_KEY] = self.vpn
     self.api.router.add_get("/v1/vpn", self.vpn.manage, allow_head=False)
     self.api.router.add_post(r"/v1/vpn/{action:connect|stop|disconnect}", self.vpn.manage)
@@ -91,7 +94,10 @@ class Client:
     self.cookie = None
 
   async def call(self, method, url, *, body=None, headers=None):
-    async with self.http.request(method, url, json=body, headers=headers or {}) as r:
+    headers = dict(headers or {})
+    if url.startswith(self.vpn + "/"):
+      headers.setdefault("Host", f"100.64.0.9:{self.world.tailnet}")
+    async with self.http.request(method, url, json=body, headers=headers) as r:
       try:
         data = await r.json(content_type=None)
       except ValueError:
@@ -199,7 +205,7 @@ def test_one_flow_web_login_app_code_read_token_vpn_reads_writes_refused_recover
     assert status == 200 and health["bindScope"] == "tailnet" and health["reader"] is True and health["owner"] is False
     _record("healthVpnReader", status, health)
     status, wifi_health = await c.read(c.wifi, "/v1/health", token)
-    assert status == 200 and wifi_health["reader"] is True and wifi_health["owner"] is False and wifi_health["appLink"] is True
+    assert status == 200 and wifi_health["reader"] is True and wifi_health["owner"] is False and wifi_health["appLink"] is False
     _record("healthWifiReader", status, wifi_health)
     status, doc = await c.read(c.vpn, "/v1/kova-params", token)
     assert status == 200 and doc["settings"] and all(s["access"] == "readOnly" for s in doc["settings"])

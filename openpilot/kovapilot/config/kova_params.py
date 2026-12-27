@@ -90,10 +90,12 @@ RENAMED_KEYS = {
 # personality (kovapilot/config/personality_weights.py). navigation.road_speed_limit_profile (kova_paramstree_1208): the road
 # limit slowdown of the sync 2 follows the driving personality too, nothing carried over (janpoo 12/08 13:01:07).
 # KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
+# KOVA kova_caricons_1223d (janpoo 12/23 21:43:07, 글 1585276571076268043): 계기판 차량 표시 모양 설정 둘 은퇴 / cluster car shape settings retired
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
                           STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
                           LANE_CAMERA_RETIRED_KEY,  # KOVA kova_frontcell_1209
                           ADRV_BLINKER_HOLD_RETIRED_KEY,  # KOVA kova_adrvonly2_1210
+                          "engagement.cluster_white_box_icon", "engagement.cluster_gray_box_icon",  # KOVA kova_caricons_1223d
                           *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '3.A'): the schema next to the catalog; both files make the stamp of the checked
@@ -934,6 +936,12 @@ class KovaParamsStore:
   def catalog(self) -> dict[str, Any]:
     """A copy of the whole definition this store checks against (also the settings with a storage of their own)."""
     return deepcopy(self._catalog)
+
+  def stamp(self) -> str:
+    """KOVA kova_gwlight_1222: the saved state as it is stored (one read, nothing checked) - document() gives the same document
+    while this stays the same, so the gateway sends the one it made again. KOVA: 저장된 그대로 — 같으면 같은 문서."""
+    with self._lock:
+      return json.dumps(self._backend.get(KOVA_PARAMS_KEY), sort_keys=True, default=repr)
 
   def document(self) -> dict[str, Any]:
     with self._lock:

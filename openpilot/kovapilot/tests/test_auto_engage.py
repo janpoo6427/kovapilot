@@ -179,6 +179,12 @@ def _panda_starting(runtime):
   panda.safetyModel, panda.safetyParam, panda.controlsAllowed = "elm327", 1, False
 
 
+# KOVA kova_lowspeedlead_1220 (janpoo 12/20 17:26:50 글 1584124912447127553 '승인'): below the setting '앞차 없이 켜는 속도' (default
+# 25 km/h) without a lead comma does not start by itself - the expected value of the tests below at those speeds; test_lowspeedlead_1220.py
+# runs them again with the setting 0 (as before) and True here. KOVA: 25 밑 앞차 없음 = 안 켬(설정 0 이면 옛 기대값, 새 파일이 다시 돌림)
+SLOW_NO_LEAD_STARTS = False
+
+
 def test_start_up_mismatch_in_drive_does_not_lock_the_departure(monkeypatch, tmp_path):
   # 7b4 11/30 (Ioniq 9): Drive 2.85 s and the accelerator at 3.86 s after ignition, panda safety 8.45 s, rx checks
   # valid 9.36 s; the controlsMismatch meanwhile locked the start and pedal resume engaged only at 28.86 s.
@@ -199,7 +205,8 @@ def test_start_up_mismatch_in_drive_does_not_lock_the_departure(monkeypatch, tmp
   for _ in range(11):
     assert not runtime.step()
   runtime.cs.gasPressed = True
-  assert runtime.step()
+  # KOVA kova_lowspeedlead_1220: below 25 km/h without a lead (SLOW_NO_LEAD_STARTS)
+  assert runtime.step() == SLOW_NO_LEAD_STARTS
 
 
 def test_mismatch_after_panda_ready_still_locks_the_departure(monkeypatch, tmp_path):

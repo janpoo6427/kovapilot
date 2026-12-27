@@ -53,6 +53,8 @@ VPN_KEY = web.AppKey("kovaweb_vpn", object)
 VIA_VPN = web.RequestKey("kovaweb_via_vpn", bool)
 SESSION = web.RequestKey("kovaweb_session", object)
 PUBLIC = "kovaweb_public"
+# Audited ordinary reads only. Unknown GETs and operator/session-control endpoints stay protected.
+NETWORK_READS = frozenset({"/api/settings", "/api/git", "/api/network", "/api/models"})
 
 
 def public(handler):
@@ -111,12 +113,15 @@ async def web_guard(request: web.Request, handler):
     via_vpn = True
   else:
     return error(403, "same_wifi_required", "open kovaweb from a phone on the comma's Wi-Fi")
-  if request.host not in (host, f"{host}:{local[1]}"):
+  if len(request.headers.getall("Host", [])) != 1 or request.host not in (host, f"{host}:{local[1]}"):
     return error(403, "host_mismatch", "use the comma's VPN IPv4 address" if via_vpn else "use the comma's Wi-Fi IPv4 address")
   request[VIA_VPN] = via_vpn
   if "Authorization" in request.headers:
     return error(403, "link_token_not_accepted", "kovaweb does not take KovaLink tokens; register this browser with the code on the comma")
   change = request.method not in ("GET", "HEAD")
+  if not change and (("Origin" in request.headers and request.headers["Origin"] != f"https://{request.host}")
+                     or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+    return error(403, "same_origin_required", "read from this page only")
   if change:
     if request.headers.get("Origin") != f"https://{request.host}":
       return error(403, "same_origin_required", "changes come from this page only")
@@ -130,7 +135,7 @@ async def web_guard(request: web.Request, handler):
   request[SESSION] = secret if ident is not None else None
   route_handler = getattr(request.match_info, "handler", None)
   if not getattr(route_handler, PUBLIC, False):
-    if ident is None:
+    if ident is None and (change or request.path not in NETWORK_READS):
       return error(401, "login_required", "register this browser with the code shown on the comma")
     if change and not sessions.check_csrf(secret, request.headers.get(CSRF_HEADER)):
       return error(403, "csrf_required", "reload the page")
@@ -171,7 +176,7 @@ async def session_state(request: web.Request) -> web.Response:
   device = request.app.get(DEVICE_KEY)
   body = {
     "loggedIn": secret is not None,
-    "parts": [name for name, _ in request.app[PARTS_KEY]],
+    "parts": [name for name, _ in request.app[PARTS_KEY] if name != "appLink"],
     "device": device() if device is not None else None,
     # KOVA webfix W2: the page opened at the VPN address (the VPN buttons are not offered there)
     "viaVpn": request.get(VIA_VPN, False),

@@ -5,8 +5,13 @@ The stock controlsd keeps `class Controls(ControlsAddon)` and the calling lines 
 after longActive (_kova_cc_flags), the turn signals after the lane change blinkers (_kova_turn_signals), the standstill hold
 (_kova_standstill_hold), the cluster fields after the stock lane departure lines (_kova_hud) and the angle request the safety
 check compares (_kova_angle_command). Same code and order as when it was inside controlsd.py.
+KOVA kova_velfbc_1219: and the plan's speed now for the longitudinal speed feedback, just before LongControl.update (_kova_velocity_plan).
+KOVA kova_stopgo2_1223: there too the calibrated pitch for the Hyundai/Kia CAN-FD stop (kovapilot/longitudinal/stop_go.py).
+KOVA kova_stopgo3_1223: the standstill hold reads its setting 'Hill rollback brake (cruise off)' every second (HillRollbackSetting).
 KOVA: controlsd 우리 몸통(믹스인) — 순정 controlsd.py 는 가져오기 + 부르는 줄만.
 """
+import math
+
 from opendbc.car.structs import car
 from openpilot.cereal import custom
 from openpilot.common.realtime import DT_CTRL
@@ -18,7 +23,9 @@ from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines
 from openpilot.kovapilot.hud.vw_meb_cluster import apply_cluster_fields, vw_meb_cluster_enabled
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
 from openpilot.kovapilot.lateral.lane_departure_haptic import LaneDepartureHaptic
-from openpilot.kovapilot.longitudinal.standstill_hold import StandstillHold, cut_in_speed, hold_available, hold_inputs
+from openpilot.kovapilot.longitudinal.standstill_hold import (HillRollbackSetting, StandstillHold, cut_in_speed, hold_available,
+                                                              hold_inputs, pitch_deg)
+from openpilot.kovapilot.longitudinal.velocity_feedback import plan_speed_now
 from openpilot.selfdrive.controls.lib.latcontrol_angle import get_angle_command_filter
 
 # KOVA: kovaNavigation (cluster NAV icon, VW MEB cluster) and radarState (standstill hold cut-in, VW MEB lead distance)
@@ -42,6 +49,9 @@ class ControlsAddon:
     self.vw_meb_cluster = vw_meb_cluster_enabled(self.CP)
     # KOVA kova_hillhold_fix_1201: comma holds the standing car on a slope (kovapilot/longitudinal/standstill_hold.py)
     self.standstill_hold = StandstillHold() if hold_available(self.CP) else None
+    # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): its setting 'Hill rollback brake (cruise off)', read every second.
+    # KOVA: 오르막 밀림 잡기 설정(밀림 방지 차만, 1초마다 읽음)
+    self.hill_rollback = HillRollbackSetting(self.CP, self.params) if self.standstill_hold is not None else None
     # KOVA: the angle request after the carcontroller's own low speed smoothing (None: the car does not smooth it)
     self.angle_command_filter = get_angle_command_filter(self.CP, DT_CTRL)
 
@@ -81,13 +91,25 @@ class ControlsAddon:
 
   def _kova_standstill_hold(self, CS, CC) -> None:
     if self.standstill_hold is not None:
+      hill_rollback = getattr(self, "hill_rollback", None)  # KOVA kova_stopgo3_1223 (getattr: Controls built without __init__)
       CC.kovaStandstillHold = self.standstill_hold.update(hold_inputs(
         self.sm.logMonoTime['carState'], CS, CC,
         stopping=self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.stopping,
         has_lead=self.sm['longitudinalPlan'].hasLead,
         # KOVA kova_lead2_1202: the cut-in car (radarState leadTwo) for the standstill hold's start (decision 2 B)
         cut_in_v=cut_in_speed(self.sm, self.sm.logMonoTime['carState']),
+        # KOVA kova_stopgo3_1223: the setting as the car runs it (False without it). KOVA: 오르막 밀림 잡기 설정 값
+        rollback_hold=hill_rollback is not None and hill_rollback.update(),
       ))
+
+  def _kova_velocity_plan(self) -> None:
+    """KOVA kova_velfbc_1219: longitudinalPlan.speeds[0] for LongControl's speed feedback (None: nothing added), set every frame.
+    KOVA: 계획 현재 속도를 LongControl 에 실음(낡음·빔·전부 0 이면 None = 보탬 0)."""
+    self.LoC.kova_v_plan_now = plan_speed_now(self.sm)
+    # KOVA kova_stopgo2_1223 (janpoo 12/23 16:42:17 '추천대로'): the calibrated pitch in degrees (the standstill hold's, CarControl.
+    # orientationNED of this frame) for the Hyundai/Kia CAN-FD stop, nan without a pose. KOVA: 서라 상태의 오르막 판단 경사(밀림 방지와 같음).
+    pose = getattr(self, "calibrated_pose", None)
+    self.LoC.kova_pitch_deg = pitch_deg(pose.orientation.xyz.tolist()) if pose is not None else math.nan
 
   def _kova_hud(self, CS, CC, hudControl) -> None:
     """The cluster fields, right after the stock lane departure lines (as they were in publish)."""
