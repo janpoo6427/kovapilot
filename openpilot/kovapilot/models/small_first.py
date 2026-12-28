@@ -11,7 +11,8 @@ The parent 12/17 09:0x: four carrot ways, each turned off by one constant (on by
 loads (COUNT_LATE), (d) the big model run on zeros before it takes over (PRE_RUN). On the 07:31 start of 12/17 the big model took
 28.0 s and Getting Ready 28.7 s; the start of 00:34 that ran the small model only had Getting Ready for 5.0 s (kova_readyslow_1217).
 
-With the switch on (SMALL_MODEL_FIRST_KEY, under the labs switch, read once when modeld starts) and an eGPU:
+With an eGPU (always since kova_smallfirst2_1227, janpoo 12/27 19:31:39: no setting, the labs switch SMALL_MODEL_FIRST_KEY retired;
+before it the switch, under the labs switch, read once when modeld starts):
 1. modeld loads the small model first and runs it at once. The stock big model loader thread starts after it, and a watcher thread
    (made before modeld turns realtime, so the threads it starts keep normal scheduling) waits for it as the stock join did
    (BIG_MODEL_TIMEOUT), runs it PRE_RUNS times on zeros (PRE_RUN) - with the big model in its child process and PRE_RUN_AT_HANDOVER
@@ -180,6 +181,8 @@ from openpilot.kovapilot.models import log_lines
 from openpilot.kovapilot.models.tinygrad_threads import own_flags
 from openpilot.selfdrive.controls.lib.drive_helpers import should_stop
 
+# KOVA kova_smallfirst2_1227: the retired switch's key (config/kova_params.py RETIRED_KEYS) - nothing reads it any more.
+# KOVA: 은퇴한 스위치 키 — 이제 아무도 안 읽음.
 SMALL_MODEL_FIRST_KEY = "labs.small_model_first"
 
 # ---- the hand-over rule, in one place (janpoo 12/17 09:17:12 'B') ------------------------------------------------------------
@@ -297,26 +300,12 @@ BIG_PROCESS = True
 LOADING, READY, BIG, DONE = "loading", "ready", "big", "done"
 
 
-def read_small_model_first(params) -> int:
-  """The saved SMALL_MODEL_FIRST_KEY (0 off, 1 on). Never raises: 0 then."""
-  try:
-    from openpilot.kovapilot.config.kova_params_cache import kova_values
-    value = kova_values(params)[SMALL_MODEL_FIRST_KEY]
-    return value if type(value) is int and value in (0, 1) else 0
-  except Exception:
-    return 0
-
-
 def small_model_first_running(params) -> bool:
-  """The switch as the car runs it: on only with the labs switch on too (the definition's one judgement,
-  config/setting_conditions.py). modeld and selfdrived read it once when they start. Never raises: off then."""
-  try:
-    from openpilot.kovapilot.config.kova_params import bundled_setting
-    from openpilot.kovapilot.config.kova_params_cache import kova_values
-    from openpilot.kovapilot.config.setting_conditions import setting_effective
-    return setting_effective(bundled_setting(SMALL_MODEL_FIRST_KEY), kova_values(params)) == 1
-  except Exception:
-    return False
+  """KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39 '아예 실험실이라는 구분을 제거하고 코드에 임베딩'): always on - no setting, a saved
+  value of the retired switch is not read. modeld takes it only with an eGPU (SmallFirst.from_params); selfdrived reads it once when it
+  starts, as before. Before: the switch labs.small_model_first under the labs switch (kova_smallfirst_1217).
+  KOVA: 늘 켬(설정 없음) — modeld 는 eGPU 있을 때만 씀."""
+  return True
 
 
 def standstill(v_ego: float, car_standstill: bool) -> bool:
@@ -523,7 +512,7 @@ class SmallFirst:
 
   @classmethod
   def from_params(cls, params, chestnut: bool, models=None, long_smooth_s: float = 0.3, timeout: float = 60.) -> "SmallFirst":
-    """modeld: on with an eGPU (CHESTNUT) and the switch on (read once, here). KOVA: eGPU 있고 스위치 켬일 때만."""
+    """modeld: on with an eGPU (CHESTNUT) - always there since kova_smallfirst2_1227 (no setting). KOVA: eGPU 있으면 늘."""
     return cls(bool(chestnut) and small_model_first_running(params), params=params, models=models, long_smooth_s=long_smooth_s,
                timeout=timeout)
 

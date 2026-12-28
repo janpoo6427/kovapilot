@@ -78,7 +78,7 @@ TREE = {
   "software": [("software.auto_update", 100, None, None)],
   "labs": [("labs.enabled", 100, None, None), ("cruise.accelerator_sync_stock_shadow", 101, None, "labs.enabled"),
            ("steering.lane_change_one_touch_tap_off", 102, None, "labs.enabled"),  # kova_adrvhold2_1209: new setting
-           ("labs.small_model_first", 103, None, "labs.enabled"),  # KOVA kova_smallfirst_1217: new setting
+           # KOVA kova_smallfirst_1217: labs.small_model_first was here (103); KOVA kova_smallfirst2_1227: retired (no setting)
            ("steering.low_speed_curvature", 104, None, "labs.enabled")],  # KOVA kova_lowspeedsteer_1222: new setting
 }
 # f562984aa kova_params.json, sha256 of json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -125,7 +125,8 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (32 + 1). KOVA: 오르막 밀림 잡기 더함(옛 32 그대로)
   # KOVA kova_testfix_1225: + the settings added after 297117652 (the pin file). KOVA: + 12/25 뒤 새 설정 수(핀 파일)
   new = len(kova_pins.new_settings())
-  assert sum(len(rows) for rows in TREE.values()) + new == len(CATALOG["settings"]) == 32 + 1 + new
+  # KOVA kova_smallfirst2_1227: - labs.small_model_first (retired). KOVA: 작은 모델 먼저 은퇴로 하나 뺌
+  assert sum(len(rows) for rows in TREE.values()) + new == len(CATALOG["settings"]) == 32 + 1 - 1 + new
   # the new parents: the lane change speed under the lane change 1 or 2 (its conditions as before), the one-touch hold under the
   # automatic turn signal 2 (no value condition any more), the diagnostics under the labs switch (then its two conditions)
   speed = BY_KEY["cruise.lane_change_speed"]["dependencies"]

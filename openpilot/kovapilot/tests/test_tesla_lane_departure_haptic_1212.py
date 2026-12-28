@@ -195,7 +195,8 @@ def test_the_tesla_hw45_shows_two_settings_differently():
   # KOVA kova_lowspeedlead_1220: + engagement.auto_cruise_no_lead_speed
   # KOVA kova_lowspeedsteer_1222: + steering.low_speed_curvature (the Tesla steers by angle: both sides the same)
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (unsupported on the Tesla, both sides the same). KOVA: 32 + 1
-  assert len(SETTINGS) == 32 + 1 + len(kova_pins.new_settings())  # KOVA kova_testfix_1225: + the pin file's new settings
+  # KOVA kova_smallfirst2_1227: - labs.small_model_first (retired). KOVA: 작은 모델 먼저 은퇴로 하나 뺌
+  assert len(SETTINGS) == 32 + 1 - 1 + len(kova_pins.new_settings())  # KOVA kova_testfix_1225: + the pin file's new settings
   for alpha, saved in ((False, False), (False, True), (True, True), (True, False)):
     cp = tesla(alpha)
     new = states(cp, saved=saved)

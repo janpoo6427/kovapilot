@@ -486,6 +486,10 @@ def _main(monkeypatch, tmp_path, plan, start=None, small_frames=2, big_loads=Tru
   from openpilot.kovapilot.vehicle.model_provenance import ModelProvenance
   local, big = _model_files(tmp_path)
   params = FakeParams(start)
+  # KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39): the small model first is always on now (no setting) - this harness tests the
+  # stock big model load, so it is off for the test only (as test_vehicle_info._run_modeld). KOVA: 시험에서만 작은 모델 먼저 끔.
+  from openpilot.kovapilot.models import small_first as kova_small_first
+  monkeypatch.setattr(kova_small_first, "small_model_first_running", lambda params: False)
   sent, ran, backups = [], [], []
 
   class RecordingParams:

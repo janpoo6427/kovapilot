@@ -95,7 +95,7 @@ def test_storage_initialization_saves_legacy_values_as_numbers_once():
     "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key, default 0 (off)
     "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key, default 0 (off)
     "navigation.mobile_camera_slowdown": 0,  # kova_mobilecam_1215: new key, default 0 (off)
-    "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key, default 0 (off)
+    # KOVA kova_smallfirst2_1227: labs.small_model_first retired (was 0)
     "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key, default 0 (Automatic)
     "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key, default 255 (the stock limit)
     "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key, default 100 (the stock feedback)
@@ -172,7 +172,7 @@ def test_offroad_update_is_revisioned_and_persisted_synchronously():
       "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key, default 0 (off)
       "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key, default 0 (off)
       "navigation.mobile_camera_slowdown": 0,  # kova_mobilecam_1215: new key, default 0 (off)
-      "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key, default 0 (off)
+      # KOVA kova_smallfirst2_1227: labs.small_model_first retired (was 0)
       "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key, default 0 (Automatic)
       "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key, default 255 (the stock limit)
       "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key, default 100 (the stock feedback)
@@ -334,7 +334,7 @@ def test_janpoo_comma_settings_need_no_write():
               "engagement.lane_departure_haptic",  # kova_ldwvib_1209: new key (0)
               "steering.lane_change_one_touch_tap_off",  # kova_adrvhold2_1209: new key (0); KOVA kova_adrvonly2_1210 '가': - 0x1EA switch
               "navigation.mobile_camera_slowdown",  # KOVA kova_mobilecam_1215: new key (0)
-              "labs.small_model_first",  # KOVA kova_smallfirst_1217: new key (0)
+              # KOVA kova_smallfirst2_1227: labs.small_model_first retired
               "steering.lateral_delay",  # KOVA kova_latdelay_1219: new key (0)
               "steering.torque_limit",  # KOVA kova_latdelay_1219: new key (255)
               "steering.low_speed_gain",  # KOVA kova_lowsteer_1219: new key (100)
@@ -357,7 +357,7 @@ def test_janpoo_comma_settings_need_no_write():
                                     "engagement.lane_departure_haptic": 0,  # kova_ldwvib_1209: new key (0)
                                     "steering.lane_change_one_touch_tap_off": 0,  # kova_adrvhold2_1209: new key (0); KOVA kova_adrvonly2_1210 '가'
                                     "navigation.mobile_camera_slowdown": 0,  # KOVA kova_mobilecam_1215: new key (0)
-                                    "labs.small_model_first": 0,  # KOVA kova_smallfirst_1217: new key (0)
+                                    # KOVA kova_smallfirst2_1227: labs.small_model_first retired (was 0)
                                     "steering.lateral_delay": 0,  # KOVA kova_latdelay_1219: new key (0)
                                     "steering.torque_limit": 255,  # KOVA kova_latdelay_1219: new key (255)
                                     "steering.low_speed_gain": 100,  # KOVA kova_lowsteer_1219: new key (100)

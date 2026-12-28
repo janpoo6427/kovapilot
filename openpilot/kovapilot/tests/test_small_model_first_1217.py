@@ -1,15 +1,18 @@
 """kova_smallfirst_1217: the small model first, the big model taken over at a standstill or with nothing engaged (janpoo 12/17
 08:08:24 D1~D5, D2 = B 09:17:12 'B 로만 진행해').
 
-1 off: modeld's loading (order, Params, the model record) and what it sends as before; 2 on: the small model's modelV2 first, the
-big model behind (no waiting); 3 the hand-over only by B: a full standstill or nothing engaged (also moving), never while engaged
+1 no eGPU: modeld's loading (order, Params, the model record) and what it sends as before; 2 with an eGPU: the small model's
+modelV2 first, the big model behind (no waiting); 3 the hand-over only by B: a full standstill or nothing engaged (also moving), never while engaged
 and moving (rolling too) or while the driver steers or with stale car inputs; 4 the join: the curvature and the acceleration (and
 shouldStop) go on from the small model's frame before and reach the big model's in 2 s, our additions on top, the return still
 overwrites; at a standstill the held curvature (nothing to join, a stock start); 5 a big model failure, a time-out or a slow
 pre-run: the small model goes on, no bigModelFailed; 6 a big model error after the hand-over: the stock way back to the small
-model; 7 selfdrived: on, the small model's modelV2 does not wait on the big model (no bigModelLoading), modeldLagging and the comm
-checks stay; off as before. Fake models, a fake clock, no model runs.
-KOVA: 작은 모델 먼저 시험 — 가짜 모델·가짜 시계(실제 모델 실행 0). 끈 때 지금과 같음 · 켠 때 작은 모델 먼저 · 넘김 조건 B · 이어
+model; 7 selfdrived: the small model's modelV2 does not wait on the big model (no bigModelLoading), modeldLagging and the comm
+checks stay; no eGPU as before. Fake models, a fake clock, no model runs.
+KOVA kova_smallfirst3_1227 (janpoo 12/27 20:22:51 글 1586705921793331243 '시험을 다시 정리해야지'): always on since kova_smallfirst2_1227
+(no switch) - the cases that put the switch off with an eGPU (the stock big model load, selfdrived's stock hold) are gone (that way
+no longer runs on a car), the no eGPU cases stay (renamed), the switch's own test file merged into test_small_model_first_always_1227.
+KOVA: 작은 모델 먼저 시험 — 가짜 모델·가짜 시계(실제 모델 실행 0). eGPU 없으면 지금과 같음 · eGPU 있으면 작은 모델 먼저 · 넘김 조건 B · 이어
 붙이기(곡률·가속·정차 판단) · 큰 모델 실패 · 넘긴 뒤 오류 · selfdrived.
 """
 import itertools
@@ -146,12 +149,12 @@ class Log:
     self.rec.add("exception", str(msg))
 
 
-def run_loading(monkeypatch, *, chestnut=True, switch=False, big_fails=False, retry_used=False, gate=None, timeout=60):
+def run_loading(monkeypatch, *, chestnut=True, big_fails=False, retry_used=False, gate=None, timeout=60):
   """modeld.main()'s loading part as it is in modeld.py (between 'loading model' and config_realtime_process) with fakes; gate
-  holds the big loader at its first step (waiting for the eGPU)."""
+  holds the big loader at its first step (waiting for the eGPU). KOVA kova_smallfirst3_1227: the small model first as it is (always
+  on, no switch to fake) - chestnut says whether there is an eGPU."""
   rec = Rec()
   lines = []
-  monkeypatch.setattr(sf, "small_model_first_running", lambda params: switch)
   monkeypatch.setattr(sf, "_cloudlog_line", lambda phase, fields: lines.append((phase, fields)))
   params = FakeParams(rec, ChestnutRetry=retry_used)
 
@@ -169,38 +172,25 @@ def run_loading(monkeypatch, *, chestnut=True, switch=False, big_fails=False, re
   return out, rec, params, lines
 
 
-# KOVA: 바탕(0c135111b) modeld.py 불러오기 덩이를 같은 가짜로 돌린 차례(끈 때 이것과 같아야 함)
+# KOVA: 바탕(0c135111b) modeld.py 불러오기 덩이(eGPU 없음)를 같은 가짜로 돌린 차례(eGPU 없으면 이것과 같아야 함)
+# KOVA kova_smallfirst3_1227: the stock big model load with an eGPU (STOCK_BIG_OK, STOCK_BIG_FAILS_FIRST - the switch off) is gone:
+# with an eGPU the small model always goes first now. KOVA: eGPU 있는데 끔(순정 큰 모델 불러오기) 차례는 없어짐 — 늘 켬.
 LOADING_LINE = ("log", "loading model")
-STOCK_BIG_OK = [LOADING_LINE, ("big_begin", BIG.name), ("wait_for_chestnut",), ("check_big", BIG.name), ("ModelState", True),
-                ("warmup", True),
-                ("StateBackup.build", True), ("big_end", True, False), ("put", "ChestnutActive", True), ("load_small", SMALL.name),
-                ("ModelState", False), ("running", True), ("put", "ChestnutLoading", False), ("log", "models loaded")]
-STOCK_BIG_FAILS_FIRST = [LOADING_LINE, ("big_begin", BIG.name), ("wait_for_chestnut",), ("check_big", BIG.name),
-                         ("ModelState", True, "failed"),
-                         ("exception", "big model load failed"), ("big_end", False, False),
-                         ("error", "big model load failed, cycling onroad to retry"), ("put", "ChestnutRetry", True),
-                         ("put", "OnroadCycleRequested", True), ("load_small", SMALL.name), ("ModelState", False), ("running", False),
-                         ("put", "ChestnutLoading", False), ("log", "models loaded")]
 STOCK_NO_CHESTNUT = [LOADING_LINE, ("load_small", SMALL.name), ("ModelState", False), ("running", False),
                      ("put", "ChestnutLoading", False),
                      ("log", "models loaded")]
 
 
-def test_1_off_modeld_loads_as_before(monkeypatch):
-  out, rec, _, lines = run_loading(monkeypatch, switch=False)
-  assert list(rec) == STOCK_BIG_OK
-  assert out["model"].chestnut and not out["small_model"].chestnut and not out["small_first"].enabled
-  assert lines == []
-  out, rec, _, lines = run_loading(monkeypatch, switch=False, big_fails=True)
-  assert list(rec) == STOCK_BIG_FAILS_FIRST and out["model"] is out["small_model"] and lines == []
-  out, rec, _, lines = run_loading(monkeypatch, switch=False, big_fails=True, retry_used=True)
-  assert list(rec) == STOCK_BIG_FAILS_FIRST[:7] + [("put", "ChestnutActive", False)] + STOCK_BIG_FAILS_FIRST[10:]
-  # no eGPU: the switch is not even looked at (SmallFirst off), the small model only as before
-  out, rec, _, lines = run_loading(monkeypatch, chestnut=False, switch=True)
+def test_1_no_egpu_modeld_loads_as_before(monkeypatch):
+  # KOVA kova_smallfirst3_1227 (was test_1_off_modeld_loads_as_before): no eGPU - SmallFirst off, the small model only as before.
+  # The three switch-off cases with an eGPU (the stock big model load, its first failure, its retry) are gone with the switch.
+  out, rec, _, lines = run_loading(monkeypatch, chestnut=False)
   assert list(rec) == STOCK_NO_CHESTNUT and not out["small_first"].enabled
+  assert out["model"] is out["small_model"] and not out["model"].chestnut and lines == []
 
 
-def test_1_off_frame_hooks_hand_back_what_they_get():
+def test_1_no_egpu_frame_hooks_hand_back_what_they_get():
+  # KOVA kova_smallfirst3_1227 (was test_1_off_frame_hooks_hand_back_what_they_get): SmallFirst off = no eGPU now
   first = sf.SmallFirst(False, params=FakeParams(Rec()))
   model = FakeModel(False)
   assert first.begin(None, None, BIG) is False
@@ -212,7 +202,7 @@ def test_1_off_frame_hooks_hand_back_what_they_get():
 
 def test_2_on_the_small_model_first_and_the_big_one_behind(monkeypatch):
   gate = threading.Event()
-  out, rec, _, lines = run_loading(monkeypatch, switch=True, gate=gate)
+  out, rec, _, lines = run_loading(monkeypatch, gate=gate)
   first = out["small_first"]
   # loaded first, runs at once: nothing waited for the big model (its loader is still at the gate)
   assert out["model"] is out["small_model"] and not out["model"].chestnut
@@ -609,7 +599,7 @@ def test_d_pre_run_off(monkeypatch):
 # ***** 5 a big model failure or time-out *****
 
 def test_5_a_big_model_failure_leaves_the_small_model_and_no_big_model_failed(monkeypatch):
-  out, rec, _, lines = run_loading(monkeypatch, switch=True, big_fails=True)
+  out, rec, _, lines = run_loading(monkeypatch, big_fails=True)
   first = out["small_first"]
   first.watcher.join(5)
   assert first.result == (None, first.result[1], "load_failed")
@@ -625,7 +615,7 @@ def test_5_a_big_model_failure_leaves_the_small_model_and_no_big_model_failed(mo
 
 def test_5_a_big_model_over_the_time_limit(monkeypatch):
   gate = threading.Event()
-  out, rec, _, lines = run_loading(monkeypatch, switch=True, gate=gate, timeout=0.2)
+  out, rec, _, lines = run_loading(monkeypatch, gate=gate, timeout=0.2)
   first = out["small_first"]
   first.watcher.join(5)
   assert first.result[0] is None and first.result[2] == "load_timeout" and ("big_end", False, True) in rec
@@ -792,16 +782,21 @@ def test_7_on_the_small_model_does_not_wait_and_model_lagging_stays(monkeypatch)
   assert EventName.modeldLagging in sd.events.names and EventName.bigModelFailed not in sd.events.names
 
 
-def test_7_off_as_before(monkeypatch):
-  sd = selfdrived_on(monkeypatch, on=False, model_v2=_model_v2(big=False, drop=2.0))
-  step(sd, 6.0)
-  assert EventName.bigModelLoading in sd.events.names and EventName.modeldLagging not in sd.events.names  # held back while loading
-  assert not sd.small_first_running
-  sd.chestnut_loading = False
-  sd.update_events(_cs())
-  assert EventName.bigModelLoading not in sd.events.names and EventName.modeldLagging not in sd.events.names  # 5 s after the load
-  step(sd, 5.1)
-  assert EventName.modeldLagging in sd.events.names
+def test_7_no_egpu_as_before(monkeypatch):
+  # KOVA kova_smallfirst3_1227 (was test_7_off_as_before: the switch off while the big model loads - no longer on a car): always
+  # on (small_first_on), no eGPU = modeld never sets ChestnutLoading - the same events frame by frame as the stock judgement (the
+  # small_first_on False way, still in the code), nothing held back as a load. KOVA: eGPU 없으면 장마다 순정과 같은 events.
+  def run(on):
+    sd = selfdrived_on(monkeypatch, on=on, loading=False, model_v2=_model_v2(big=False, drop=2.0))
+    seen = []
+    for _ in range(700):  # 7 s, past the stock 5 s
+      sd.clock += 0.01
+      sd.update_events(_cs())
+      seen.append(sorted(sd.events.names))
+    return seen, sd.small_first_running, sd.big_model_loading
+  always, stock = run(True), run(False)
+  assert always == stock
+  assert not always[1] and not always[2] and not any(EventName.bigModelLoading in names for names in always[0])
 
 
 def test_7_on_before_the_small_model_runs_it_is_loading_as_now(monkeypatch):
@@ -810,7 +805,7 @@ def test_7_on_before_the_small_model_runs_it_is_loading_as_now(monkeypatch):
   sd.update_events(_cs())
   assert EventName.bigModelLoading in sd.events.names and not sd.small_first_running
   sd.sm.alive["modelV2"] = True
-  sd.sm["modelV2"] = _model_v2(big=True)  # a big model modelV2 (the switch off in modeld): not the small model first
+  sd.sm["modelV2"] = _model_v2(big=True)  # a big model modelV2 (not the small model's): not the small model first
   sd.update_events(_cs())
   assert EventName.bigModelLoading in sd.events.names and not sd.small_first_running
 

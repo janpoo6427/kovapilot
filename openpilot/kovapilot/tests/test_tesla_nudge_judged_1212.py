@@ -348,9 +348,8 @@ JUDGE_CARS = {"tesla_hw45": lambda: hw45_CP(False), "tesla_hw45_long": lambda: h
 # KOVA kova_mobilecam_1215 (janpoo 12/15 09:31:09 '추천대로햐'): the new mobile camera slowdown left out (its row and its name in the
 # longitudinal switch's dependents), so every other setting is held to the same base hash. KOVA: 새 칸 빼고 해시(옛 해시 그대로).
 NEW_1215 = "navigation.mobile_camera_slowdown"
-# KOVA kova_smallfirst_1217: the new small model first switch left out the same way (its row, its name in the labs switch's
-# dependents). KOVA: 작은 모델 먼저 새 칸도 빼고 해시(옛 해시 그대로).
-NEW_1217 = "labs.small_model_first"
+# KOVA kova_smallfirst_1217: the small model first switch was left out the same way (NEW_1217); KOVA kova_smallfirst3_1227: retired
+# (not in the catalog), nothing to leave out. KOVA: 작은 모델 먼저 은퇴 — 뺄 것 없음.
 
 
 # KOVA kova_latdelay_1219: the new steering delay and its condition left out the same way (its row, its condition state).
@@ -366,7 +365,7 @@ NEW_1219_CONDITIONS = ("torqueSteering", "steerTorqueLimitRaisable", "angleSteer
 
 
 def _without_new_1215(judged):
-  new = (NEW_1215, NEW_1217, *NEW_1219)  # KOVA kova_smallfirst_1217: + NEW_1217; KOVA kova_latdelay_1219: + NEW_1219
+  new = (NEW_1215, *NEW_1219)  # KOVA kova_latdelay_1219: + NEW_1219; KOVA kova_smallfirst3_1227: - NEW_1217 (retired)
   # KOVA kova_testfix_1225: + the settings and conditions added after 297117652 (the pin file). KOVA: 12/25 뒤 새 칸·조건도 빼고 해시
   new = (*new, *kova_pins.new_settings())
   conditions = (*NEW_1219_CONDITIONS, *kova_pins.new_conditions())

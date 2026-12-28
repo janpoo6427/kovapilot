@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.hyundai.radar_scc_moved import BOUND_CARS, RadarSccKept  # KOVA kova_palimoved_1228
 from opendbc.car.hyundai.tests.test_canfd_angle_capability import angle_fingerprint
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
@@ -182,8 +183,13 @@ def test_only_the_cars_of_decision_1a_are_checked():
   assert not R.radar_scc_check_supported(cp_of(fp=can_fingerprint(fca=False)))
   for platform in platforms(lambda f: f & F.UNSUPPORTED_LONGITUDINAL and not f & (F.LEGACY | F.CANFD)):
     assert R.radar_scc_check_supported(cp_of(platform)), platform
+  # KOVA kova_palimoved_1228 (janpoo 12/28 15:15:10 '차량을 한정짓지마', 17:16:40 'A'): the CAN cars comma takes longitudinal on are the
+  # bound cars of the structure rule now, checked at every CAN start (test_scc_moved_any_1228); not checked here: the rest of them.
+  # was: platforms(lambda f: not f & (F.UNSUPPORTED_LONGITUDINAL | F.LEGACY | F.CANFD))[:6]
+  # KOVA: '확인 안 하는 차' 범위에서 규칙 차를 뺌
   others = (platforms(lambda f: f & F.LEGACY) + platforms(lambda f: f & F.CAMERA_SCC) +
-            platforms(lambda f: not f & (F.UNSUPPORTED_LONGITUDINAL | F.LEGACY | F.CANFD))[:6] + platforms(lambda f: f & F.CANFD)[:6])
+            [p for p in platforms(lambda f: not f & (F.UNSUPPORTED_LONGITUDINAL | F.LEGACY | F.CANFD)) if str(p) not in BOUND_CARS][:6] +
+            platforms(lambda f: f & F.CANFD)[:6])
   for platform, fp in itertools.product(others, (can_fingerprint(), angle_fingerprint())):
     assert not R.radar_scc_check_supported(cp_of(platform, fp, moved=True)), platform
   CP = cp_of()
@@ -260,9 +266,11 @@ def test_can_cars_with_openpilot_longitudinal_show_the_automatic_cruise_unsuppor
   from openpilot.kovapilot.config import auto_engage_settings
   monkeypatch.setattr(auto_engage_settings, "status_path", lambda: tmp_path / "auto-engage.json")
   params = SimpleNamespace(get=lambda key, **kwargs: None)
-  can_long = [cp_of(moved=True, alpha_long=True),
-              cp_of(next(p for p in platforms(lambda f: not f & (HyundaiFlags.CANFD | HyundaiFlags.LEGACY |
-                                                                  HyundaiFlags.UNSUPPORTED_LONGITUDINAL))), alpha_long=True)]
+  # KOVA kova_palimoved_1228 (janpoo 12/28 17:16:40 'A'): the CAN car with openpilot longitudinal is one whose check kept 'stock' (a bound
+  # car rests until it has one, test_scc_moved_any_1228); what this measures as before. was: no kova_radar_scc_moved (False)
+  # KOVA: 시험 차 = '이 차 확인 = 순정', 재는 것 그대로
+  oplong = next(p for p in platforms(lambda f: not f & (HyundaiFlags.CANFD | HyundaiFlags.LEGACY | HyundaiFlags.UNSUPPORTED_LONGITUDINAL)))
+  can_long = [cp_of(moved=True, alpha_long=True), cp_of(oplong, alpha_long=True, moved=RadarSccKept(str(oplong), None, False))]
   for cp in can_long:
     assert cp.openpilotLongitudinalControl and not cp.flags & HyundaiFlags.CANFD and old_supported(cp)
     assert not openpilot_auto_engage_capable(cp) and not auto_cruise_capable(cp)

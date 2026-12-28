@@ -74,6 +74,72 @@ MINSPEED_TEXTS_1227 = (
    '"55": {"ko": "시속 55 km", "en": "55 km/h"}, "60": {"ko": "시속 60 km", "en": "60 km/h"}},'),
 )
 
+# KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39 글 1586693036279079082 '아예 실험실이라는 구분을 제거'): the labs switch
+# labs.small_model_first left the catalog (retired) - its 2f440d113 block put back where it was (right before the low speed
+# curvature block, which LATER_BLOCKS takes out) before the hash. KOVA: 은퇴한 작은 모델 먼저 덩이를 제자리에 되돌리고 해시.
+SMALLFIRST_BACK_AT_1227 = "    {\n      \"key\": \"steering.low_speed_curvature\","
+SMALLFIRST_BLOCK_1227 = "".join((
+  '    {\n',
+  '      "key": "labs.small_model_first",\n',
+  '      "statusTitle": {"ko": "작은 모델 먼저", "en": "Small mod',
+  'el first"},\n',
+  '      "offValue": 0,\n',
+  '      "readers": ["openpilot.kovapilot.models.small_firs',
+  't"],\n',
+  '      "dependencies": [\n',
+  '        {"setting": "labs.enabled", "equals": 1, "title"',
+  ': {"ko": "실험실 기능 \'켬\'", "en": "Labs features \'On\'"}}\n',
+  '      ],\n',
+  '      "groupId": "labs",\n',
+  '      "order": 103,\n',
+  '      "type": "enum",\n',
+  '      "control": "switch",\n',
+  '      "options": [0, 1],\n',
+  '      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1',
+  '": {"ko": "켬", "en": "On"}},\n',
+  '      "defaultValue": 0,\n',
+  '      "title": {"ko": "작은 모델로 먼저 출발", "en": "Start on th',
+  'e small model first"},\n',
+  '      "description": {\n',
+  '        "ko": "외장 GPU(eGPU) 큰 모델을 불러오는 동안(약 30초) 기다리지 않고',
+  ', 시동 뒤 작은 모델로 바로 주행 보조를 시작합니다(준비 중 화면이 짧아짐). 큰 모델은 뒤에서 계',
+  '속 불러오고, 다 되면 가짜 입력으로 5번 돌려 본 뒤 완전히 섰을 때나 조향·가감속을 둘 다 안 할',
+  ' 때(맞물림 꺼짐)만 넘깁니다. 맞물려 달리는 동안과 핸들을 직접 돌리는 동안은 작은 모델로 계속합니',
+  '다. 넘길 때 조향 곡률·목표 가속·정차 판단을 2초에 걸쳐 이어 붙여 핸들과 가감속이 갑자기 바뀌지',
+  ' 않게 합니다. 큰 모델을 못 불러오거나 60초가 넘거나 가짜 입력 시험이 느리거나(한 번에 50 m',
+  "s 넘음) 실패하면 그 시동은 작은 모델로 계속합니다('Big Model Failed' 알림·맞물림 ",
+  '풀림·다시 시도 없음). 큰 모델로 넘어간 뒤 큰 모델 오류는 지금과 같습니다(작은 모델로 바뀌고 알',
+  '림). 불러오는 동안 작은 모델이 늦어지는지는 차에서 아직 확인 전입니다. 실험실 기능을 켰을 때만 ',
+  '고를 수 있습니다. 다음 시동부터 적용됩니다. 끄면 지금과 똑같습니다.",\n',
+  '        "en": "Does not wait for the eGPU big model to l',
+  'oad (about 30 s) but starts driving assistance on the sm',
+  'all model right after the start (a shorter Getting Ready',
+  '). The big model goes on loading behind; once loaded it ',
+  'is run 5 times on zero inputs and then takes over only a',
+  't a full standstill or while openpilot neither steers no',
+  'r controls the speed (not engaged). While engaged and mo',
+  'ving, or while you steer, the small model goes on. At th',
+  'e hand-over the steering curvature, the target accelerat',
+  'ion and the stop decision are joined over 2 s so the whe',
+  'el and the speed do not jump. If the big model does not ',
+  'load, takes more than 60 s, or its zero-input runs are s',
+  'low (over 50 ms a run) or fail, that start goes on with ',
+  "the small model (no 'Big Model Failed' alert, no disenga",
+  'gement, no retry). A big model error after the hand-over',
+  ' is as now (back to the small model with the alert). Whe',
+  'ther the small model slows down while the big one loads ',
+  'is not checked on the car yet. Only with Labs features o',
+  'n. Applies from the next start. Off: exactly as now."\n',
+  '      },\n',
+  '      "access": "readWrite",\n',
+  '      "risk": "control",\n',
+  '      "applyPolicy": "restart",\n',
+  '      "applyTiming": "reboot",\n',
+  '      "savePolicy": "anytime",\n',
+  '      "availability": "available"\n',
+  '    },\n',
+))
+
 
 def _sha(data: bytes) -> str:
   return hashlib.sha256(data).hexdigest()
@@ -121,6 +187,9 @@ def test_3_undoing_the_spots_in_the_file_gives_the_2f440d113_file():
   # KOVA kova_testfix_1225: the settings and conditions added after 297117652 (12/25, the pin file tests/kova_pins.py) taken out
   # first, as LATER_BLOCKS below. KOVA: 12/25 뒤 더해진 설정·조건 덩이는 핀 파일 목록대로 먼저 뺌
   raw = kova_pins.cut_new_blocks(raw)
+  # KOVA kova_smallfirst2_1227: the retired small model first block back in its place / 은퇴한 덩이 제자리로
+  assert raw.count(SMALLFIRST_BACK_AT_1227) == 1 and "labs.small_model_first" not in raw
+  raw = raw.replace(SMALLFIRST_BACK_AT_1227, SMALLFIRST_BLOCK_1227 + SMALLFIRST_BACK_AT_1227)
   for start, end, back in LATER_BLOCKS:  # KOVA kova_lowspeedsteer_1222
     assert raw.count(start) == 1, start
     raw = raw[:raw.index(start)] + back + raw[raw.index(end, raw.index(start)):]

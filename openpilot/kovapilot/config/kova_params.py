@@ -91,11 +91,17 @@ RENAMED_KEYS = {
 # limit slowdown of the sync 2 follows the driving personality too, nothing carried over (janpoo 12/08 13:01:07).
 # KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
 # KOVA kova_caricons_1223d (janpoo 12/23 21:43:07, 글 1585276571076268043): 계기판 차량 표시 모양 설정 둘 은퇴 / cluster car shape settings retired
+# KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39, 글 1586693036279079082 '아예 실험실이라는 구분을 제거하고 코드에 임베딩'): retired - the small
+# model first runs on every start with an eGPU, no setting (models/small_first.py small_model_first_running); a saved value (0 or 1)
+# is not read and is dropped at the next write, the settings import skips it.
+# KOVA kova_smallfirst2_1227: 은퇴 — 작은 모델 먼저는 설정 없이 eGPU 있으면 늘 켬. 저장값(0·1)은 안 읽고 다음 쓰기에서 지움.
+SMALL_MODEL_FIRST_RETIRED_KEY = "labs.small_model_first"
 RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
                           STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
                           LANE_CAMERA_RETIRED_KEY,  # KOVA kova_frontcell_1209
                           ADRV_BLINKER_HOLD_RETIRED_KEY,  # KOVA kova_adrvonly2_1210
                           "engagement.cluster_white_box_icon", "engagement.cluster_gray_box_icon",  # KOVA kova_caricons_1223d
+                          SMALL_MODEL_FIRST_RETIRED_KEY,  # KOVA kova_smallfirst2_1227
                           *RENAMED_KEYS})
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '3.A'): the schema next to the catalog; both files make the stamp of the checked

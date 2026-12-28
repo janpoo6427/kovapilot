@@ -195,6 +195,14 @@ KOVA: (kova_stopgo2_1223, 장푸님 12/23 16:42:17 '추천대로' ② A) 현대�
 성향 오름(1칸은 잡아 둔 뒤 오름 2.0, 한꺼번에 안 뜀) · 1.5초·뒤로 밀림(밀림 방지 판단)·오르막(밀림 방지 경사)이면 그 장에
 곧바로 묶음 없는 값 · 서라 다시 참·reset 이면 끝 · 오르막에선 안 걺. 까닭: 0851 출발 2번 — StopReq 끈 뒤 0.93~1.08초에 바퀴가
 구를 때 요청이 이미 +0.70·+0.96, 풀리는 순간 +1.52·+1.77 로 튐.
+
+The go cap's two steps (kova_startsoft_1228, janpoo 2026-12-28 14:39:27 message 1586981891133808651 '1. A'): armed behind a radar lead
+(an observation - none on a car without a radar) the cap starts at GO_SOFT_ACCEL until the wheels roll over GO_SOFT_MOVE_SPEED or
+GO_SOFT_WAIT_NS after the stop went off (a hill that does not roll on it), then rises at GO_SOFT_JERK to GO_CAP_ACCEL - the go cap as
+before from there (GO_CAP_NS, rolling back, an uphill, the stop on again as they are). No radar lead: the one step as before.
+KOVA: (kova_startsoft_1228 ⓐ, 장푸님 12/28 14:39:27 '1. A') 레이더 앞차 뒤 출발 두 단 — 서 있는 동안 +0.15, 구르면(시속 0.3 km) 또는 서라 꺼진 뒤
+1초면 0.5 m/s³ 로 +0.3, 그 뒤 지금 묶음 그대로(1.5초·밀림·오르막·서라 다시 참 그대로) · 레이더 앞차 없음(레이더 없는 차)·VW·테슬라 그대로 ·
+까닭: 00000869 서 있다 출발 6번 모두(다가감 4·따라 출발 2) +0.3 이 0.25~0.28초에 차고 0.6~0.8초 섰다 0.2초에 시속 1.9 km 로 튐 — 줄지는 차에서만.
 """
 from dataclasses import dataclass
 from enum import IntEnum
@@ -255,6 +263,16 @@ LEAD_GO_ALERT_MODEL_SPEED = 5.0
 # or 0.5 m/s on the same number) and the model path (0.2 s); the confirm added 0.50-0.55 s on top (log 00000853, 7 stops).
 # KOVA: 따라 출발 중 서 있을 때 '서라 꺼짐 확인' 시간(나머지는 칸 값 0.5초) — 0 = 켜진 장에 놓음(증거 0.25초·모델 길 0.2초는 그대로).
 LEAD_GO_STAND_RELEASE_CONFIRM_NS = 0
+# KOVA kova_startsoft_1228 (janpoo 12/28 14:39:27 message 1586981891133808651 '1. A', the parent's 14:36 message 1586981173047861379 1.):
+# ⓐ standing behind a radar lead the go cap starts at GO_SOFT_ACCEL - each start of log 00000869 jumped (6 of 6, the creep after a stand
+# and following off alike: the request at +0.3 in 0.25-0.28 s, the car standing 0.6-0.8 s on it, then 0 -> 1.9 km/h in 0.2 s, aEgo +1.6
+# to +2.3; kova_stopcarrot_1228 RESULT 2-2). Rolling over GO_SOFT_MOVE_SPEED, or GO_SOFT_WAIT_NS not rolling (a hill), it rises at
+# GO_SOFT_JERK to GO_CAP_ACCEL, the go cap as before from there. Whether the jump gets smaller is the car's (unknown).
+# KOVA: ⓐ 레이더 앞차 뒤 출발 두 단 — 서 있는 동안 +0.15, 구르면(시속 0.3 km) 또는 1초 뒤 0.5 m/s³ 로 +0.3, 그 뒤 지금 묶음 그대로
+GO_SOFT_ACCEL = 0.15              # m/s^2 at most standing behind a radar lead. KOVA: 서 있는 동안 +0.15
+GO_SOFT_MOVE_SPEED = 0.3 / 3.6    # m/s: the wheels roll (0.3 km/h). KOVA: 시속 0.3 km 넘으면 구름
+GO_SOFT_WAIT_NS = 1_000_000_000   # not rolling this long since the stop went off: up to the go cap anyway. KOVA: 1초 안 구르면 +0.3 으로
+GO_SOFT_JERK = 0.5                # m/s^3: the rise to the go cap. KOVA: +0.3 까지 0.5 m/s³
 
 
 @dataclass(frozen=True)
@@ -410,6 +428,10 @@ class LaunchProfile:
     self.go_cap_since: int | None = None
     self.go_cap_shadow: float | None = None
     self.go_cap_last_stop = False
+    # KOVA kova_startsoft_1228 ⓐ: the go cap's first step behind a radar lead (soft: its cap now, None: none; rising: on its way up).
+    # KOVA: 레이더 앞차 뒤 출발 두 단(지금 묶음 값·오르는 중)
+    self.go_soft: float | None = None
+    self.go_soft_rising = False
 
   def _lead_go_end(self) -> None:
     """kova_leadgo_1207: no longer following the lead off (the model candidate as it is from now on)."""
@@ -707,6 +729,22 @@ class LaunchProfile:
 
   def _go_cap_end(self) -> None:
     self.go_cap_since = self.go_cap_shadow = None
+    self.go_soft, self.go_soft_rising = None, False  # KOVA kova_startsoft_1228 ⓐ
+
+  def _go_soft_step(self, v_ego: float, now_ns: int, dt: float) -> float | None:
+    """KOVA kova_startsoft_1228 ⓐ (janpoo 12/28 14:39:27 '1. A'): the go cap's first step behind a radar lead - GO_SOFT_ACCEL until
+    the wheels roll over GO_SOFT_MOVE_SPEED or GO_SOFT_WAIT_NS since the stop went off, then up at GO_SOFT_JERK to GO_CAP_ACCEL; there
+    (or without it) None: the go cap as before. KOVA: 구를 때까지(또는 1초) +0.15, 그 뒤 0.5 m/s³ 로 +0.3 — 닿으면 지금 묶음 그대로."""
+    if self.go_soft is None:
+      return None
+    if v_ego > GO_SOFT_MOVE_SPEED or now_ns - self.go_cap_since >= GO_SOFT_WAIT_NS:
+      self.go_soft_rising = True
+    if self.go_soft_rising:
+      self.go_soft = min(GO_CAP_ACCEL, self.go_soft + GO_SOFT_JERK * dt)
+    if self.go_soft >= GO_CAP_ACCEL - 1e-9:
+      self.go_soft, self.go_soft_rising = None, False
+      return None
+    return self.go_soft
 
   def _go_cap(self, lead: LeadObservation | None, previous_accel: float, pitch: float, rolling_backward: bool,
               kwargs: dict) -> tuple[float, bool]:
@@ -725,7 +763,8 @@ class LaunchProfile:
         self._go_cap_end()
         self.go_cap_last_stop = stop and kwargs["allowed"]
         return out, stop
-      if v_ego > GO_CAP_ROLL_SPEED:
+      soft = self._go_soft_step(v_ego, now_ns, kwargs["dt"])  # KOVA kova_startsoft_1228 ⓐ (None: the one step as before)
+      if soft is None and v_ego > GO_CAP_ROLL_SPEED:
         # the wheels roll: from the value sent at the personality's rise (level 1: as after a held stop). KOVA: 보낸 값에서 성향 오름
         self._go_cap_end()
         if self.reaction.stand_release_jerk is not None:
@@ -740,11 +779,13 @@ class LaunchProfile:
         return out, stop
       self.go_cap_shadow = float(out)
       self.go_cap_last_stop = False
-      return min(out, GO_CAP_ACCEL), stop
+      return min(out, GO_CAP_ACCEL if soft is None else soft), stop
     out, stop = self._constrain_launch(lead, previous_accel=previous_accel, **kwargs)
     if self.go_cap_last_stop and not stop and kwargs["allowed"] and v_ego <= GO_CAP_ROLL_SPEED and not back and not up:
       self.go_cap_since, self.go_cap_shadow = now_ns, float(out)
-      out = min(out, GO_CAP_ACCEL)
+      # KOVA kova_startsoft_1228 ⓐ: behind a radar lead (an observation; none on a car without a radar) the first step. KOVA: 레이더 앞차 뒤면 +0.15 부터
+      self.go_soft, self.go_soft_rising = (GO_SOFT_ACCEL if lead is not None else None), False
+      out = min(out, GO_CAP_ACCEL if self.go_soft is None else self.go_soft)
     self.go_cap_last_stop = stop and kwargs["allowed"]
     return out, stop
 

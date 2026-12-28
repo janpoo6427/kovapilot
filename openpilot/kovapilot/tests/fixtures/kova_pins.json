@@ -32,7 +32,6 @@
   {"key": "labs.enabled", "groupId": "labs", "order": 100, "bundleId": null, "parent": null, "defaultValue": 0},
   {"key": "cruise.accelerator_sync_stock_shadow", "groupId": "labs", "order": 101, "bundleId": null, "parent": "labs.enabled", "defaultValue": 0},
   {"key": "steering.lane_change_one_touch_tap_off", "groupId": "labs", "order": 102, "bundleId": null, "parent": "labs.enabled", "defaultValue": 0},
-  {"key": "labs.small_model_first", "groupId": "labs", "order": 103, "bundleId": null, "parent": "labs.enabled", "defaultValue": 0},
   {"key": "steering.low_speed_curvature", "groupId": "labs", "order": 104, "bundleId": null, "parent": "labs.enabled", "defaultValue": 0},
   {"key": "engagement.hill_rollback_hold", "groupId": "engagement", "order": 125, "bundleId": null, "parent": null, "defaultValue": 0},
   {"key": "power.auto_power_off_minutes", "groupId": "power", "order": 100, "bundleId": null, "parent": null, "defaultValue": 1440},

@@ -274,16 +274,6 @@
       }
     },
     {
-      "id": "labs.small_model_first",
-      "name": "작은 모델로 먼저 출발",
-      "state": "supported",
-      "reason": null,
-      "guide": {
-        "ko": "'작은 모델로 먼저 출발' 설정이 보이려면: ① '실험실 기능' 설정을 '켬' 값으로 하기",
-        "en": "To show 'Start on the small model first': 1. set 'Labs features' to 'On'"
-      }
-    },
-    {
       "id": "steering.low_speed_curvature",
       "name": "저속에서 필요한 만큼 꺾기",
       "state": "supported",

@@ -97,6 +97,13 @@ where the driver leaves it. Until 2026-11-30
 the return steered to the model's current lane at once with the 2 m/s^2 limit; drive 000007ba segment 25 (1540.35 s,
 51 km/h): the car drifted 0.24 m past the line after the cancel, the model then called the target lane current
 (1540.55 s) and the return turned from 20.0 degrees left to 13.6 degrees right while the driver pushed left.
+A return whose car has gone on into the lane it was changing to (kova_lccancel2_1228, janpoo 2026-12-28 09:39:10 'A': the
+line crossed after the cancel, track_crossing, and the original lane the model lane beside the current one on the other
+side) ends when the driver, having steered back, lets go there with the car within RETURN_LANDED_OFFSET of the current
+lane centre and both of its lines seen above RETURN_LANDED_LINE_PROB: openpilot keeps the lane the car is in (the model
+curvature) instead of planning back across the line (drive 00000869 segment 70, 2026-12-28 08:20:28, 50 km/h: cancelled
+by the driver 1.2 m before the line, the car crossed 1.6 s later while the driver pushed back, and on letting go in the
+middle of the new lane the new plan turned the wheel from 11.2 to 15.2 degrees back left until the driver held it).
 
 The new-lane settle (kova_lcsettle_1204, janpoo 2026-12-04 10:15 'B', plan 11:07 / 11:08): once a lane change has crossed
 (the car centre CROSSED_PAST past the line or the model relabelling the lines, track_crossing) the new lane is followed
@@ -533,6 +540,11 @@ RETURN_DONE_OFFSET = 0.3  # m from the lane centre
 RETURN_DONE_TIME = 1.0  # s
 RETURN_DONE_PROB = 0.02  # model lane change probability, as DesireHelper
 RETURN_TIME_MAX = 10.0  # s
+# kova_lccancel2_1228 (janpoo 2026-12-28 09:39:10 'A'): the return ends when the driver lets go with the car already in the lane
+# it was changing to (crossed, the original lane the model lane beside), centred in it and both of its lines seen
+# KOVA: 취소 뒤 가려던 차로로 이미 넘어가 그 차로 가운데(±0.5 m)·두 선 확률 0.5 넘게 보이면 운전자가 손 놓는 순간 되돌리기 끝(지금 차로 유지)
+RETURN_LANDED_OFFSET = 0.5  # m: the car this near the centre of the model's current lane. KOVA: 지금 차로 가운데에서 이만큼 안
+RETURN_LANDED_LINE_PROB = 0.5  # laneLineProbs of both lines of that lane above this. KOVA: 그 차로 두 선 확률 모두 이것 넘게
 
 # kova_lcsettle_1204 (janpoo 2026-12-04 10:15 B): the new-lane settle after crossing (module docstring). Lane changes that
 # settled (kova_mergelc2_1204, 61 lane changes 12/02-12/04): 35 of 38 without hands had the model path 4 s ahead more than
@@ -2078,6 +2090,23 @@ class AutoLaneChange:
         self.blinker_crossed = True  # kova_blinkerresume_1204: this blinker changes no lane again on engaging
     self.prev_offset = offset
 
+  def return_landed(self, model) -> bool:
+    """kova_lccancel2_1228: the driver has just let go after steering back (return_curvature drops the plan while the driver
+    steers back and plans again on the frame after: no plan and no push now), the car has crossed into the lane it was changing
+    to (track_crossing after the cancel, and the original lane matched to the model lane beside the current one on the other
+    side), within RETURN_LANDED_OFFSET of the centre of the current lane with both of its lines seen above
+    RETURN_LANDED_LINE_PROB. KOVA: 밀던 운전자가 막 손 놓음 · 가려던 차로로 넘어감 · 그 차로 가운데 · 두 선 잘 보임."""
+    if self.path is None or self.plan is not None or not self.crossed or self.return_dir == LaneChangeDirection.none:
+      return False
+    back = LaneChangeDirection.left if self.return_dir == LaneChangeDirection.right else LaneChangeDirection.right
+    beside = (0, 1) if self.return_dir == LaneChangeDirection.right else (2, 3)  # the original lane, one lane back
+    if self.driver_pushes(back) or self.path.pair != beside:
+      return False
+    offset = lane_centre_offset(model)
+    probs = list(getattr(model, "laneLineProbs", []))
+    return (offset is not None and abs(offset) < RETURN_LANDED_OFFSET and len(probs) >= 4 and
+            min(float(probs[1]), float(probs[2])) > RETURN_LANDED_LINE_PROB)
+
   def update_return(self, model, CS) -> None:
     self.return_frames += 1
     if self.rear_car_fast(self.return_dir):
@@ -2091,7 +2120,9 @@ class AutoLaneChange:
     self.centred_frames = self.centred_frames + 1 if centred else 0
     # the driver steers back towards the cancelled side: the driver wins, the return stops pulling
     driver_wins = self.return_dir != LaneChangeDirection.none and self.push_frames[_side(self.return_dir)] == 0
-    if self.centred_frames * DT_MDL >= RETURN_DONE_TIME or self.return_frames * DT_MDL > RETURN_TIME_MAX or driver_wins:
+    # KOVA kova_lccancel2_1228: let go in the lane it was changing to: the same end (reset). KOVA: 넘어간 차로에서 손 놓음 = 같은 끝
+    landed = self.return_landed(model)
+    if self.centred_frames * DT_MDL >= RETURN_DONE_TIME or self.return_frames * DT_MDL > RETURN_TIME_MAX or driver_wins or landed:
       self.reset()
 
   def return_curvature(self, model, v_ego: float, last: float | None = None) -> float | None:
