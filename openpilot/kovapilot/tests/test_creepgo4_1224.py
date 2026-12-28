@@ -99,7 +99,8 @@ def test_a_glide_starts_from_the_last_plan():
 def test_a_glide_does_not_start(case):
   """Each one door shut: under 3 km/h (the rolled creep as before), 20 km/h, past the far door (the MPC stop + 3 m + v^2 / 1.6), at the
   target + 0.3 m, the lead standing 0.4 s or at 0.3 m/s, the model lead 1.6 m off, a button, kovaLeadGo, the restore, not allowed,
-  accelerating, no gap level, a lead not from the radar."""
+  accelerating, no gap level, a lead not from the radar. KOVA kova_stoptakeover2_1228: the restore no longer shuts it (the takeover,
+  below)."""
   v = 10.0 / 3.6
   far = cg.NORMAL[P.standard] + sc.ROLL_NEAR_M + v * v / (2.0 * sc.GLIDE_FAR_DECEL)
   kw = {"under 3 km/h": {"v": 2.9 / 3.6, "d": 6.3}, "20 km/h": {"v": sc.GLIDE_SPEED, "d": 6.3}, "far": {"d": far + 0.05},
@@ -108,6 +109,15 @@ def test_a_glide_does_not_start(case):
         "pedal or off": {"allowed": False}, "accelerating": {"a_prev": 0.2}, "gap level": {"level": None, "normal": 4.5},
         "no radar": {"radar": False}}[case]
   creep = gate(**kw)
+  if case == "restore":
+    # KOVA kova_stoptakeover2_1228 (janpoo 12/28 14:52:30 message 1586985174930034771 '3번은 얘기한데로 해줘' = the parent's 14:48 message
+    # 1586984257572569129 3.): the old expectation 'no glide while the restore holds' becomes the takeover (정2, kova_stopsmooth_1228 j2):
+    # the lead standing 0.5 s, the model on it and the glide asking no more than the last plan (-1.1) - it takes over from the last plan.
+    # Only this case's assertions; its inputs and the other cases as they are. KOVA: 옛 기대 '되돌림 중이면 A 안 켬' → '되돌림 중에도
+    # 앞차 0.5초 서 있음·모델 맞음·A 감속 ≤ 앞 계획이면 이어 받음'(이 칸 단언만, 입력·다른 칸 그대로)
+    assert creep.active and creep.glide and creep.glide_taken and creep.reason == "start gliding" and creep.cap == -1.1
+    assert gate(d=far - 0.05).glide
+    return
   assert not creep.glide
   if case == "under 3 km/h":
     assert creep.active and creep.rolled and creep.reason == "start rolling"  # the rolled creep as before

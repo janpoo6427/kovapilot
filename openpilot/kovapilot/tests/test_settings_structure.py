@@ -57,7 +57,7 @@ KEY_TEXT = {
   "cruise.accelerator_sync_stock_shadow": {"openpilot/kovapilot/config/kova_params.py"},
   # kova_paramstree_1208: the labs switch (its constant LABS_ENABLED_KEY)
   "labs.enabled": {"openpilot/kovapilot/config/kova_params.py"},
-  "labs.small_model_first": {"openpilot/kovapilot/models/small_first.py"},  # KOVA kova_smallfirst_1217: the new key (its constant)
+  # KOVA kova_smallfirst_1217: labs.small_model_first (small_first.py); KOVA kova_smallfirst2_1227: retired (RETIRED_KEYS)
   "power.auto_power_off_minutes": {"openpilot/kovapilot/config/power_off_settings.py"},
   "cruise.openpilot_longitudinal": {"openpilot/kovapilot/gateway/native_longitudinal.py"},
   "software.auto_update": {"openpilot/kovapilot/gateway/auto_update.py"},
@@ -124,7 +124,8 @@ def test_t1_keys_are_unique_and_written_only_where_they_were():
   # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01 'A로하자'): + engagement.hill_rollback_hold (32 + 1). KOVA: 새 키 하나 더함(옛 32 그대로)
   # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): + display.clock_timezone (32 + 2). KOVA: 새 키 하나 더함
   # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): + steering.always_on_min_speed, engagement.auto_cruise_min_speed_lead (32 + 4). KOVA: 새 키 둘 더함
-  assert len(KEYS) == len(set(KEYS)) == 32 + 4
+  # KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39): - labs.small_model_first (retired, 32 + 3). KOVA: 작은 모델 먼저 은퇴로 하나 뺌
+  assert len(KEYS) == len(set(KEYS)) == 32 + 3
   assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
@@ -178,7 +179,6 @@ def _readers():
   from openpilot.kovapilot.vehicle.stock_hda_road import read_stock_hands_off_clear
   from openpilot.kovapilot.lateral.lane_departure_haptic import read_lane_departure_haptic  # kova_ldwvib_1209
   from openpilot.kovapilot.navigation.navcamd import read_mobile_camera  # kova_mobilecam_1215
-  from openpilot.kovapilot.models.small_first import read_small_model_first  # KOVA kova_smallfirst_1217
   from openpilot.kovapilot.lateral.lateral_delay import read_lateral_delay  # KOVA kova_latdelay_1219
   from openpilot.kovapilot.vehicle.steer_torque_limit import read_steer_torque_limit  # KOVA kova_latdelay_1219
   from openpilot.kovapilot.lateral.low_speed_gain import read_low_speed_gain  # KOVA kova_lowsteer_1219
@@ -223,7 +223,7 @@ def _readers():
     "navigation.speed_camera_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_camera_profile"),
     "navigation.speed_bump_profile": lambda p: camera_runtime.read_profile(p, "navigation.speed_bump_profile"),
     "navigation.mobile_camera_slowdown": read_mobile_camera,  # kova_mobilecam_1215
-    "labs.small_model_first": read_small_model_first,  # KOVA kova_smallfirst_1217: the new key
+    # KOVA kova_smallfirst_1217: labs.small_model_first (read_small_model_first); KOVA kova_smallfirst2_1227: retired, nothing reads it
     "steering.lateral_delay": stored(read_lateral_delay),  # KOVA kova_latdelay_1219: the new key
     "steering.torque_limit": stored(read_steer_torque_limit),  # KOVA kova_latdelay_1219: the new key
     "steering.low_speed_gain": stored(read_low_speed_gain),  # KOVA kova_lowsteer_1219: the new key

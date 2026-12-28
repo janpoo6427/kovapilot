@@ -35,6 +35,7 @@ from openpilot.kovapilot.config.longitudinal_personality import (CruiseGapLevels
 from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.settings_not_applied import boot_settings_not_applied  # KOVA kova_kovaweb_1216_fix3b (D9 A)
 from openpilot.kovapilot.engagement.restart_car import restart_car_alerts, restart_car_needed  # KOVA kova_seltosrestart_1225
+from openpilot.kovapilot.engagement.radar_restart import RadarRestart, restart_alerts  # KOVA kova_palimoved_1228
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
                                                              dashcam_mode_after_hold)
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -135,6 +136,9 @@ class SelfdriveDAddon:
   # for a restart (read once in _kova_init; a SelfdriveD made without __init__ has none = "Getting Ready" as it is)
   # KOVA kova_seltosrestart_1225: OBD 쉼을 새로 저장한 시동 = 'Getting Ready' 자리에 "Restart the Car"(시작 때 한 번 읽음)
   restart_car = False
+  # KOVA kova_palimoved_1228 (janpoo 12/28 14:31:34 '3.A', 15:15:10 '차량을 한정짓지마'): this start's radar check newly kept 'moved' (made in
+  # _kova_init; a SelfdriveD made without __init__ has none = the alerts as they are). KOVA: 이 시동 레이더 확인이 '옮겨짐'을 새로 저장했나
+  radar_restart: RadarRestart | None = None
 
   def _kova_init(self) -> None:
     """Right after the stock StateMachine (as these were in SelfdriveD.__init__)."""
@@ -172,6 +176,9 @@ class SelfdriveDAddon:
     self.car_state_v_ego = 0.0
     # KOVA kova_seltosrestart_1225: read once at the start, after CarParams (card put the restart field in or took it out before that)
     self.restart_car = restart_car_needed(self.params)
+    # KOVA kova_palimoved_1228: card's radar check record, read now and once a second until this start's check wrote it (at most 30 s
+    # after panda took the car safety mode), then never again. KOVA: 지금 한 번 + 1초마다, 이 시동 확인이 쓰면(늦어도 차 모드 뒤 30초) 끝
+    self.radar_restart = RadarRestart(self.CP, self.params)
 
   def _kova_small_first_loading(self, loading: bool) -> bool:
     """KOVA kova_smallfirst_1217 (janpoo 12/17 08:08:24 D1, D4): ChestnutLoading as update_events takes it. With the small model first
@@ -400,6 +407,12 @@ class SelfdriveDAddon:
       alerts = without_brake_sounds(alerts, runtime.brake_alert_types if ours else QUIET_BRAKE_ALERT_TYPES)
     if quiet_engage:
       alerts = without_engage_sound(alerts, runtime.engage_alert_types if ours else QUIET_ENGAGE_ALERT_TYPES)
+    # KOVA kova_palimoved_1228 (janpoo 12/28 14:31:34 '3.A', 15:15:10 '차량을 한정짓지마'): the start whose radar check newly kept 'moved'
+    # shows "Unknown Vehicle Variant" (canError) and "Getting Ready" (commaPreparing) as "Restart the Car" (engagement/radar_restart.py)
+    # KOVA kova_palimoved_1228: 레이더 확인이 '옮겨짐'을 새로 저장한 시동만 그 두 글을 "Restart the Car" 로(크기·순위·소리 그대로), 다른 알림 그대로
+    radar_restart = self.radar_restart
+    if radar_restart is not None and radar_restart.update(self.sm):
+      alerts = restart_alerts(alerts)
     # KOVA kova_seltosrestart_1225 (정할 것 9 A·10 A): the start that kept the OBD multiplexing skip shows "Getting Ready" (commaPreparing)
     # as "Restart the Car" - the same small alert, only its text (engagement/restart_car.py); every other alert as it is
     # KOVA kova_seltosrestart_1225: 그 시동만 'Getting Ready' 글을 "Restart the Car" 로(크기·순위·소리 0·종류 그대로), 다른 알림 그대로

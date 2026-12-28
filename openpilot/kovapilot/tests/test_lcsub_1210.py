@@ -139,7 +139,6 @@ def _by_key(catalog):
 # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): undo_road_limit_sync: also undo this change (for the hash). KOVA: 해시 볼 때 되돌림
 def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_teslasettingsimpl_1212: + undo_tesla_text
                 undo_mobile_camera=False,  # KOVA kova_mobilecam_1215: + undo_mobile_camera
-                undo_small_model_first=False,  # KOVA kova_smallfirst_1217: + undo_small_model_first
                 undo_latdelay=False,  # KOVA kova_latdelay_1219: + undo_latdelay
                 undo_teslatick=False,  # KOVA kova_teslatick_1219: + undo_teslatick
                 undo_lcgapab=False,  # KOVA kova_lcgapab_1223: + undo_lcgapab
@@ -173,9 +172,7 @@ def old_catalog(undo_road_limit_sync=False, undo_tesla_text=False,  # KOVA kova_
   if undo_mobile_camera:
     old["settings"] = [setting for setting in old["settings"] if setting["key"] != "navigation.mobile_camera_slowdown"]
     by_key["navigation.road_speed_limit_lower"]["order"], by_key["navigation.speed_bump_profile"]["order"] = 121, 122
-  # KOVA kova_smallfirst_1217: also undo the new small model first switch (for the hash). KOVA: 작은 모델 먼저 새 칸도 되돌림
-  if undo_small_model_first:
-    old["settings"] = [setting for setting in old["settings"] if setting["key"] != "labs.small_model_first"]
+  # KOVA kova_smallfirst3_1227: the small model first switch's undo gone - retired (not in the catalog), nothing to undo.
   # KOVA kova_latdelay_1219: also undo the new steering delay setting and its condition (for the hash). KOVA: 조향 늦음 새 칸·조건도 되돌림
   if undo_latdelay:
     old["settings"] = [setting for setting in old["settings"] if setting["key"] not in LATDELAY_KEYS]
@@ -269,11 +266,11 @@ def test_0_the_old_catalog_is_4b091e360():
   # KOVA kova_teslanavlimitimpl_1211 (janpoo 10:35:47 '1. A'): the same 4b091e360 hash with the road limit sync change undone too. KOVA: 같은 해시
   # KOVA kova_teslasettingsimpl_1212: and the Tesla description lines undone. KOVA: 테슬라 설명 줄도 되돌려 같은 해시
   # KOVA kova_mobilecam_1215: and the mobile camera slowdown undone. KOVA: 이동식 카메라 감속도 되돌려 같은 해시
-  # KOVA kova_smallfirst_1217: and the small model first switch undone. KOVA: 작은 모델 먼저도 되돌려 같은 해시
+  # KOVA kova_smallfirst_1217: and the small model first switch undone; KOVA kova_smallfirst3_1227: retired, no undo. KOVA: 은퇴로 되돌릴 것 없음
   # KOVA kova_latdelay_1219: and the steering delay undone. KOVA: 조향 늦음도 되돌려 같은 해시
   # KOVA kova_teslatick_1219: and the Tesla sentence of the accelerator sync undone. KOVA: 악셀 동기화 테슬라 문장도 되돌려 같은 해시
   assert _sha(old_catalog(undo_road_limit_sync=True, undo_tesla_text=True, undo_mobile_camera=True,
-                          undo_small_model_first=True, undo_latdelay=True, undo_teslatick=True,
+                          undo_latdelay=True, undo_teslatick=True,
                           undo_lcgapab=True,  # KOVA kova_lcgapab_1223: + 차선 변경 속도 한 문장 되돌려 같은 해시
                           undo_autocruise_noset=True,  # KOVA kova_seltosobd_1224: + 자동 크루즈 한 문장 되돌려 같은 해시
                           undo_clocktz=True)) == OLD_CATALOG_SHA256  # KOVA kova_clocktzpush_1225: + 시계 한 문장 되돌려 같은 해시
@@ -512,8 +509,8 @@ def test_5_kovalink_draws_it_under_the_lane_change():
   assert new["steering"] == head + [(HOLD, 1), (BLINKER, 0)] + tail
   assert old["steering"] == head + [(BLINKER, 0), (HOLD, 1)] + tail
   # KOVA kova_smallfirst_1217: + the small model first switch last in the labs group, drawn under the labs switch (1)
+  # KOVA kova_smallfirst2_1227: - the small model first switch (retired, no setting)
   assert new["labs"] == old["labs"] == [(LABS, 0), ("cruise.accelerator_sync_stock_shadow", 1), (TAP, 1),
-                                       ("labs.small_model_first", 1),
                                        ("steering.low_speed_curvature", 1)]  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
   assert set(new) == set(old) and all(new[group] == old[group] for group in new if group != "steering")
   # without the speed matching (no openpilot longitudinal) the hold comes right under the lane change

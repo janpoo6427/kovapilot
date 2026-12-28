@@ -320,10 +320,10 @@ def test_2_the_childs_failure_lines_through_its_own_steps(catch, monkeypatch):
 # ---- 3 modeld's loading block with the default line writer: loaded, pre-runs, hand-over -----------------------------------------
 def _loading(monkeypatch, model_state):
   """modeld.main()'s loading part as it is in modeld.py (the old test's fakes for modeld's own steps, its cloudlog the real one), the
-  switch on, an eGPU; small_first's line writer as it is. model_state None: the old test's stand-in (built here, no child)."""
+  small model first always on (no switch, kova_smallfirst3_1227), an eGPU; small_first's line writer as it is. model_state None: the
+  old test's stand-in (built here, no child)."""
   from openpilot.kovapilot.tests import test_small_model_first_1217 as tsm
   rec = tsm.Rec()
-  monkeypatch.setattr(sf, "small_model_first_running", lambda params: True)
   ns = {"time": time, "threading": threading, "cloudlog": cloudlog, "CHESTNUT": True, "params": tsm.FakeParams(rec),
         "kova_models": tsm.FakeModels(rec), "kova_small_first": sf, "LONG_SMOOTH_SECONDS": 0.3, "BIG_MODEL_TIMEOUT": 60,
         "ModelState": tsm.Loads(rec) if model_state is None else model_state, "cam_w": 1928, "cam_h": 1208,

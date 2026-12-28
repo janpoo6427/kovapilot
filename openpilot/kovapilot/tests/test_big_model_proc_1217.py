@@ -354,7 +354,7 @@ def test_on_the_child_loads_pre_runs_hands_over_and_ends_on_a_fallback(pidfile, 
   monkeypatch.setattr(sf, "PRE_RUN_AT_HANDOVER", False)  # kova_prerunrt_1218: the after-load way (at the hand-over: test_prerun_handover_1218)
   monkeypatch.setattr(sf, "PRE_RUN_MAX_S", 2.0)  # the worker: a round trip to a fresh child, not a comma frame
   monkeypatch.setattr(tsm, "Loads", lambda rec, big_fails=False: fakes.FakeBig)
-  out, rec, _, got = tsm.run_loading(monkeypatch, switch=True)
+  out, rec, _, got = tsm.run_loading(monkeypatch)  # KOVA kova_smallfirst3_1227: always on (was switch=True)
   first = out["small_first"]
   first.watcher.join(60)
   assert first.result is not None and first.result[2] is None, first.result

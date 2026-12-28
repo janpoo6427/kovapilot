@@ -485,6 +485,11 @@ def _run_modeld(monkeypatch, tmp_path, *, chestnut, big_loads=True, big_fails_ru
         records.append(deepcopy(self.values[PARAM]))
 
   params = Recorder()
+  # KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39): the small model first is always on now (no setting) - this modeld.main harness
+  # (also test_model_swap's) tests the stock big model load, so the small model first is off for the test only (the way
+  # test_small_model_first_1217.run_loading had before kova_smallfirst3_1227). KOVA: 시험에서만 작은 모델 먼저 끔 — 이 틀이 보는 순정 불러오기 그대로.
+  from openpilot.kovapilot.models import small_first as kova_small_first
+  monkeypatch.setattr(kova_small_first, "small_model_first_running", lambda params: False)
 
   class RecordingParams:
     def __init__(self, *a, **k):
