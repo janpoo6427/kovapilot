@@ -130,6 +130,9 @@ procs = [
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("navcamd", "openpilot.kovapilot.navigation.navcamd", only_onroad),
+  # KOVA: bird's-eye view feed for KovaLink, the ID.4 BEV app and the Navdy HUD, UDP 5770 at the modelV2 rate, and the CAN setup
+  # for it, UDP 5774 (hud/can_learn.py), any car; /data/bev_udp.json "enabled" turns it off
+  PythonProcess("bev_udp", "openpilot.kovapilot.hud.bev_udp", only_onroad, enabled=COMMA_HARDWARE),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),

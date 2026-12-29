@@ -58,6 +58,7 @@ PROCS = {
   "openpilot.system.sensord.sensord": 13.0,
   "openpilot.selfdrive.controls.radard": 2.0,
   "openpilot.kovapilot.navigation.navcamd": 3.0,
+  "openpilot.kovapilot.hud.bev_udp": 13.0,  # KOVA: bird's-eye view feed; 10% in recorded VW drives, before the CAN setup (hud/can_learn.py) was added
   "openpilot.selfdrive.modeld.modeld": 22.0,
   "openpilot.selfdrive.modeld.dmonitoringmodeld": 18.0,
   "openpilot.system.hardware.hardwared": 4.0,
