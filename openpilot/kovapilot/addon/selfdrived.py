@@ -4,6 +4,7 @@ The stock selfdrived keeps `class SelfdriveD(SelfdriveDAddon)` and the calling l
 StateMachine (_kova_init), the dashcam hold before the dashcam return, our driver monitoring switch (_kova_dm_disabled), the
 belt and door inputs of the car events, our lane change events (_kova_lane_change), the steering yield and panda checks
 (_kova_panda_events), the cached readers (not_running, radar_fault), the angle hold saturation (_kova_steer_saturated), the
+IONIQ 9 stock camera collision warning as comma's fcw (_kova_stock_fca), the
 lead go alert (_kova_lead_go), our gap levels (update_personality), the carState time and panda steps in data_sample, the
 quiet alerts, our selfdriveState fields and the automatic engagement around the state machine in step. Same code and order
 as when it was inside selfdrived.py; a SelfdriveD made without __init__ (the tests) finds the class defaults below.
@@ -29,6 +30,7 @@ from openpilot.kovapilot.bridges.lead_go_alert import LeadDepartedAlert  # KOVA 
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.longitudinal.launch_profile import LeadGoState, lead_go_event  # KOVA kova_leadgo_1207: 앞차 떠남 알림
 from openpilot.kovapilot.models.small_first import small_model_first_running  # KOVA kova_smallfirst_1217
+from openpilot.kovapilot.vehicle.stock_fca_beep import stock_fca_fcw  # KOVA kova_fcabeep_1230: IONIQ 9 stock camera collision warning
 from openpilot.kovapilot.models.big_model_park_hold import BigModelParkHold, drop_event, panda_ignition_off, parked_still  # KOVA kova_offalert_1222
 from openpilot.kovapilot.bridges.steer_yield import steer_yield_alert, steer_yield_frames  # KOVA kova_teslasoftovimpl_1211
 from openpilot.kovapilot.config.longitudinal_personality import (CruiseGapLevels, clamp_personality, get_longitudinal_personality,
@@ -284,6 +286,14 @@ class SelfdriveDAddon:
     held_at_limit = (controlstate.lateralControlState.which() == 'angleState' and
                      angle_held_at_limit(self.angle_hold_limit, lac.steeringAngleDesiredDeg))
     return steer_saturated_alert(lac.saturated, undershooting, turning, held_at_limit)
+
+  def _kova_stock_fca(self, CS) -> None:
+    # KOVA kova_fcabeep_1230 (janpoo 12/30 18:08:22 · 21:24:43 'A'): right after the planner / model FCW - on the IONIQ 9 only the car's front
+    # camera collision warning (carState.stockFcw with valid CAN, kovapilot/vehicle/stock_fca_beep.py) adds that same fcw ('BRAKE!', VisualAlert.fcw,
+    # warningSoft); one fcw a step, so with comma's own FCW in the same step it is one alert and one sound. Every other car: nothing.
+    # KOVA: 아이오닉 9 만 — 차 앞 카메라 충돌 경고 때 콤마 fcw 하나(콤마 자기 FCW 와 같은 걸음이면 하나), 다른 차 0.
+    if stock_fca_fcw(self.CP, CS) and EventName.fcw not in self.events.names:
+      self.events.add(EventName.fcw)
 
   def _kova_lead_go(self) -> None:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the planner's state for a lead that left while the model said
