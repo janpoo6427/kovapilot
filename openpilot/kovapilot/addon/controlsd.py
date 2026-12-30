@@ -21,6 +21,7 @@ from openpilot.kovapilot.hud.navigation import navigation_active
 from openpilot.kovapilot.hud.lane_change_display import lane_change_display
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
 from openpilot.kovapilot.hud.vw_meb_cluster import apply_cluster_fields, vw_meb_cluster_enabled
+from openpilot.kovapilot.hud.scc_lead import apply_scc_lead_fields, scc_lead_enabled  # KOVA kova_sorfixa_1230
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
 from openpilot.kovapilot.lateral.lane_departure_haptic import LaneDepartureHaptic
 from openpilot.kovapilot.longitudinal.standstill_hold import (HillRollbackSetting, StandstillHold, cut_in_speed, hold_available,
@@ -51,6 +52,9 @@ class ControlsAddon:
     self.kova_official_plan = official_plan(self.CP)  # KOVA kova_id4official_1222: comma 1.0 longitudinal on a VW MEB
     # KOVA VW MEB cluster (carrotpilot port): the speed sign, navigation events and lead distance on the ID.4 cluster
     self.vw_meb_cluster = vw_meb_cluster_enabled(self.CP)
+    # KOVA kova_sorfixa_1230 (janpoo 12/30 17:26:47 '가. A'): the real lead for the SCC11 of a moved-radar Hyundai/Kia CAN car with
+    # openpilot longitudinal (kovapilot/hud/scc_lead.py). KOVA: 레이더 옮긴 차 SCC11 앞차 값
+    self.scc_lead = scc_lead_enabled(self.CP)
     # KOVA kova_hillhold_fix_1201: comma holds the standing car on a slope (kovapilot/longitudinal/standstill_hold.py)
     self.standstill_hold = StandstillHold() if hold_available(self.CP) else None
     # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): its setting 'Hill rollback brake (cruise off)', read every second.
@@ -154,6 +158,9 @@ class ControlsAddon:
       apply_cluster_fields(hudControl, self.sm['longitudinalPlan'], self.sm['radarState'], self.sm['kovaNavigation'],
                            self.sm.logMonoTime['kovaNavigation'], self.sm.logMonoTime['carState'], model,
                            self.sm['kovaLongitudinalPlan'])
+    # KOVA kova_sorfixa_1230: leadDistance (as above) and leadRelSpeed from radarState leadOne, opendbc puts them in SCC11
+    if getattr(self, "scc_lead", False):
+      apply_scc_lead_fields(hudControl, self.sm['radarState'])
 
   def _kova_angle_command(self, CS, CC) -> float:
     # KOVA kova_takectlfix_1201: the Hyundai angle carcontroller smooths the request at low speed before its limits, so
