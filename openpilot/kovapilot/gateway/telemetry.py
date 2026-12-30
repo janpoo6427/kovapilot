@@ -274,6 +274,9 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
   return scene
 
 
+FRONT_GREEN_LATE_FRESH_NS = 1_000_000_000  # KOVA kova_greenlag_1230: kovaLongitudinalPlan (20 Hz) this fresh for front_green_late
+
+
 def _fresh(sm, now_ns, service, window_ns) -> bool:
   try:
     return bool(sm.valid[service] and sm.alive[service] and 0 <= now_ns - sm.logMonoTime[service] <= window_ns)
@@ -352,6 +355,18 @@ class CerealTelemetry:
 
   def applied_auto_engage(self) -> dict | None:
     return applied_auto_engage(self._running_pid("selfdrived"), time.monotonic_ns())
+
+  def front_green_late(self) -> bool | None:
+    """KOVA kova_greenlag_1230: kovaLongitudinalPlan.kovaFrontGreenLate of the last message if it is under FRONT_GREEN_LATE_FRESH_NS old -
+    the front green start held off as its detector is behind (front_green.FrontGreenLate); None: none that fresh. KOVA: 감지 늦음(1초 안 것만)."""
+    self.sm.update(0)
+    try:
+      service = "kovaLongitudinalPlan"
+      if not self.sm.seen[service] or not 0 <= time.monotonic_ns() - self.sm.logMonoTime[service] <= FRONT_GREEN_LATE_FRESH_NS:
+        return None
+      return bool(self.sm[service].kovaFrontGreenLate)
+    except Exception:
+      return None
 
   def _running_pid(self, name: str) -> int | None:
     self.sm.update(0)

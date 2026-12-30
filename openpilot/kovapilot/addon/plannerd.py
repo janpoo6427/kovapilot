@@ -254,6 +254,8 @@ def _plannerd_addon(CP, params, sm):
       launch_runtime.model_switched_ns = small_model.switched_ns  # KOVA kova_id4newmodel_1228: 모델이 바뀐 직후엔 출발 안 함
     if front_green_input is not None:  # KOVA kova_tlgreen_1230: 감지 최신 메시지(설정 끔이면 None)
       launch_runtime.front_green = front_green_input.poll(now_ns)
+      # KOVA kova_greenlag_1230: 감지 늦음(0.5초 넘게 밀림 → 맨 앞 초록 출발만 끔)·찍힌 때 시계 차이
+      launch_runtime.front_green_late, launch_runtime.front_green_boot_ns = front_green_input.late, front_green_input.boot_ns
     small_drives = small_drives and small_raise  # KOVA kova_hknewmodel_1229: the planner's value on a VW MEB only. KOVA: MEB 만 그대로
     yield dict(camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,  # noqa: C408  (the planner's keyword call as it was)
                curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,

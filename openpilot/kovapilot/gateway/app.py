@@ -39,7 +39,7 @@ from openpilot.kovapilot.gateway.lan import LAN_ACCESS_KEY, LAN_SOCKETS_KEY, LOO
 from openpilot.kovapilot.gateway.native_longitudinal import KEY as NATIVE_LONGITUDINAL_KEY, NativeLongitudinal
 from openpilot.kovapilot.gateway.owner_pairing import OwnerPairing, PairingBlocked, PairingBusy, PairingCodeInvalid, PairingExpired
 from openpilot.kovapilot.gateway.pairing_stop import PairingStop
-from openpilot.kovapilot.gateway.runtime_states import add_runtime_states
+from openpilot.kovapilot.gateway.runtime_states import add_runtime_states, front_green_late_row  # KOVA kova_greenlag_1230: 감지 늦음 줄
 from openpilot.kovapilot.gateway.setting_dependencies import add_judgement, evaluate_dependencies
 from openpilot.kovapilot.gateway.tailscale import TAILSCALE_KEY
 
@@ -181,14 +181,21 @@ class DocumentInputs:
     self.native = native.setting() if native is not None else None
     auto_update = app.get(AUTO_UPDATE_KEY)
     self.auto_update = auto_update.setting(False) if auto_update is not None else None
-    self.fingerprint = json.dumps({
+    # KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A'): the front green start held off for its detector behind (CerealTelemetry
+    # .front_green_late; a telemetry source without it, as in the tests: None, the document as before). KOVA: 감지 늦음(없으면 None)
+    front_green_late = getattr(app.get(TELEMETRY_KEY), "front_green_late", None)
+    self.front_green_late = front_green_late() if callable(front_green_late) else None
+    fingerprint = {
       "device": self.device, "allowed": sorted(self.allowed) if self.allowed is not None else None,
       "session": repr(self.session), "sessionCache": app.get(SESSION_CAR_PARAMS_KEY) is not None,
       "conditions": self.conditions, "judging": app.get(DEPENDENCY_CONDITIONS_KEY) is not None,
       "cruise": [applied_cruise is not None, self.cruise], "curves": self.curves,
       "curveProviders": [provider_key in app for provider_key in CURVE_PROVIDER_KEYS.values()],
       "native": self.native, "autoUpdate": self.auto_update,
-    }, sort_keys=True, default=repr)
+    }
+    if self.front_green_late is not None:
+      fingerprint["frontGreenLate"] = self.front_green_late
+    self.fingerprint = json.dumps(fingerprint, sort_keys=True, default=repr)
 
 
 def _with_device_state(request: web.Request, document: dict[str, Any], device_state: dict[str, bool] | None = None,
@@ -268,6 +275,8 @@ def _with_device_state(request: web.Request, document: dict[str, Any], device_st
   add_judgement(document["settings"], conditions, document.get("conditions"))
   # one row a setting for KovaLink's '작동 중 · 꺼짐 · 대기 · 미지원' from what is above (runtime_states.py, nothing read for it)
   add_runtime_states(document["settings"])
+  if inputs.front_green_late:  # KOVA kova_greenlag_1230: 맨 앞 초록불 출발 줄 '초록불 감지 늦음 · 일시중지'
+    front_green_late_row(document["settings"])
   # KOVA kova_kovaweb_1216 [전달 ②]: KovaLink reads only - every setting is read-only here (an older app draws no editor)
   for setting in document["settings"]:
     setting["access"] = "readOnly"

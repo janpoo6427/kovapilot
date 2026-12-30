@@ -70,6 +70,11 @@ class LaunchRuntime:
     # every frame; None: as before. KOVA: 맨 앞 초록불 출발 — plannerd 가 대상 차에서만 채움(None = 지금 그대로)
     self.front_green_path: FrontGreenPath | None = None
     self.front_green = None
+    # KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A', plan ① 21:11:19): plannerd sets these with front_green - the detector 0.5 s
+    # behind (front_green.FrontGreenLate: the front green start off) and CLOCK_BOOTTIME - monotonic (front_green.boot_offset_ns, the
+    # frames' clock). KOVA: 감지 늦음(맨 앞 초록 출발만 끔) · 찍힌 때 시계 차이
+    self.front_green_late = False
+    self.front_green_boot_ns = 0
 
   @property
   def lead_go_state(self) -> int:
@@ -171,9 +176,13 @@ class LaunchRuntime:
         # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09 'master-jh 에 반영해줘'): the detector's green start with
         # the model path (front_green.FrontGreenPath = the frozen mc4 mc_one), first in line (meb_lead_go.first_in_line) and not just
         # after the model switched (NEW_MODEL_NS). KOVA: 감지 '초록 출발' + 모델 길(얼린 mc4) + 맨 앞 + 모델 바뀐 뒤 2초 아님
-        go, go_on_s = green_message(getattr(self, "front_green", None), now_ns)
+        # KOVA kova_greenlag_1230: the green by its frame too (taken 0.2 s ago at most, in the frames' clock) and not while the detector
+        # is 0.5 s behind (front_green.FrontGreenLate) - only this start; following a departing lead and the rest as before.
+        # KOVA: 찍힌 때로도 0.2초 안 · 감지 0.5초 넘게 늦으면 맨 앞 초록 출발만 끔(앞차 따라 출발 등 그대로)
+        go, go_on_s = green_message(getattr(self, "front_green", None), now_ns, getattr(self, "front_green_boot_ns", 0))
         path = self.front_green_path.update(sm.logMonoTime["modelV2"] * 1e-9, model_end_distance(sm), standing, go, go_on_s)
-        lead_go = lead_go._replace(front_green=bool(allowed and path and not self._new_model(now_ns) and first_in_line(sm, now_ns)))
+        late = bool(getattr(self, "front_green_late", False))
+        lead_go = lead_go._replace(front_green=bool(allowed and path and not late and not self._new_model(now_ns) and first_in_line(sm, now_ns)))
     # KOVA kova_stopgo2_1223 ②: with the go cap also the standstill hold's pitch (CarControl.orientationNED) and rolling back.
     # KOVA: 출발 묶음이 켜진 차만 밀림 방지와 같은 경사·뒤로 굴러감을 넘김(그 밖은 지금 그대로).
     go_cap = {}

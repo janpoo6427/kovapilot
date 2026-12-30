@@ -75,3 +75,20 @@ def add_runtime_states(settings: list[dict[str, Any]]) -> None:
     ko, en = (setting.get("statusTitle") or {}).get("ko"), (setting.get("statusTitle") or {}).get("en")
     title = {"ko": ko, "en": en} if ko else dict(setting.get("title") or {"ko": setting["key"], "en": setting["key"]})
     setting["runtimeStates"] = [{"title": title, "state": row_state(setting)}]
+
+
+# KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A', plan ① 21:11:19 '0.5초 넘게 밀리면 초록 출발만 끄고 화면 kova 줄에 작게 알립니다'):
+# while the front green light start is held off as its detector is behind (kovaLongitudinalPlan.kovaFrontGreenLate), its row is this
+# one, 'paused' (KovaLink 52a310a1: the settings panel '초록불 감지 늦음 · 일시중지', the road view '선택값: … · 일시중지'); no sound.
+# KOVA: 감지 늦음 동안 맨 앞 초록불 출발 줄 = '초록불 감지 늦음 · 일시중지'(작동 중이던 줄만, 소리 0).
+FRONT_GREEN_LATE_TITLE = {"ko": "초록불 감지 늦음", "en": "Green light detection late"}
+FRONT_GREEN_LATE_STATE = "paused"
+
+
+def front_green_late_row(settings: list[dict[str, Any]]) -> None:
+  """After add_runtime_states: the front green light start's row, when it is active, becomes the 'late' one."""
+  from openpilot.kovapilot.longitudinal.front_green import FRONT_GREEN_KEY
+  for setting in settings:
+    rows = setting.get("runtimeStates") or []
+    if setting.get("key") == FRONT_GREEN_KEY and rows and all(row.get("state") == "active" for row in rows):
+      setting["runtimeStates"] = [{"title": dict(FRONT_GREEN_LATE_TITLE), "state": FRONT_GREEN_LATE_STATE}]

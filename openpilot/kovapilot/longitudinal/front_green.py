@@ -8,7 +8,17 @@ start - which cars, the setting, the frontgreend process switch, and the launch'
 launch_runtime gives the launch (launch_profile.LaunchProfile._lead_go_inputs) front_green = that and first in line (meb_lead_go.first_in_line)
 and not just after the model switched (NEW_MODEL_NS); the launch starts the car on it where it starts following a departing lead.
 KOVA: 맨 앞 초록불 출발 — 대상 차(아이오닉 9 · 현대·기아 CAN-FD 출발 묶음), 설정(기본 켬), frontgreend 를 띄우는 문, plannerd 의 길+색(얼린 mc4 mc_one 꼴).
+
+KOVA kova_greenlag_1230 (janpoo 12/30 21:06:18 '제기된 문제들을 모두 해결할 수 있는 방안이면 좋겠어', plan ① 21:11:19, 21:24:43 'A'):
+- the green is fresh by when its frame was taken: green_message also wants the frame (frameTimestampSof, CLOCK_BOOTTIME like the camera's
+  timestampSof) under FRESH_NS old - now taken in that clock (plannerd's monotonic now + boot_offset_ns()); 0, a later frame or an
+  older one: no green. The go's on time goes to FrontGreenPath in plannerd's monotonic clock (minus that offset), as the model frames.
+- FrontGreenLate: a frame LATE_ON_NS or more behind (or one from another clock) turns the front green start off (only it - following a
+  departing lead and every other launch as before) and shows '초록불 감지 늦음' on its KovaLink status row (kovaLongitudinalPlan
+  .kovaFrontGreenLate, gateway/runtime_states.py); back on once every frame is under LATE_OK_NS for LATE_CLEAR_NS.
+KOVA: 초록 새로움 = 찍힌 때(같은 시계) 0.2초 안 · 0.5초 넘게 밀리면 맨 앞 초록 출발만 끄고 KovaLink 상태 줄 '초록불 감지 늦음' · 0.2초 밑 5초면 다시 켬.
 """
+import time
 from collections import deque
 from math import isfinite
 
@@ -23,6 +33,23 @@ PATH_M = 25.0                             # mc4.py mc_one(): x10 > 25.0
 PATH_S = 0.5                              # for 0.5 s
 PATH_EARLY_S = 0.5                        # counted from 0.5 s before the green start came on
 SETTING_READ_NS = 1_000_000_000           # the setting read every second
+# KOVA kova_greenlag_1230 (plan ① 21:11:19, 21:24:43 'A'): the frame age rule - one place. KOVA: 밀림 규칙 숫자 한 곳
+#   a frame is fresh (decoded by frontgreend, a green for the start) under FRESH_NS (0.2 s) after it was taken;
+LATE_ON_NS = 500_000_000                  # a frame more behind than this: the front green start off and '초록불 감지 늦음'
+LATE_OK_NS = FRESH_NS                     # back on once every frame is under this (0.2 s) ...
+LATE_CLEAR_NS = 5_000_000_000             # ... for this long (5 s)
+
+
+def frame_clock_ns() -> int:
+  """KOVA kova_greenlag_1230: now in the clock of the camera's timestampSof (camerad compares it with nanos_since_boot(), CLOCK_BOOTTIME:
+  system/camerad/cameras/spectra.cc processFrame; loggerd copies it to idx.timestampSof, encoder.cc). KOVA: 찍힌 때와 같은 시계(BOOTTIME)."""
+  return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+def boot_offset_ns() -> int:
+  """KOVA kova_greenlag_1230: CLOCK_BOOTTIME - CLOCK_MONOTONIC now (the time the device slept; 0 when it never did - 12/30 on the car the
+  frames' age by logMonoTime was 0.03~0.1 s, so 0 there). Python messages' logMonoTime are monotonic (messaging.new_message)."""
+  return time.clock_gettime_ns(time.CLOCK_BOOTTIME) - time.monotonic_ns()
 
 
 def front_green_car(CP) -> bool:
@@ -98,34 +125,97 @@ class FrontGreenPath:
     return start is not None and self.frames[-1][1] and t_s - start >= PATH_S - 1e-6
 
 
+class FrontGreenLate:
+  """KOVA kova_greenlag_1230: the detector behind - update(age_ns, now_ns) for each new message (age: frame_age_ns, None for a message
+  without a frame time): on at an age over LATE_ON_NS or below 0 (the frame from another clock); off once every age was under LATE_OK_NS
+  for LATE_CLEAR_NS (now_ns: plannerd's monotonic clock). count: how many times it came on (this drive). KOVA: 밀림 > 0.5초 켬, 0.2초 밑 5초 끔."""
+  def __init__(self):
+    self.on = False
+    self.ok_since: int | None = None
+    self.count = 0
+
+  def reset(self) -> None:
+    self.on, self.ok_since = False, None
+
+  def update(self, age_ns: int | None, now_ns: int) -> bool:
+    if age_ns is not None and (age_ns > LATE_ON_NS or age_ns < 0):
+      if not self.on:
+        self.count += 1
+      self.on, self.ok_since = True, None
+    elif age_ns is not None and age_ns < LATE_OK_NS:
+      if self.ok_since is None:
+        self.ok_since = now_ns
+      if self.on and now_ns - self.ok_since >= LATE_CLEAR_NS:
+        self.on = False
+    else:
+      self.ok_since = None
+    return self.on
+
+
+def frame_age_ns(msg, now_ns: int, boot_ns: int) -> int | None:
+  """KOVA kova_greenlag_1230: how long ago the frame of a detector message was taken (frameTimestampSof, CLOCK_BOOTTIME) at plannerd's
+  now_ns (monotonic) + boot_ns (boot_offset_ns); None when it has no frame time (0)."""
+  try:
+    sof = int(msg.frameTimestampSof)
+  except Exception:
+    return None
+  return now_ns + boot_ns - sof if sof > 0 else None
+
+
 class FrontGreenInput:
   """plannerd: the detector's latest message (conflated socket outside the SubMaster - its checks stay as they are) while the setting is
-  on. poll(now_ns) -> (KovaFrontGreen, logMonoTime) or None (setting off, nothing yet, or a broken message)."""
-  def __init__(self, params, CP, sock=None):
+  on. poll(now_ns) -> (KovaFrontGreen, logMonoTime) or None (setting off, nothing yet, or a broken message).
+  KOVA kova_greenlag_1230: + late (FrontGreenLate of each new message's frame age) and boot_ns (boot_offset_ns at that poll)."""
+  def __init__(self, params, CP, sock=None, boot=boot_offset_ns):
     import openpilot.cereal.messaging as messaging
     self.setting = FrontGreenSetting(params, CP)
     self.sock = sock if sock is not None else messaging.sub_sock(FRONT_GREEN_SERVICE, conflate=True)
     self.last = None
+    self.boot = boot
+    self.boot_ns = 0
+    self.lag = FrontGreenLate()
+
+  @property
+  def late(self) -> bool:
+    return self.lag.on
 
   def poll(self, now_ns: int):
     import openpilot.cereal.messaging as messaging
+    new = False
     try:
       msg = messaging.recv_one_or_none(self.sock)
       if msg is not None:
         self.last = (msg.kovaFrontGreen, msg.logMonoTime)
+        new = True
     except Exception:
       self.last = None
-    return self.last if self.setting.update(now_ns) else None
+    if not self.setting.update(now_ns):
+      self.lag.reset()
+      return None
+    try:
+      self.boot_ns = int(self.boot())
+    except Exception:
+      self.boot_ns = 0
+    if new:
+      self.lag.update(frame_age_ns(self.last[0], now_ns, self.boot_ns), now_ns)
+    return self.last
 
 
-def green_message(front_green, now_ns: int):
-  """(go on, its on time s) of a fresh detector message; (False, None) when none, older than FRESH_NS or not decoded."""
+def green_message(front_green, now_ns: int, boot_ns: int = 0):
+  """(go on, its on time s) of a fresh detector message; (False, None) when none, older than FRESH_NS or not decoded.
+  KOVA kova_greenlag_1230: fresh also by its frame - taken (frameTimestampSof) under FRESH_NS before now_ns + boot_ns (that clock),
+  the go's on time not after it; the on time comes back in now_ns's clock (minus boot_ns), as FrontGreenPath compares it with the model
+  frames' logMonoTime. KOVA: 찍힌 지 0.2초가 안 된 초록만 · 켜진 때는 plannerd 시계로."""
   if front_green is None:
     return False, None
   msg, mono = front_green
   try:
     if not 0 <= now_ns - mono <= FRESH_NS or not msg.go:
       return False, None
-    return True, msg.goOnNanos * 1e-9 if msg.goOnNanos else None
+    go_on = int(msg.goOnNanos)
+    sof = getattr(msg, "frameTimestampSof", None)   # a KovaFrontGreen always has it (0 when unset); a stand-in without it: as before
+    if sof is not None and (int(sof) <= 0 or not 0 <= now_ns + boot_ns - int(sof) < FRESH_NS or go_on > int(sof)):
+      return False, None
+    return True, (go_on - boot_ns) * 1e-9 if go_on else None
   except Exception:
     return False, None

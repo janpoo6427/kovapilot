@@ -69,6 +69,10 @@ struct KovaLongitudinalPlan @0xf35cc4560bbf6ec2 {
   # ratio, as the set speed on the screen); a curve or navigation turn the wheel speed as before. KOVA: 카메라·구간·방지턱은 계기판 숫자.
   kovaLimitTargetKph @2 :UInt8;
   kovaLimitReason @3 :UInt8;
+  # KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A', plan ① 21:11:19): the front green light start held off as its detector is behind
+  # (a frame 0.5 s or more after it was taken, until every frame is under 0.2 s for 5 s: kovapilot/longitudinal/front_green.py
+  # FrontGreenLate); KovaLink's status row of the setting shows '초록불 감지 늦음' (gateway/runtime_states.py). KOVA: 감지 늦음 → 맨 앞 초록 출발 꺼짐.
+  kovaFrontGreenLate @4 :Bool;
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our driver monitoring off reason (was DriverMonitoringState @18 and its enum), sent by dmonitoringd just before

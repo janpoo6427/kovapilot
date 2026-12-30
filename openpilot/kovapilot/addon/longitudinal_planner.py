@@ -118,6 +118,7 @@ class PlannerAddon:
     plan.kovaLeadGo = int(self.kova_lead_go)  # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): 앞차 떠남 칸
     # KOVA kova_limithudimpl_1211: 제한 동안 콤마 화면 목표·까닭(현대·기아 도로 제한의 kovaRoadLimitSync 는 처음 낼 때부터 받음)
     plan.kovaLimitTargetKph, plan.kovaLimitReason = self.kova_limit_display.publish()
+    plan.kovaFrontGreenLate = bool(self.kova_front_green_late)  # KOVA kova_greenlag_1230: 맨 앞 초록 출발이 감지 늦음으로 꺼짐
     return msg
 
   def _kova_init(self, CP, dt):
@@ -146,6 +147,9 @@ class PlannerAddon:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): longitudinalPlan.kovaLeadGo of the last update
     # KOVA: 앞차 떠남 칸(0 없음·1 앞차 출발 알림만·2 앞차 따라 출발 중)
     self.kova_lead_go = 0
+    # KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A'): kovaLongitudinalPlan.kovaFrontGreenLate - the front green start held off as its
+    # detector is 0.5 s behind (launch.front_green_late, front_green.FrontGreenLate). KOVA: 감지 늦음으로 맨 앞 초록 출발 꺼짐
+    self.kova_front_green_late = False
     # KOVA kova_jamfix_1223 ② (janpoo 12/23 20:17:07 '2.A', 20:38:21): creeping closer to a stopped lead (Hyundai / Kia CAN-FD with a
     # radar only, stand_creep.py) and the model candidate it left out this frame (None: not creeping). KOVA: 다가감·빼 모델 후보
     self.kova_stand_creep = StandCreep(CP, dt)
@@ -221,6 +225,7 @@ class PlannerAddon:
     launch_runs = (launch is not None and self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and not self.CP.dashcamOnly
                    and not self.CP.notCar)
     leaving_turn = launch_runs and launch.leaving_turn_now(sm, now_ns=now_ns, reset_state=reset_state)
+    self.kova_front_green_late = bool(getattr(launch, "front_green_late", False))  # KOVA kova_greenlag_1230: 이 장 감지 늦음
 
     # KOVA kova_launchaccel_1205 (janpoo 12/05 16:14): the weights of LongitudinalMpc.set_weights, with the acceleration change
     # factor of the driving personality table (personality_weights.MPC_JERK_FACTOR, unknown: standard) in place of
