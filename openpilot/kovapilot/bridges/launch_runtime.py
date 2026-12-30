@@ -10,6 +10,7 @@ from openpilot.kovapilot.longitudinal.front_green import FrontGreenPath, green_m
 from openpilot.kovapilot.longitudinal.standstill_hold import pitch_deg  # KOVA kova_stopgo2_1223 ②: the hold's pitch
 from openpilot.kovapilot.longitudinal.stop_go import stop_go_available  # KOVA kova_stopgo2_1223 ②: Hyundai/Kia CAN-FD only
 from openpilot.kovapilot.longitudinal.stop_go import stop_go_hyundai_kia  # KOVA kova_sorstopfix_1229: Hyundai/Kia CAN and CAN-FD
+from openpilot.kovapilot.longitudinal.jam_smooth import LEAD_GO_ROLLING_MAX_DISTANCE_M, jam_smooth_car  # KOVA kova_jamsmooth_1230 ②a
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
@@ -62,6 +63,9 @@ class LaunchRuntime:
     # KOVA: 현대·기아 CAN 콤마 종방향도 출발 묶음(+0.3 한 단) · 레이더 앞차 뒤 +0.15 첫 단은 CAN-FD 만 · CP 없음 그대로.
     self.go_cap = CP is not None and stop_go_hyundai_kia(CP)
     self.go_soft_on = CP is None or stop_go_available(CP)
+    # KOVA kova_jamsmooth_1230 ②a (janpoo 12/30 21:24:43 'A'): following a lead that never stood sees it out to 30 m - the Ioniq 9 only
+    # (jam_smooth.jam_smooth_car; None or another car: off, as before). KOVA: 서 본 적 없는 앞차 30 m 관찰 — 아이오닉 9 만
+    self.rolling_far = jam_smooth_car(CP)
     self.lead_go_only = lead_go_only
     self.model_switched_ns: int | None = None  # kova_id4newmodel_1228: plannerd, free_accel.SmallModelDrives.switched_ns
     self.stopped = False  # the last constrain gave a stop (lead_go_only)
@@ -114,6 +118,7 @@ class LaunchRuntime:
       self.profile = MebLaunchProfile(reaction) if self.lead_go_only else LaunchProfile(reaction)
       self.profile.go_cap = getattr(self, "go_cap", False)  # KOVA kova_stopgo2_1223 ②
       self.profile.go_soft_on = getattr(self, "go_soft_on", True)  # KOVA kova_sorstopfix_1229: +0.15 첫 단은 CAN-FD 만(없으면 그대로)
+      self.profile.lead_go_rolling_far = getattr(self, "rolling_far", False)  # KOVA kova_jamsmooth_1230 ②a: 아이오닉 9 만(없으면 끔)
     else:
       self.profile.set_reaction(reaction)
 
@@ -168,6 +173,10 @@ class LaunchRuntime:
       # under way goes on (_new_model). KOVA: 현대·기아 CAN-FD 출발 묶음도 모델이 바뀐 뒤 2초는 모델 10초 뒤 속도를 안 씀 — 따라가는 중은 그대로.
       new_path = getattr(self, "go_cap", False) and not self.lead_go_only and self._new_model(now_ns)
       lead_go = lead_go._replace(model_end_speed=float('nan') if new_path else model_end_speed(sm), alert_lead=alert_lead)
+      if getattr(self, "rolling_far", False) and not self.lead_go_only:
+        # KOVA kova_jamsmooth_1230 ②a: the lead that never stood, seen out to LEAD_GO_ROLLING_MAX_DISTANCE_M (its side 1.0 m and the other
+        # doors of _observation as they are). KOVA: 서 본 적 없는 앞차 관찰 30 m(옆 1.0 m · 나머지 문 그대로)
+        lead_go = lead_go._replace(rolling_lead=self._observation(sm, now_ns, LEAD_GO_ROLLING_MAX_DISTANCE_M) if allowed else None)
       if self.lead_go_only:  # KOVA kova_id4impalago_1223, kova_id4jam_1224: what meb_lead_go.py reads as well
         new_model = self._new_model(now_ns)  # KOVA kova_id4newmodel_1228
         lead_go = lead_go._replace(model_end_distance=float('nan') if new_model else model_end_distance(sm),
