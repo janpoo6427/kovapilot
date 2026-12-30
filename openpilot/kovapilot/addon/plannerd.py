@@ -21,6 +21,7 @@ from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.longitudinal.stop_go import stop_go_available  # KOVA kova_stopgo2_1223 ②
 from openpilot.kovapilot.longitudinal.stop_go import stop_go_hyundai_kia  # KOVA kova_sorstopfix_1229
 from openpilot.kovapilot.longitudinal.jam_smooth import jam_smooth_car  # KOVA kova_jamsmooth_1230 ②a: 아이오닉 9
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_limit_sync_supported
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
@@ -160,6 +161,9 @@ def _plannerd_addon(CP, params, sm):
     # KOVA kova_jamsmooth_1230 ②a (janpoo 12/30 21:24:43 'A'): following a lead that never stood sees it out to 30 m on the Ioniq 9 only
     # (jam_smooth.py). KOVA: 서 본 적 없는 앞차 30 m — 아이오닉 9 만(그 밖 차 지금 그대로)
     launch_runtime.rolling_far = jam_smooth_car(CP)
+    # KOVA kova_sorfixc_1230: on the Denso radar the launch sees no radar lead (vehicle/denso_radar.py), as without radar.
+    # KOVA: Denso 레이더 차는 출발 때 레이더 앞차로 안 봄('레이더 없음'과 같게).
+    launch_runtime.radar_leads = not denso_vision_gated(CP)
   if lead_go_only(CP) and not CP.pcmCruise and not CP.notCar:
     # KOVA kova_id4leadgo_1222: a VW MEB runs it only to follow the lead off (stock_plan.lead_go_only). KOVA: MEB 는 앞차 따라 출발만.
     launch_runtime = LaunchRuntime(lead_go_only=True)
@@ -172,6 +176,10 @@ def _plannerd_addon(CP, params, sm):
     front_green_input = FrontGreenInput(params, CP)
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
+  # KOVA kova_sorfixc_1230: none on the Denso radar (vehicle/denso_radar.py: side distance scale not known), as without radar - so no
+  # radarTracks socket either. KOVA: Denso 레이더 차는 '레이더 없음'처럼 없음(소켓도 안 만듦).
+  if denso_vision_gated(CP):
+    lane_change_speed = None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
 
   # the curve and turn speed caps of the last model frame: a change of those settings waits while one limits the speed

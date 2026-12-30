@@ -105,8 +105,10 @@ def blinker_output(cp) -> bool:
 
 def radar_tracks(cp) -> bool:
   from openpilot.kovapilot.longitudinal.stock_plan import official_plan
+  from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
   # plannerd: LaneChangeSpeed only with radar tracks, and not on a VW MEB (KOVA kova_id4official_1222: comma 1.0 longitudinal there)
-  return not cp.radarUnavailable and not official_plan(cp)
+  # KOVA kova_sorfixc_1230: nor on the Denso radar (plannerd makes none there). KOVA: Denso 레이더 차도 '레이더 없음'처럼.
+  return not cp.radarUnavailable and not official_plan(cp) and not denso_vision_gated(cp)
 
 
 # KOVA kova_paramstree2_1208 (janpoo 12/08 13:33·15:46): stock_hda_sync_capable and its openpilot longitudinal view of a CarParams

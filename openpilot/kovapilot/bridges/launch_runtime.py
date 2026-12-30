@@ -66,6 +66,9 @@ class LaunchRuntime:
     # KOVA kova_jamsmooth_1230 ②a (janpoo 12/30 21:24:43 'A'): following a lead that never stood sees it out to 30 m - the Ioniq 9 only
     # (jam_smooth.jam_smooth_car; None or another car: off, as before). KOVA: 서 본 적 없는 앞차 30 m 관찰 — 아이오닉 9 만
     self.rolling_far = jam_smooth_car(CP)
+    # KOVA kova_sorfixc_1230: plannerd sets it False on the Denso radar (vehicle/denso_radar.py): no radar lead is observed, as
+    # without radar. KOVA: Denso 레이더 차는 plannerd 가 거짓 — 레이더 앞차를 안 봄('레이더 없음'과 같게).
+    self.radar_leads = True
     self.lead_go_only = lead_go_only
     self.model_switched_ns: int | None = None  # kova_id4newmodel_1228: plannerd, free_accel.SmallModelDrives.switched_ns
     self.stopped = False  # the last constrain gave a stop (lead_go_only)
@@ -167,7 +170,8 @@ class LaunchRuntime:
     curvature = turn_curvature(sm) if allowed else 0.0
     if lead_go is not None:
       # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '2. A'): + the lead seen for the 'lead departed' alert only
-      alert_lead = self._observation(sm, now_ns, LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M) if allowed else None
+      alert_lead = (self._observation(sm, now_ns, LEAD_GO_ALERT_MAX_DISTANCE_M, LEAD_GO_ALERT_MAX_LATERAL_M)
+                    if allowed and getattr(self, "radar_leads", True) else None)  # KOVA kova_sorfixc_1230: radar_leads
       # KOVA kova_hknewmodel_1229 (janpoo 12/29 11:28:58 '1.A', 12:25:45 'A'): with the go cap (Hyundai / Kia CAN-FD) too, for NEW_MODEL_NS
       # after the other model took over its path 10 s ahead is unusable (nan): following the lead off waits and the stop stays; a start
       # under way goes on (_new_model). KOVA: 현대·기아 CAN-FD 출발 묶음도 모델이 바뀐 뒤 2초는 모델 10초 뒤 속도를 안 씀 — 따라가는 중은 그대로.
@@ -200,7 +204,8 @@ class LaunchRuntime:
     if creep_travel_m is not None:  # KOVA kova_jamfix_1223 ②: 다가간 정차만 넘김(없으면 지금 부름 그대로)
       go_cap["creep_travel_m"] = creep_travel_m
     out = self.profile.constrain(
-      self._observation(sm, now_ns) if allowed else None, allowed=allowed, standing=standing, v_ego=state.vEgo,
+      self._observation(sm, now_ns) if allowed and getattr(self, "radar_leads", True) else None,  # KOVA kova_sorfixc_1230: radar_leads
+      allowed=allowed, standing=standing, v_ego=state.vEgo,
       should_stop=should_stop, target_accel=target_accel, previous_accel=previous_accel, now_ns=now_ns, dt=dt,
       lat_accel=state.vEgo ** 2 * curvature, curvature=curvature, lead_go=lead_go, **go_cap,
     )

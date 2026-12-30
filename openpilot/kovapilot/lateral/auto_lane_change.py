@@ -319,6 +319,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config.personality_weights import LANE_CHANGE_START_DELAY_S, personality_value
 from openpilot.kovapilot.lateral.lane_centering import LANE_CHANGE_HOLD_S
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import is_scc_track, without_scc_points
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 from openpilot.kovapilot.navigation.nav_blinker import comma_lamp, nav_blinker_session_output, nav_edge, nav_lane
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_START_TIME, LANE_CHANGE_TIME_MAX  # KOVA kova_teslasoftovimpl_1211 4차
 from openpilot.selfdrive.modeld.constants import ModelConstants  # KOVA kova_lcfast_1222 2단계: the model's lane line x
@@ -1410,11 +1411,14 @@ class AutoLaneChange:
     self.poll_frame = 0
     self.blindspot = BlindSpotSource(self.supported or self.tesla_bsm)
     self.model_lane = ModelLaneSource()
-    self.radar = RadarTrackSource(not getattr(CP, "radarUnavailable", True))
+    # KOVA kova_sorfixc_1230: not the Denso radar's tracks (vehicle/denso_radar.py: side distance scale not known), as without radar.
+    # KOVA: Denso 레이더 차는 레이더 출처·옆앞 칸 출처를 '레이더 없음'처럼 안 씀.
+    radar_used = not getattr(CP, "radarUnavailable", True) and not denso_vision_gated(CP)
+    self.radar = RadarTrackSource(radar_used)
     self.rear_cells = RearCellSource()
     # KOVA kova_frontcell_1209: the stock front cells keep a start waiting like the radar side front gap (FrontCellSource)
     # KOVA: 순정 옆앞 칸 출처 더함(레이더 쓰는 차만).
-    self.front_cells = FrontCellSource(not getattr(CP, "radarUnavailable", True))
+    self.front_cells = FrontCellSource(radar_used)
     self.sources = (self.blindspot, self.model_lane, self.radar, self.rear_cells, self.front_cells)
     self.CS = None
     self.engaged = False

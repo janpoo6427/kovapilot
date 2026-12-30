@@ -14,6 +14,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
 from openpilot.kovapilot.addon.radard import MATCH_MIN_DREL, RadarCutIn, kova_lead, kova_leads, kova_radard_parts  # noqa: F401  # KOVA
 from openpilot.kovapilot.longitudinal.stock_plan import official_plan  # KOVA kova_id4official_1222
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -198,6 +199,7 @@ class RadarD:
     self.ready = False
     self.cut_in, self.scc_lead = kova_radard_parts()  # KOVA
     self.kova_official_plan = False  # KOVA kova_id4official_1222 (main)
+    self.kova_denso_vision = False  # KOVA kova_sorfixc_1230 (main)
 
   def update(self, sm: messaging.SubMaster, rr: car.RadarData):
     self.ready = sm.seen['modelV2']
@@ -272,6 +274,7 @@ def main() -> None:
 
   RD = RadarD(CP.radarDelay)
   RD.kova_official_plan = official_plan(CP)  # KOVA kova_id4official_1222: comma 1.0 lead picks on a VW MEB
+  RD.kova_denso_vision = denso_vision_gated(CP)  # KOVA kova_sorfixc_1230: the Denso radar - the model decides the lead (addon/radard.py)
 
   while 1:
     sm.update()

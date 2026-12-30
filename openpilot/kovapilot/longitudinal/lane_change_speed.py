@@ -61,6 +61,7 @@ import numpy as np
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 from openpilot.kovapilot.lateral.auto_lane_change import (RADAR_FRONT_GAP_MIN, RADAR_FRONT_GAP_TIME, REAR_CELL_RATE_FRAMES,
                                                           radar_object_stationary, rear_cell, side_cells_on_stock_highway, side_cells_trusted,
                                                           side_radar_objects)
@@ -167,8 +168,9 @@ class LaneChangeSpeed:
   """One per plannerd. receive_radar() with each radarTracks message, update() once per model frame from the planner."""
 
   def __init__(self, CP, params=None, enabled: bool | None = None):
+    # KOVA kova_sorfixc_1230: not on the Denso radar (vehicle/denso_radar.py), as without radar. KOVA: Denso 레이더 차는 '레이더 없음'처럼.
     self.supported = (bool(CP.openpilotLongitudinalControl) and not CP.dashcamOnly and not CP.notCar and
-                      not getattr(CP, "radarUnavailable", True))
+                      not getattr(CP, "radarUnavailable", True) and not denso_vision_gated(CP))
     self.params = params
     self.fixed = enabled
     self.enabled = enabled if enabled is not None else (read_lane_change_speed(params) if params is not None else SPEED_DEFAULT)
