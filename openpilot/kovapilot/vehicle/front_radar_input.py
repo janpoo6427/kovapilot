@@ -9,19 +9,25 @@ from openpilot.kovapilot.vehicle.front_radar_group2 import STALE_NS, Detection, 
 from openpilot.kovapilot.vehicle.front_radar_shadow import group2_bus
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, V_EGO_STATIONARY
 
+# KOVA kova_ev9gt_1231 (janpoo 2026-12-31 16:42:23 '1. A', 17:02:52 '승인' ㉯ A): EV9 radar FW four, by hand (not from the FW rows)
 VALIDATED_RADAR_FW = {
-  CAR.KIA_EV9: b"\xf1\x00MV__ RDR -----      1.00 1.04 99110-DO000",
+  CAR.KIA_EV9: (
+    b"\xf1\x00MV__ RDR -----      1.00 1.04 99110-DO000",
+    b"\xf1\x00MV__ RDR -----      1.00 1.02 99110-DO700",
+    b"\xf1\x00MV__ RDR -----      1.00 1.02 99110-DO000",
+    b"\xf1\x00MV__ RDR -----      1.00 1.04 99110-DO700",
+  ),
 }
 
 
 def validated_group2_bus(CP) -> int | None:
-  expected_fw = VALIDATED_RADAR_FW.get(CP.carFingerprint)
-  if expected_fw is None:
+  expected_fws = VALIDATED_RADAR_FW.get(CP.carFingerprint)
+  if expected_fws is None:
     return None
   bus = group2_bus(CP)
   if bus is None or bus < 0:
     return None
-  if any(fw.ecu == "fwdRadar" and bytes(fw.fwVersion).rstrip() == expected_fw for fw in CP.carFw):
+  if any(fw.ecu == "fwdRadar" and bytes(fw.fwVersion).rstrip() in expected_fws for fw in CP.carFw):
     return bus
   return None
 
