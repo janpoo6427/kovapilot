@@ -12,6 +12,7 @@ KOVA: 따라 출발 한 곳 — 넓은 칸 1.5 m 가 옆 1.3 m 앞차를 같은 
 from types import SimpleNamespace
 
 import pytest
+from opendbc.car.hyundai.radar_interface import SCC_TRACK_ID
 from opendbc.car.structs import car
 
 from openpilot.common.realtime import DT_MDL
@@ -202,3 +203,48 @@ def test_the_profile_is_off_unless_set():
   assert p.lead_go_one is False and not p.lead_go_wide_departure.confirmed
   assert p.lead_go_wide_departure.min_departure_m == LEAD_GO_FOLLOW_DEPARTURE_M == 1.5
   assert p.lead_go_wide_departure.min_departure_mps == LEAD_GO_DEPARTURE_MPS == 1.0 and p.lead_go_wide_departure.rolling_baseline
+
+
+# --- the end over the SCC point (kova_longsm2_1231 commit 2: rootreplay 2-1, 86f 18:15:50.44 / 18:17:49.53) ---------------------------
+
+def renumbered(k, *, track=SCC_TRACK_ID, dx=0.0, v=None, until=None):
+  """test_lead_go_1207's lead seen as `track` from frame k (until frame `until`), dx m further (under 0: nearer), at speed v (None: its own).
+  KOVA: k 장부터 번호가 바뀐 앞차(자리 dx·속도 v)"""
+  def lead(t):
+    ld = lg.scene_lead(t)
+    if t >= k * DT_MDL - 1e-9 and (until is None or t < until * DT_MDL - 1e-9):
+      ld = {**ld, "track": track, "x": ld["x"] + dx, "v": ld["v"] if v is None else v}
+    return ld
+  return lead
+
+
+def test_the_scc_point_carries_following_on():
+  # following, the lead seen becomes the SCC point at its place and moving: off ends at once (the model's stop back), on goes on
+  k = following(drive(False))
+  lead = renumbered(k + 6)
+  on, off = drive(True, lead=lead), drive(False, lead=lead)
+  assert off[k + 5]["lg"] == LeadGoState.following and off[k + 6]["lg"] == LeadGoState.none and off[k + 6]["stop"]
+  assert all(r["lg"] == LeadGoState.following for r in on[k:k + 40]) and plan(on)[:k + 6] == plan(off)[:k + 6]
+
+
+def test_back_to_its_number_after_the_scc_point():
+  k = following(drive(False))
+  on = drive(True, lead=renumbered(k + 6, until=k + 16))
+  assert all(r["lg"] == LeadGoState.following for r in on[k:k + 40])
+
+
+@pytest.mark.parametrize("change", ["standing", "nearer", "radar", "lost"])
+def test_another_car_still_ends_it_at_once(change):
+  # a car standing at that place (the SCC point at 0 m/s), the SCC point 1 m nearer, another radar number, or the SCC point after a frame
+  # without a lead: on ends in that frame as off. KOVA: 서 있는 차 · 1 m 가까움 · 다른 레이더 번호 · 못 본 장 뒤 SCC 점 = 곧바로 끝(끔과 같음)
+  k = following(drive(False))
+  if change == "lost":
+    base = renumbered(k + 7)
+    lead = lambda t: None if abs(t - (k + 6) * DT_MDL) < 1e-6 else base(t)  # noqa: E731
+    at = k + 7
+  else:
+    lead = renumbered(k + 6, **{"standing": {"v": 0.0}, "nearer": {"dx": -1.0}, "radar": {"track": 4000}}[change])
+    at = k + 6
+  on, off = drive(True, lead=lead), drive(False, lead=lead)
+  assert on[at - 1]["lg"] == LeadGoState.following and on[at]["lg"] == LeadGoState.none and on[at]["stop"]
+  assert plan(on) == plan(off)
