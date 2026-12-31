@@ -357,6 +357,11 @@ class BigModelProxy:
     # KOVA kova_laneturn_1231: 자식 모델 의도 입력 꼴(LOADED 답) · 다음 RUN 에 실을 회전 칸 비우기 요청
     self.kova_desire_shapes = info.get("desire_shapes")
     self.kova_turn_clear = False
+    # KOVA kova_turnjit_1231 (janpoo 12/31 14:05:31 '1.A'): whether the child warmed its clear of the turn places on the eGPU (its BACKUP
+    # answer, kova_remote_backup) - False until then and when it could not: Lane Turn does not run on this model (lane_turn.memory_length)
+    # KOVA: 자식이 회전 칸 GPU 비우기를 데웠는지(BACKUP 답) — 아니면 이 모델로 Lane Turn 안 켬
+    self.kova_turn_ready = False
+    self.kova_turn_prep: dict | None = None  # the child's answer (ready, ms, why, buffers)
 
   @property
   def kova_pid(self) -> int:
@@ -484,8 +489,13 @@ class BigModelProxy:
 
   def kova_remote_backup(self) -> "RemoteBackup | None":
     """output_hold.StateBackup.build for this proxy: the copy of the memory made in the child; None when it cannot be made
-    (a NaN frame then switches to the small model, as before)."""
+    (a NaN frame then switches to the small model, as before). KOVA kova_turnjit_1231: the same answer says whether the child warmed
+    Lane Turn's clear on the eGPU (kova_turn_ready, kova_turn_prep). / 같은 답에 회전 칸 GPU 비우기 준비 여부."""
     _, _, status, _, _, extra = self.kova_child.call("BACKUP", None, LOAD_WAIT_S)
+    # KOVA kova_turnjit_1231: Lane Turn's clear on the eGPU, warmed in the same call (ready only when the child says so)
+    turn = extra.get("turn_clear") if status == "OK" else None
+    self.kova_turn_prep = dict(turn) if isinstance(turn, dict) else None
+    self.kova_turn_ready = bool(self.kova_turn_prep and self.kova_turn_prep.get("ready") is True)
     if status != "OK" or extra.get("none"):
       return None
     self.backup = RemoteBackup(self, extra)

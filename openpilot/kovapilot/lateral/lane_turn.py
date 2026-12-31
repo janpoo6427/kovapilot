@@ -26,10 +26,21 @@ process too, through its RUN) and of their NaN hold copies (output_hold.StateBac
 untouched. A model switch also clears the turn places of the new model's desire record (prev_desire), so the next start pulses once.
 The setting is read every READ_EVERY_OFF frames, every READ_EVERY_ON frames while on. Whether the model turns with it is not checked: not on a
 car yet. Never raises into modeld: an error is logged once and ends it (cleared).
+KOVA kova_turnjit_1231 (janpoo 2026-12-31 14:05:31 message 1588060514469150861 '1.A'): the big (eGPU) model's turn places are cleared on
+its device. On 12/31 13:06:30 the first and only clear of a drive took 334 ms in the big model's child (its RUN limit 0.1 s: 'Big Model
+Failed'): the host read of an eGPU buffer (as_memoryview) has no host mapping over USB and becomes a copy program made mid-drive - Sunny
+issue #2213, fixed by #2217 with a TinyJit warmed twice. So here: the child warms one TinyJit (TurnClear: places 1 and 2 of the desire
+memory and of its NaN hold copy, the pick of turn_memory) twice at BACKUP, before tinygrad's compile pool closes, and clears through it
+(no compile, no host read); a big model whose clear is not prepared (or one in modeld itself) is unsupported for Lane Turn (memory_length)
+and never cleared through the host. The small model (QCOM: a host mapping) is cleared as before. Each clear has its line (ms, buffers).
+The eGPU's time is not measured on the worker: not on a car yet.
 KOVA kova_laneturn_1231: 실험실 'Lane Turn' — 조건이 다 맞으면 모델에 그쪽 회전 의도(1·2)를 넣고, (기억칸 - 2)장마다 한 장 none 으로 다시 펄스,
 켠 동안 차로 가운데 보정·VW 넘음 방지 더하기만 끔. 끝나면 다음 장부터 의도 none + 두 모델 기억칸·NaN 참기 사본의 1·2칸만 0. 모델 반응 미확인.
+kova_turnjit_1231: 큰 모델(외장 GPU) 기억칸·NaN 참기 사본은 자식이 BACKUP 때 두 번 데운 TinyJit 하나로 GPU 안에서 비움(컴파일·호스트 읽기 0,
+Sunny #2217 꼴) — 준비 안 된 큰 모델(또는 modeld 안 큰 모델)은 Lane Turn 안 켬·호스트로 안 비움. 작은 모델은 그대로. 비울 때마다 ms 줄.
 """
 import math
+import time
 
 import numpy as np
 
@@ -116,7 +127,12 @@ def _shapes(model) -> dict:
 
 
 def memory_length(model) -> int | None:
-  """N of a model whose inputs are desire [8] and state_desire_q [N, 1, 8]; None for any other form. / 꼴이 맞는 모델의 기억칸 길이."""
+  """N of a model whose inputs are desire [8] and state_desire_q [N, 1, 8]; None for any other form. / 꼴이 맞는 모델의 기억칸 길이.
+  KOVA kova_turnjit_1231: None too for a big (eGPU) model whose turn places cannot be cleared on its device - kova_turn_ready True only
+  after its child warmed TurnClear at BACKUP (big_model_proc.BigModelProxy); a big model built in modeld itself has none (never cleared
+  through the host, Sunny #2213). / GPU 비우기 준비 안 된 큰 모델은 None(Lane Turn 안 켬)."""
+  if getattr(model, "chestnut", False) and getattr(model, "kova_turn_ready", False) is not True:
+    return None
   shapes = _shapes(model)
   desire, memory = shapes.get("desire"), shapes.get(MEMORY)
   if desire is None or memory is None or math.prod(desire) != DESIRE_LEN or desire[-1] != DESIRE_LEN:
@@ -156,30 +172,129 @@ def clear_prev_desire(model) -> None:
     prev[TURN_PLACES] = 0
 
 
+def turn_memory(model) -> list:
+  """The desire memory buffers whose turn places are cleared, in order: a model's input queues named in state_pairs with 'desire' of the
+  form [N, 1, 8], then the same pick of its NaN hold copy in this process (output_hold.StateBackup.backup; a RemoteBackup's copies are in
+  the child). KOVA kova_turnjit_1231: the one pick of the host clear and of the device clear (TurnClear). / 비울 기억칸 고르기 한 곳."""
+  picked = []
+  queues = getattr(model, "input_queues", None) or {}
+  for name in getattr(model, "state_pairs", None) or ():
+    if "desire" in name and name in queues and _desire_memory(queues[name]):
+      picked.append(queues[name])
+  copies = getattr(getattr(model, "kova_hold_backup", None), "backup", None)
+  if isinstance(copies, dict):  # a StateBackup in this process (a RemoteBackup's copies are in the child)
+    for name, t in copies.items():
+      if "desire" in name and _desire_memory(t):
+        picked.append(t)
+  return picked
+
+
+def _clear_desire_records(model) -> None:
+  """The host desire records (prev_desire) of the NaN hold copy in this process and of the model. / desire 기록(사본·모델)."""
+  backup = getattr(model, "kova_hold_backup", None)
+  if isinstance(getattr(backup, "backup", None), dict):
+    clear_prev_desire(backup)
+  clear_prev_desire(model)
+
+
+def _turn_clear_line(**fields) -> None:
+  """KOVA kova_turnjit_1231: one line for each clear in modeld (cloudlog 'kova_laneturn' phase turn_clear, in the qlog too: error=True).
+  Never raises. / modeld 안 비우기마다 한 줄."""
+  try:
+    from openpilot.kovapilot.models import log_lines
+    log_lines.write(cloudlog, "kova_laneturn", "turn_clear", fields, error=True)
+  except Exception:
+    pass
+
+
 def clear_turn_memory(model) -> int:
   """The turn places of a model's desire memory, of its NaN hold copy (output_hold.StateBackup: its buffers and its desire record) and of
   its desire record (prev_desire); returns the buffers cleared here. The big model's child (BigModelProxy) clears its own before its next
   run (the request goes with that RUN: big_model_worker.Worker.on_run) - 1 here. A buffer of another form is left as it is.
-  모델 기억칸·NaN 참기 사본·desire 기록의 1·2칸 — 자식 프로세스 큰 모델은 다음 RUN 에 실어 자식이 지움."""
+  KOVA kova_turnjit_1231: there (the big model with its TurnClear, kova_turn_jit) on the device through the jit warmed at BACKUP - 0 and
+  nothing cleared when it is not prepared; a big model without one is never cleared through the host (Sunny #2213: no host mapping over
+  USB). The small model as before (through its host mapping), its line with the time and the buffers.
+  모델 기억칸·NaN 참기 사본·desire 기록의 1·2칸 — 자식 프로세스 큰 모델은 다음 RUN 에 실어 자식이 GPU 안에서(준비 안 됐으면 안 비움), 작은 모델은 그대로."""
   if hasattr(model, "kova_turn_clear"):
     model.kova_turn_clear = True
     return 1
-  n = 0
-  queues = getattr(model, "input_queues", None) or {}
-  for name in getattr(model, "state_pairs", None) or ():
-    if "desire" in name and name in queues and _desire_memory(queues[name]):
-      zero_turn_places(queues[name])
-      n += 1
-  backup = getattr(model, "kova_hold_backup", None)
-  copies = getattr(backup, "backup", None)
-  if isinstance(copies, dict):  # a StateBackup in this process (a RemoteBackup's copies are in the child)
-    for name, t in copies.items():
-      if "desire" in name and _desire_memory(t):
-        zero_turn_places(t)
-        n += 1
-    clear_prev_desire(backup)
-  clear_prev_desire(model)
-  return n
+  device = getattr(model, "kova_turn_jit", None)
+  if device is not None:  # the big model in its child: on its device (0 when the clear is not prepared)
+    return device.clear(model)
+  if getattr(model, "chestnut", False):
+    return 0  # a big model with no device clear: never through the host (Lane Turn does not run on it: memory_length)
+  t0 = time.perf_counter()
+  tensors = turn_memory(model)
+  for t in tensors:
+    zero_turn_places(t)
+  _clear_desire_records(model)
+  _turn_clear_line(model="small", buffers=len(tensors), ms=round((time.perf_counter() - t0) * 1e3, 2))
+  return len(tensors)
+
+
+def _clear_turn_places(tensors) -> None:
+  """TurnClear's TinyJit body (Sunny #2217 _clear_turns): places 1 and 2 of each desire memory to 0 on its device."""
+  for t in tensors:
+    t[..., TURN_PLACES].assign(0).realize()
+
+
+class TurnClear:
+  """KOVA kova_turnjit_1231 (janpoo 12/31 14:05:31 '1.A'; Sunny #2217): the big (eGPU) model's turn places cleared in its child on its
+  device - one TinyJit over turn_memory's pick (the desire memory, then the NaN hold copy). Warmed twice at BACKUP (prepare: TinyJit
+  compiles on its first two calls); after that a clear only queues the captured kernels on the device - no compile, no host read (an
+  eGPU buffer has no host mapping over USB: as_memoryview would make and run a copy program mid-drive, Sunny #2213). The jit takes the
+  buffers as they are at each call (the stock run swaps its queues: the same form, the other buffer). The host desire records as before.
+  KOVA: 큰 모델 자식 안 회전 1·2칸 GPU 비우기 TinyJit 하나 — BACKUP 때 두 번 데움, 그 뒤 비우기는 잡아 둔 커널만 큐에(컴파일·호스트 읽기 0)."""
+
+  def __init__(self):
+    from tinygrad.engine.jit import TinyJit
+    self.jit = TinyJit(_clear_turn_places)
+    self.ready = False
+    self.why: str | None = "not_prepared"
+    self.buffers = 0  # the buffers it was warmed with
+    self.ms: float | None = None  # the warming's time
+
+  def prepare(self, model) -> dict:
+    """Two calls on the model's buffers now (after the stock warmup's clearing they hold zeros: nothing changes); ready once the second
+    captured it. Never raises (why instead). / 두 번 데움 — 못 하면 까닭."""
+    t0 = time.perf_counter()
+    self.ready, self.why = False, None
+    try:
+      tensors = turn_memory(model)
+      if not tensors:
+        self.why = "no_desire_memory"
+      else:
+        for _ in range(2):  # TinyJit compiles on its first two calls
+          self.jit(tensors)
+        if getattr(self.jit, "captured", None) is None:
+          self.why = "not_captured"  # tinygrad's JIT off: every call would compile
+        else:
+          self.ready, self.buffers = True, len(tensors)
+    except Exception as e:
+      self.why = f"{type(e).__name__}: {e}"[:200]
+    self.ms = round((time.perf_counter() - t0) * 1e3, 1)
+    return {"ready": self.ready, "ms": self.ms, "why": self.why, "buffers": self.buffers}
+
+  def clear(self, model) -> int:
+    """The buffers cleared through the jit, and the desire records; 0 and nothing cleared when not prepared. What the jit raises goes
+    on (the frame's error, as Sunny's). / 준비됐으면 jit 로 비움, 아니면 0(안 비움)."""
+    if not self.ready:
+      return 0
+    tensors = turn_memory(model)
+    self.jit(tensors)
+    _clear_desire_records(model)
+    return len(tensors)
+
+
+def prepare_turn_clear(model) -> dict:
+  """KOVA kova_turnjit_1231: the big model's child at BACKUP (big_model_worker, after StateBackup.build, before close_compile_pool): its
+  TurnClear made and warmed (model.kova_turn_jit), the answer for modeld (ready, ms, why, buffers). Never raises.
+  / 자식 BACKUP 에서 만들고 두 번 데움(컴파일 풀 닫기 전)."""
+  try:
+    model.kova_turn_jit = TurnClear()
+  except Exception as e:
+    return {"ready": False, "ms": None, "why": f"{type(e).__name__}: {e}"[:200], "buffers": 0}
+  return model.kova_turn_jit.prepare(model)
 
 
 class LaneTurnModeld:

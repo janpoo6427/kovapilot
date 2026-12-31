@@ -46,6 +46,13 @@ kova_bigtiming_1221: 장마다 단계 시간(베끼기·USB 올리기·걸기·�
 다음 답에 실어 보냄 — 재기만(출력·답 칸·저장 그대로).
 kova_egpub1_1224: PLACE(한 방향) = 이 실을 7번 코어·SCHED_OTHER(nice 그대로)로 — 장 루프 밖 가짜 입력용 자리(modeld FIFO 54 밑). PROBE 가 sched 를
  물으면 답에 rq_s(도는 동안 CPU 차례를 기다린 시간, schedstat)·cpu_s·where(코어·정책·nice) 더함 — modeld 가 run - rq_s 로 판정(안 물으면 지금 답 그대로).
+kova_turnjit_1231 (janpoo 12/31 14:05:31 '1.A'; Sunny #2217): BACKUP also warms Lane Turn's clear of the turn places on the eGPU
+(lateral/lane_turn.py prepare_turn_clear: one TinyJit, called twice - after the memory copy, which it clears too, before the compile pool
+closes) and answers whether it is ready (its time, why not); a RUN that asks for the clear clears through it before the run (nothing
+cleared when it is not prepared - never through the host, whose read over USB made the 334 ms of 12/31 13:06) and writes one turn_clear
+line after its answer (seq, ms, buffers, ready / skipped, why).
+kova_turnjit_1231: BACKUP 에서 회전 칸 GPU 비우기(TinyJit)를 두 번 데움(사본 뒤·컴파일 풀 닫기 전) — 답에 준비 여부·ms·까닭. 비우기를 실은 RUN 은
+ 그 jit 로 비운 뒤 돌리고(준비 안 됐으면 안 비움, 호스트 길 0) 답 뒤에 turn_clear 한 줄(seq·ms·버퍼 수·준비·까닭).
 """
 import argparse
 import gc
@@ -331,6 +338,7 @@ class Worker:
       if tm is not None:
         tm.mark("e1")
     status, payload, error = "OK", None, None
+    turn = None  # KOVA kova_turnjit_1231: this RUN's turn clear, for its line after the answer / 이 런의 비우기(답 뒤 줄)
     if tm is not None:
       tm.begin()
     t0 = time.perf_counter()
@@ -338,8 +346,15 @@ class Worker:
       if a.get("kova_turn_clear"):
         # KOVA kova_laneturn_1231: Lane Turn ended - the turn places 1 and 2 of this model's desire memory, of its NaN hold copy and its
         # desire record to 0 before this run (kovapilot/lateral/lane_turn.py clear_turn_memory). KOVA: 이 런 앞에서 1·2칸 비움
+        # KOVA kova_turnjit_1231: on the eGPU through the TurnClear warmed at BACKUP (nothing cleared when it is not prepared); its time is
+        # the queueing on the device (the run behind waits on the same queue) / GPU 안에서(준비 안 됐으면 안 비움), 걸린 시간은 줄에
         from openpilot.kovapilot.lateral.lane_turn import clear_turn_memory
-        clear_turn_memory(m)
+        turn = {"seq": seq}
+        c0 = time.perf_counter()
+        try:
+          turn["buffers"] = clear_turn_memory(m)
+        finally:
+          turn["ms"] = round((time.perf_counter() - c0) * 1e3, 2)
       payload = m.run(bufs, a["tf"], a["in"], after_enqueue)
     except RuntimeError as e:
       bad = getattr(m, "kova_nonfinite", None)
@@ -383,6 +398,24 @@ class Worker:
         tm.mark("v1")
     if tm is not None:
       tm.end()
+    if turn is not None:  # KOVA kova_turnjit_1231: one line for each clear, after the answer and the save / 비울 때마다 한 줄(답 뒤)
+      self._turn_line(turn, error)
+
+  def _turn_line(self, turn: dict, error: str | None) -> None:
+    """KOVA kova_turnjit_1231: the turn_clear line of a RUN that asked for the clear - its seq, the clear's time (ms), the buffers it
+    cleared, whether the device clear was prepared (skipped and why not: nothing cleared then), the frame's error when the clear raised.
+    Never raises. / 비우기 한 줄: seq·ms·버퍼 수·준비(안 됐으면 skipped·까닭)·예외면 그 장 오류."""
+    try:
+      tc = getattr(self.model, "kova_turn_jit", None)
+      ready = bool(getattr(tc, "ready", False))
+      fields = dict(turn, ready=ready, skipped=not ready)
+      if not ready:
+        fields["why"] = getattr(tc, "why", None) if tc is not None else "not_prepared"
+      elif "buffers" not in turn:
+        fields["why"] = error  # the clear raised: the frame's error (modeld's stock fallback)
+      _log("turn_clear", **fields)
+    except Exception:
+      pass
 
   def on_probe(self, seq, a) -> None:
     """kova_prerunone_1219: one run of the big model on the frames in the shared memory (modeld put zeros there) and the inputs it
@@ -445,12 +478,23 @@ class Worker:
           extra = {"none": True}
         else:
           extra = {"names": list(self.backup.names), "float_names": list(self.backup.float_names), "nbytes": self.backup.nbytes}
+        # KOVA kova_turnjit_1231 (janpoo 12/31 14:05:31 '1.A'): Lane Turn's clear of the turn places on the eGPU warmed twice here - after
+        # the memory copy (it is cleared too), before the pool closes (its compile is the last); the answer tells modeld whether Lane Turn
+        # may run on this model (BigModelProxy.kova_turn_ready). KOVA: 회전 칸 GPU 비우기를 여기서 두 번 데움(사본 뒤·풀 닫기 전)
+        try:
+          from openpilot.kovapilot.lateral.lane_turn import prepare_turn_clear
+          turn = prepare_turn_clear(self.model)
+        except Exception as e:
+          turn = {"ready": False, "ms": None, "why": f"{type(e).__name__}: {e}"[:200], "buffers": 0}
+        extra["turn_clear"] = turn
         # kova_poolclose_1219: the backup was the last compile; the move to modeld's place (RT) comes only after this answer
         # 기억칸 여분 = 마지막 컴파일, 7번·실시간(RT)은 이 답 뒤에만 옴 — 그 사이에 풀을 닫음
+        # (kova_turnjit_1231: with Lane Turn's clear warmed right above / 바로 위 회전 칸 비우기 데우기까지)
         pool = close_compile_pool()
         extra["pool"] = pool
         _log("backup", made=self.backup is not None, pool_workers=pool["pool_workers"], pool_pids=pool["pool_pids"],
-             pool_closed=pool["pool_closed"], pool_ms=pool["pool_ms"], pool_why=pool["pool_why"], parallel_was=pool["parallel_was"])
+             pool_closed=pool["pool_closed"], pool_ms=pool["pool_ms"], pool_why=pool["pool_why"], parallel_was=pool["parallel_was"],
+             turn_ready=turn["ready"], turn_ms=turn["ms"], turn_why=turn["why"], turn_buffers=turn["buffers"])
       elif op == "CHECK":
         t_ms: dict = {}
         res = self.backup.check(bool(a["rollback"]), t_ms)
