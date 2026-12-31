@@ -135,7 +135,7 @@ def test_failures_leave_the_running_version_and_no_candidate(world, case):
   elif case == "integrity":
     kwargs["tamper"] = lambda tmp: (tmp / "a.txt").write_text("changed\n")
   elif case == "not of that branch":
-    job = {"branch": "master", "commit": world.d1}
+    job = {"branch": "master", "commit": "0123456789abcdef0123456789abcdef01234567"}  # KOVA kova_gitforceb2_1231 ②B: 깃허브에 없는 번호 (janpoo 12/31 20:22:34)
   else:
     job = {"branch": "-x", "commit": None}
   state = git_stage.prepare(world.running, job, r=world.stage, **kwargs)

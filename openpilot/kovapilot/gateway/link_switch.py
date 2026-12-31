@@ -34,6 +34,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -210,6 +211,71 @@ def _has_commit(path, commit) -> bool:
   return subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=path, capture_output=True).returncode == 0
 
 
+def _fetched(line: str) -> bool:
+  """A remote-tracking reflog line a fetch from origin wrote: '<old> <new> <who> <when>\\t<fetch|pull>[ <args, origin among them>]: <how>'."""
+  action = line.partition("\t")[2].split(": ", 1)[0].split()
+  return bool(action) and action[0] in ("fetch", "pull") and (len(action) == 1 or "origin" in action[1:])
+
+
+def _origin_heads(repo) -> list:
+  """Every commit an origin branch (any) pointed at when this folder fetched it from origin: the new value of each fetch line of its
+  remote-tracking reflogs, also before a force push. A clone writes none (a kovaweb stage clones the running folder: its origin refs
+  start as that folder's local branches) and a line's old value is not what it fetched: neither counts."""
+  found = set()
+  with contextlib.suppress(OSError, subprocess.SubprocessError):
+    logs = Path(repo, git(repo, "rev-parse", "--git-path", "logs/refs/remotes/origin").strip())
+    for path in logs.rglob("*"):
+      for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else ():
+        fields = line.split()
+        if len(fields) > 1 and _fetched(line):
+          found.add(fields[1])
+  return sorted(sha for sha in found if SHA.fullmatch(sha) and sha != "0" * 40)
+
+
+def _left(deadline) -> float:
+  left = deadline - time.monotonic()
+  if left <= 0:
+    raise subprocess.TimeoutExpired("git", 0)
+  return left
+
+
+def _origin_gives(repo, commit, deadline) -> bool:
+  """origin gives the commit by its number. Asked from an empty repository beside it (that commit only: no tree, no history) so the
+  answer is the server's: a fetch into this folder ends without asking it when the object is here already."""
+  url = git(repo, "remote", "get-url", "origin", timeout=_left(deadline)).strip()
+  with tempfile.TemporaryDirectory(prefix="kova_origin_") as probe:
+    git(probe, "init", "--quiet", "--bare", timeout=_left(deadline))
+    git(probe, "remote", "add", "origin", url, timeout=_left(deadline))
+    git(probe, "fetch", "--quiet", "--depth=1", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "origin", commit,
+        timeout=_left(deadline))
+    return _has_commit(probe, commit)
+
+
+def on_origin(repo, commit, head, *, log_repo=None, timeout=STEP_TIMEOUT) -> bool:
+  """The picked 40-hex commit is on origin (GitHub), of any branch; never compared with the running commit. In the history of the head
+  just fetched or of one this folder fetched from origin before (log_repo's record, default repo: also before a force push, also
+  another branch's) - else origin gives it by its number; one this folder never had is fetched into it then. Within timeout: a
+  failure or a longer answer is no, and nothing but objects in the folder's store changed.
+  KOVA kova_gitforce_1231 (janpoo 12/31 18:28:50 '항상 강제로 해당 커밋을 force 로') · kova_gitforceb_1231 (janpoo 12/31 19:23:56 '1.B 2.B 승인' —
+  다른 가지·안 받은 옛 커밋도 그 커밋으로): a commit only this comma has (made or not pushed here, also by the folder an earlier kovaweb
+  stage came from) or nobody's is not (targetMissing, as before)."""
+  deadline = time.monotonic() + timeout
+  try:
+    if not _has_commit(repo, commit):
+      git(repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head", "origin",
+          commit, timeout=_left(deadline))
+      return _has_commit(repo, commit)
+    tips = ([head] if head else []) + _origin_heads(log_repo or repo)
+    if tips:
+      out = subprocess.run(["git", "rev-list", "-n", "1", "--ignore-missing", commit, "--stdin"], cwd=repo, capture_output=True, text=True,
+                           input="".join(f"^{tip}\n" for tip in tips), timeout=_left(deadline))
+      if out.returncode == 0 and not out.stdout.strip():
+        return True  # nothing of it outside those heads
+    return _origin_gives(repo, commit, deadline)
+  except (subprocess.SubprocessError, OSError):
+    return False
+
+
 def prefetch_submodules(repo, commit) -> None:
   """Fetch the submodule commits first, so a broken connection leaves the folder as it was."""
   for path, sub in submodules(repo, commit).items():
@@ -276,7 +342,9 @@ def switch(repo, job, *, params=None, guard_source=__file__) -> dict:
       except (subprocess.SubprocessError, OSError) as exc:
         raise SwitchFailed("fetchFailed") from exc
       head = git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}", check=False).strip()
-      if not head or subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=repo).returncode != 0:
+      # KOVA kova_gitforce_1231 (janpoo 12/31 18:28:50 '항상 강제로 해당 커밋을 force 로') · kova_gitforceb_1231 (janpoo 12/31 19:23:56
+      # '1.B 2.B 승인' — 다른 가지·안 받은 옛 커밋도 그 커밋으로): any commit on origin, also before a force push, fetched by its number
+      if not head or not on_origin(repo, commit, head, timeout=FETCH_TIMEOUT):
         raise SwitchFailed("targetMissing")
       prefetch_submodules(repo, commit)
       before = checkout(repo)

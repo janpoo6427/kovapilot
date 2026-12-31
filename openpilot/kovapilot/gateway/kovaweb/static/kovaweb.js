@@ -65,7 +65,7 @@ const STAGE_REASON = {
   previousPending: "직전에 바꾼 판이 아직 확인 전입니다(잘 켜지면 다시 할 수 있습니다)",
   noSpace: "저장 공간이 부족합니다. 여유 공간을 확보한 뒤 다시 시도하세요",
   fetchFailed: "브랜치를 받지 못했습니다. 콤마의 인터넷 연결과 원격 브랜치 이름을 확인하세요",
-  targetMissing: "선택한 브랜치에서 이 커밋을 찾을 수 없습니다. 브랜치와 커밋 번호를 확인하세요",
+  targetMissing: "깃허브에서 이 커밋을 받을 수 없습니다(이 콤마에서 만든 커밋·없는 번호, 또는 인터넷 연결). 커밋 번호와 연결을 확인하세요",
   guardUnsupported: "이 판은 켜지지 않을 때 되돌리는 보호 코드가 없어 준비하지 않았습니다",
   submoduleFetchFailed: "하위 저장소를 받지 못했습니다",
   lfsFailed: "큰 파일(LFS)을 받지 못했습니다",
