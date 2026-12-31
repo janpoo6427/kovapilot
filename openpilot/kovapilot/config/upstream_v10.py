@@ -7,6 +7,9 @@ DM_SLEEP_LOCKOUT = False
 
 # asked 1: comma AccelBoost (#39248, #39440: standard +0.15 m/s^2 and 10 % of the model's acceleration on a clear road, aggressive +0.3 and 20 %).
 # The stock boost replaces the KOVA free-road raise and legacy aggressive boost. KOVA 감속과 복귀 램프는 유지.
+# KOVA kova_freeraise_1231 (janpoo 12/31 07:52:04 'B', 08:19:38 'A'): but not on a Hyundai / Kia / Genesis - there the free road raise
+# runs on top of the stock boost and the model candidate is the larger of the two (stock_plan.hyundai_free_raise); the legacy
+# aggressive boost stays off. KOVA: 현대·기아는 순정 가속 위에 빈 길 올림도 — 둘 중 큰 값(옛 공격 +0.1 은 꺼진 채).
 ACCEL_BOOST = True
 
 # asked 2: comma relaxed gap 1.45 s like standard (#39440). Off: ours, relaxed 1.75 s (2.0 / 1.75 / 1.45 / 1.25 for the four levels).

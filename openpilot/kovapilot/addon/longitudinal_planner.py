@@ -34,6 +34,7 @@ from openpilot.kovapilot.longitudinal.launch_profile import MOVED_SPEED, LeadGoI
 from openpilot.kovapilot.longitudinal.jam_follow import JamFollow  # KOVA kova_id4jam_1224: MEB 정체 따라가기
 from openpilot.kovapilot.longitudinal.stock_plan import jam_follow  # KOVA kova_id4jam_1224
 from openpilot.kovapilot.longitudinal.stock_plan import small_free_raise  # KOVA kova_id4smallraise_1227
+from openpilot.kovapilot.longitudinal.stock_plan import hyundai_free_raise  # KOVA kova_freeraise_1231: 현대·기아 AccelBoost 위 빈 길 올림
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import BrakeRelease, StoppedLeadBrake
 from openpilot.kovapilot.longitudinal.stock_plan import stock_plan_only  # KOVA kova_teslalongimpl_1210: 테슬라는 순정 계획기만
 from openpilot.kovapilot.longitudinal.stock_plan import official_plan  # KOVA kova_id4official_1222: MEB 는 공식 1.0 + 감속 목표만
@@ -177,6 +178,9 @@ class PlannerAddon:
 
     # KOVA kova_id4smallraise_1227: MEB 는 작은 모델이 몰 때만 빈 길 가속
     self.kova_small_raise = small_free_raise(CP)
+    # KOVA kova_freeraise_1231 (janpoo 12/31 07:52:04 'B', 08:19:38 'A'): a Hyundai / Kia runs the free road raise with comma's AccelBoost
+    # on as well (stock_plan.hyundai_free_raise). KOVA: 현대·기아는 AccelBoost 켬에도 빈 길 올림(둘 중 큰 값)
+    self.kova_hyundai_raise = hyundai_free_raise(CP)
     self.kova_jam = JamFollow(dt) if jam_follow(CP) else None  # KOVA kova_id4jam_1224: None = 그대로(MEB 아님)
 
   def _kova_jam_follow(self, sm, personality):
@@ -419,7 +423,10 @@ class PlannerAddon:
     # KOVA: 빈 길 가속(가속 쪽)은 테슬라 0 그대로.
     # KOVA kova_id4smallraise_1227 (geniu 12/27): on a VW MEB while the small model drives, with AccelBoost too (0 there: the small
     # model's plan never runs ahead). KOVA: MEB 는 작은 모델이 몰 때만 켬(빅모델은 공식 그대로).
-    raise_enabled = caps_enabled and ((not self.kova_stock_plan and not upstream_v10.ACCEL_BOOST) or
+    # KOVA kova_freeraise_1231 (janpoo 12/31 07:52:04 'B', 08:19:38 'A'): on a Hyundai / Kia with AccelBoost on as well; the model
+    # candidate is then the larger of AccelBoost's and the raise's (FreeRoadRaise.update max). Other cars as before.
+    # KOVA: 현대·기아는 AccelBoost 켬에도 빈 길 올림 — 모델 후보는 둘 중 큰 값, 다른 차는 그대로.
+    raise_enabled = caps_enabled and ((not self.kova_stock_plan and (not upstream_v10.ACCEL_BOOST or self.kova_hyundai_raise)) or
                                       (self.kova_small_raise and small_model))
     if self.kova_small_raise and small_model and curve_ahead(sm['modelV2'], v_ego, v_cruise):
       reasons += ("curve",)

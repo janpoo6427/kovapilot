@@ -193,7 +193,10 @@ def test_tesla_acceleration_side_stays_stock():
   assert max(row.cruise for row in tesla) > cap + 0.2  # the stock ACCEL_MAX
   assert max(row.cruise for row in hyundai) <= cap + 1e-6
   assert {row.raise_ for row in plan(TESLA)} == {("off",)}  # no free road raise on Tesla
-  assert {row.raise_ for row in plan(HYUNDAI)} == {("off",)}
+  # KOVA kova_freeraise_1231 (janpoo 12/31 09:46:07 '1. A'): with the default too Hyundai raises again, on top of AccelBoost
+  # (stock_plan.hyundai_free_raise) - the 12/18 pin {("off",)} for Hyundai is back to 'raises' (the 12/16 expectation); Tesla stays off.
+  # KOVA: 옛 기대(12/18 현대 기본 = 올림 0) → 새 기대(현대 기본도 올림, 12/16 기대로 되돌림 — 일부러 바꾼 동작), 테슬라 0 그대로.
+  assert {row.raise_ for row in plan(HYUNDAI)} != {("off",)}
 
 
 def test_tesla_settings_off_is_as_before():

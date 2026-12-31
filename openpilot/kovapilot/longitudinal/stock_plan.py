@@ -7,7 +7,9 @@ stopped lead brake (E1), the free road raise and the early approach. On the Tesl
 KOVA kova_teslalongimpl_1210: 테슬라 콤마 종방향은 순정 계획기·제어만 — 우리 종방향 덧붙임(과속 카메라·방지턱·제한 속도·커브·회전 감속·
 성향 가감속·E1·빈 길 가속·먼 앞차 일찍 줄임)은 아직 안 붙임(판단은 이 한 곳), 다른 브랜드 그대로.
 KOVA kova_tesladecelimpl_1211 (janpoo 12/11 09:13:08 '2.A'): the slowing down side runs on Tesla too (decel_targets below); the
-acceleration side stays as above. KOVA: 감속 쪽은 테슬라도(decel_targets), 가속 쪽은 위 그대로."""
+acceleration side stays as above. KOVA: 감속 쪽은 테슬라도(decel_targets), 가속 쪽은 위 그대로.
+KOVA kova_freeraise_1231 (janpoo 12/31 08:19:38 'A'): a Hyundai / Kia / Genesis runs the free road raise with comma's AccelBoost on as
+well (hyundai_free_raise below). KOVA: 현대·기아는 순정 AccelBoost 위에 빈 길 올림도(hyundai_free_raise)."""
 
 
 def stock_plan_only(CP) -> bool:
@@ -68,6 +70,24 @@ def small_free_raise(CP) -> bool:
 def longitudinal_addons(CP) -> bool:
   """our longitudinal additions run: openpilot longitudinal, not dashcam only, and not stock_plan_only or official_plan."""
   return bool(CP.openpilotLongitudinalControl and not CP.dashcamOnly and not stock_plan_only(CP) and not official_plan(CP))
+
+
+# KOVA kova_freeraise_1231 (janpoo 12/31 07:52:04 'B 로 해줘', 07:52:55 '차간 간격이 2단계였는데도 안올라갔다는데?', 08:19:38 'A'): on a
+# Hyundai, Kia or Genesis (CarParams brand "hyundai") with our longitudinal additions the free road raise (longitudinal/free_accel.py,
+# its hold reasons, 3 s wait and strengths 1.0 / 0.7 / 0.55 / 0.45 m/s^2 unchanged) runs again with comma's AccelBoost on as well
+# (upstream_v10.ACCEL_BOOST, #39248 #39440): the model candidate is then the larger of the two (FreeRoadRaise.update max), never over
+# the set speed. AccelBoost adds its whole share only while the model plan runs ahead of the speed now; with the model only holding
+# its speed it adds a third of its bias (level 2 +0.05, level 1 +0.1 m/s^2) and nothing on levels 3 and 4, so a raised set speed
+# was not chased (test 12/18: 0 km/h in 55 s). Tesla, a VW MEB and every other brand: as before. False: as before (with
+# ACCEL_BOOST on no free road raise on a Hyundai either).
+# KOVA: 현대·기아(제네시스 포함)는 순정 AccelBoost 를 그대로 두고 그 위에 빈 길 올림을 다시 켬 — 모델 후보는 둘 중 큰 값(1~4칸 1.0·0.7·0.55·0.45 m/s²,
+# 멈춤 까닭·3초 기다림 그대로, 설정 속도 안 넘음). 테슬라·MEB·다른 브랜드는 그대로. False = 예전대로(ACCEL_BOOST 켬이면 현대도 올림 0).
+HYUNDAI_FREE_RAISE = True
+
+
+def hyundai_free_raise(CP) -> bool:
+  """the free road raise runs with comma's AccelBoost on as well (a Hyundai / Kia / Genesis with our longitudinal additions)."""
+  return bool(HYUNDAI_FREE_RAISE and CP.brand == "hyundai" and longitudinal_addons(CP))
 
 
 # KOVA kova_tesladecelimpl_1211 (janpoo 12/11 08:15:59 '5. 현대 기아에서 현재 적용되는 모든 감속 목표를 적용해 주세요', 08:28:36 '제어에

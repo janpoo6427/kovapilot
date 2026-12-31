@@ -22,6 +22,10 @@ turn reason, the next navigation turn within 12 s; without guidance there is no 
 12:51) the raise without guidance waited 5 s, climbed at half the acceleration and at most 0.15 m/s^3 and faded out over
 the last 5 km/h, and a guidance change was held 1 s and moved at 0.15 m/s^2 per second; that is gone.
 The cruise states (engage, standby, SET) are not touched: this only changes one acceleration candidate.
+KOVA kova_freeraise_1231 (janpoo 12/31 08:19:38 'A'): with comma's AccelBoost on (upstream_v10.ACCEL_BOOST, the default) the
+raise runs on a Hyundai / Kia / Genesis (stock_plan.hyundai_free_raise) and on a VW MEB while the small model drives
+(stock_plan.small_free_raise); the model candidate is then the larger of AccelBoost's and the raise's.
+KOVA: AccelBoost 켬(기본)이면 현대·기아와 MEB 작은 모델만 올림 — 모델 후보는 둘 중 큰 값.
 """
 from collections.abc import Callable
 from enum import IntEnum

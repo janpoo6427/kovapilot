@@ -172,7 +172,10 @@ def test_planner_no_free_road_raise_on_tesla(monkeypatch):
   # KOVA feature/longitudinal-stock-acceleration (janpoo 12/18 17:16 'A'): the stock 1.0 acceleration (ACCEL_BOOST, default) turns
   # the KOVA free road raise off on every car; with the KOVA policy Hyundai still raises and Tesla does not.
   # KOVA: 순정 1.0 가속(기본)이면 빈 길 올림은 모든 차 0, 옛 KOVA 정책이면 현대만 올림.
-  assert {row["raise"] for row in run_planner("hyundai")} == {("off",)}
+  # KOVA kova_freeraise_1231 (janpoo 12/31 07:52:04 'B', 08:19:38 'A'): with the default too Hyundai raises again, on top of AccelBoost
+  # (stock_plan.hyundai_free_raise) - the old pin {("off",)} for Hyundai is now 'raises'; Tesla stays off on both.
+  # KOVA: 옛 기대(현대 기본 = 올림 0) → 새 기대(현대 기본도 올림, 일부러 바꾼 동작), 테슬라 0 그대로.
+  assert {row["raise"] for row in run_planner("hyundai")} != {("off",)}
   monkeypatch.setattr(upstream_v10, "ACCEL_BOOST", False)
   assert {row["raise"] for row in run_planner("tesla")} == {("off",)}
   assert {row["raise"] for row in run_planner("hyundai")} != {("off",)}
