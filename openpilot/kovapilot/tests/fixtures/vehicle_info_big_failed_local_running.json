@@ -321,6 +321,16 @@
       }
     },
     {
+      "id": "cruise.lead_go_one",
+      "name": "앞차 따라 출발 한 곳",
+      "state": "supported",
+      "reason": null,
+      "guide": {
+        "ko": "'앞차 따라 출발 한 곳' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기",
+        "en": "To show 'Following the lead off in one place': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"
+      }
+    },
+    {
       "id": "cruise.openpilot_longitudinal",
       "name": null,
       "state": "supported",
