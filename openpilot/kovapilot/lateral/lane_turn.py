@@ -46,8 +46,7 @@ import numpy as np
 
 from openpilot.cereal import log
 from openpilot.common.swaglog import cloudlog
-from openpilot.kovapilot.engagement.pedal_resume import (CRUISE_BRAKE_WAIT, CRUISE_CANCEL, CRUISE_MAIN_OFF, CRUISE_ON,
-                                                         CRUISE_WAIT_ENDED)
+from openpilot.kovapilot.engagement.pedal_resume import CRUISE_BRAKE_WAIT, CRUISE_ON, CRUISE_REASONS, lane_turn_cruise
 from openpilot.kovapilot.navigation.nav_blinker import LEFT, RIGHT, TURN_CODES, guidance_from_navigation, navigation_live
 
 LANE_TURN_KEY = "steering.lane_turn_desire"
@@ -60,16 +59,13 @@ REPULSE_MARGIN = 2
 DESIRE_LEN = 8  # log.Desire places (ModelConstants.DESIRE_LEN) / 의도 칸 수
 READ_EVERY_OFF = 20  # model frames (1 s): the setting read while not on / 꺼져 있을 때 1초마다 읽음
 READ_EVERY_ON = 10  # model frames (0.5 s): while on, so turning it off ends it within 1 s / 켠 동안 0.5초마다(끄면 1초 안 끝)
-# kovaSelfdriveState comes every 10 ms; older than this it is lost (the 0.5 s of the gateway's other cereal reads, CAR_CONTROL_FRESH_NS):
-# then cruise counts as off / 크루즈 상태 칸이 이보다 오래되면 꺼짐으로 봄(게이트웨이 cereal 0.5초와 같음)
-CRUISE_FRESH_NS = 500_000_000
+# KOVA kova_turnjit_1231: the cruise field's freshness (CRUISE_FRESH_NS 0.5 s), CRUISE_STALE and CRUISE_REASONS are read in one place with
+# the automatic turn signal (engagement/pedal_resume.py lane_turn_cruise), the same values / 크루즈 칸 읽기·까닭은 한 곳(값 그대로)
 TURN_DESIRES = {LEFT: log.Desire.turnLeft, RIGHT: log.Desire.turnRight}  # 1, 2
 TURN_PLACES = slice(log.Desire.turnLeft, log.Desire.turnRight + 1)  # places 1 and 2 / 1·2칸
 MEMORY = "state_desire_q"  # the model's desire memory (state_pairs) / 모델 의도 기억칸
 STATES = ("off", "active", "clearing", "locked")  # custom.KovaModelMeta.LaneTurnState
 CRUISE_ON_KINDS = (CRUISE_ON, CRUISE_BRAKE_WAIT)
-CRUISE_STALE = "stale"
-CRUISE_REASONS = {CRUISE_WAIT_ENDED: "wait_end", CRUISE_CANCEL: "cancel", CRUISE_MAIN_OFF: "main_off", CRUISE_STALE: "cruise_stale"}
 LOCKING = ("opposite_steer", "bsm")
 # the short reasons of kovaModelMeta.laneTurnReason (the last change) / 까닭 글자
 REASONS = {
@@ -393,14 +389,9 @@ class LaneTurnModeld:
     self.read_frame = (self.read_frame + 1) % (READ_EVERY_ON if self.side is not None else READ_EVERY_OFF)
 
   def _cruise(self, sm, now_ns: int) -> str:
-    """kovaSelfdriveState.laneTurnCruise of a fresh valid message, CRUISE_STALE otherwise - the only cruise Lane Turn looks at."""
-    try:
-      kss, mono, valid = sm["kovaSelfdriveState"], int(sm.logMonoTime["kovaSelfdriveState"]), sm.valid["kovaSelfdriveState"]
-    except (KeyError, AttributeError, TypeError):
-      return CRUISE_STALE
-    if not valid or mono <= 0 or not 0 <= now_ns - mono <= CRUISE_FRESH_NS:
-      return CRUISE_STALE
-    return str(kss.laneTurnCruise)
+    """kovaSelfdriveState.laneTurnCruise of a fresh valid message, CRUISE_STALE otherwise - the only cruise Lane Turn looks at.
+    KOVA kova_turnjit_1231: read in one place with the automatic turn signal (pedal_resume.lane_turn_cruise, the same lines)."""
+    return lane_turn_cruise(sm, now_ns)
 
   @staticmethod
   def _auto_turn_lamp(side: str, NB) -> bool:

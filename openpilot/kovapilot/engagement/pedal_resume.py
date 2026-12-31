@@ -245,6 +245,26 @@ class PedalResume:
 # looks at (custom.capnp KovaSelfdriveState.laneTurnCruise, the same names). KOVA: Lane Turn 이 보는 크루즈 상태(capnp 이름 그대로).
 CRUISE_OFF, CRUISE_ON, CRUISE_BRAKE_WAIT = "off", "on", "brakeWait"
 CRUISE_WAIT_ENDED, CRUISE_CANCEL, CRUISE_MAIN_OFF = "waitEnded", "cancel", "mainOff"
+# KOVA kova_turnjit_1231 (janpoo 12/31 14:15:33 글 1588063039008145471 '3. 다'): the one read of that field, for Lane Turn
+# (lateral/lane_turn.py _cruise) and the automatic turn signal's turn lamp through the brake wait (navigation/nav_blinker.py), moved here
+# from lane_turn.py as it was - the same names, values and reasons. KOVA: 그 칸 읽기 한 곳(Lane Turn·자동 깜빡이), 값·까닭 그대로.
+# kovaSelfdriveState comes every 10 ms; older than this it is lost (the 0.5 s of the gateway's other cereal reads, CAR_CONTROL_FRESH_NS):
+# then cruise counts as off / 크루즈 상태 칸이 이보다 오래되면 꺼짐으로 봄(게이트웨이 cereal 0.5초와 같음)
+CRUISE_FRESH_NS = 500_000_000
+CRUISE_STALE = "stale"
+CRUISE_REASONS = {CRUISE_WAIT_ENDED: "wait_end", CRUISE_CANCEL: "cancel", CRUISE_MAIN_OFF: "main_off", CRUISE_STALE: "cruise_stale"}
+
+
+def lane_turn_cruise(sm, now_ns: int) -> str:
+  """kovaSelfdriveState.laneTurnCruise of a fresh valid message, CRUISE_STALE otherwise (no message, no logMonoTime or valid, not valid,
+  older than CRUISE_FRESH_NS). A message without the field raises (the callers decide). / 새 메시지의 그 칸, 아니면 stale."""
+  try:
+    kss, mono, valid = sm["kovaSelfdriveState"], int(sm.logMonoTime["kovaSelfdriveState"]), sm.valid["kovaSelfdriveState"]
+  except (KeyError, AttributeError, TypeError):
+    return CRUISE_STALE
+  if not valid or mono <= 0 or not 0 <= now_ns - mono <= CRUISE_FRESH_NS:
+    return CRUISE_STALE
+  return str(kss.laneTurnCruise)
 
 
 class BrakeWait:
