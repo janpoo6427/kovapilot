@@ -37,9 +37,19 @@ KOVA: (kova_sorstopfix_1229, 장푸님 12/29 13:18:25 'CAN·CAN FD 는 전달 �
 1587335941247467652 '1. B') ① 서라 상태 끝·② 출발 +0.3 한 단을 현대·기아 CAN 콤마 종방향에도 같은 숫자로(stop_go_hyundai_kia) —
 위 'CAN-FD 만'·'현대 CAN 차 바이트 같음'을 갈음 · 레이더 앞차를 쓰는 것(다가감·레이더 앞차 뒤 +0.15 첫 단)은 stop_go_available
 (CAN-FD) 그대로 · CAN 은 뒤로 굴러감 비트가 없어 0 중 '구름'은 바퀴(선 표시 꺼짐)로만 봄.
+
+kova_longsm4_1231 (janpoo 2026-12-31 23:05:20 message 1588196366163902517 -> the parent's decision 1588196963432529921 '정한 것' 3, 4):
+with the CAN-FD SCC stop form of this start (CarParams.kovaFlags CANFD_STOP_FORM - cruise.car_stop_form, off by default; opendbc
+car/hyundai/canfd_stop_form.py) 1 asks 0 instead of min(plan, 0) while the car is slower than the form's ENTRY_SPEED (0.7 m/s): the car
+controller sends StopReq with 0 there and the car stops by itself. a and b come first (as they are), and a plan below stopAccel (a
+stronger brake, E1) is sent as it is. Without the bit: as before.
+KOVA: (kova_longsm4_1231) 정차 칸 꼴 비트가 있는 시동이면 ① 이 시속 2.5 km(0.7 m/s) 밑에서 min(계획, 0) 대신 0(차 칸은 StopReq + 0 —
+차가 스스로 섬) · 안전 a·b 가 먼저(그대로) · stopAccel 밑 계획(E1 같은 센 제동)은 그대로 · 비트 없으면 그대로.
 """
 import math
 
+from opendbc.car.hyundai.canfd_stop_form import ENTRY_SPEED as STOP_FORM_ENTRY_SPEED  # KOVA kova_longsm4_1231
+from opendbc.car.hyundai.canfd_stop_form import stop_form_enabled  # KOVA kova_longsm4_1231
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
@@ -78,8 +88,9 @@ def rolling_back(rolling_backward: bool, v_ego: float) -> bool:
 
 class StopHold:
   """1 for one LongControl: the stopping state's output (the module text). A new stop (the state not stopping) starts over."""
-  def __init__(self, available: bool):
+  def __init__(self, available: bool, car_form: bool = False):
     self.available = available
+    self.car_form = bool(available and car_form)  # KOVA kova_longsm4_1231: the CAN-FD SCC stop form of this start
     self._reset()
 
   def _reset(self) -> None:
@@ -112,6 +123,10 @@ class StopHold:
       self.standing_frames = None
     if self.zero:
       return 0.0
+    # KOVA kova_longsm4_1231 (the module text): with the stop form slower than its entry speed 0 (StopReq on, the car stops by itself);
+    # a plan below stopAccel as before. KOVA: 정차 칸 꼴 — 시속 2.5 km 밑 0(stopAccel 밑 계획은 그대로)
+    if self.car_form and v_ego < STOP_FORM_ENTRY_SPEED and a_target >= stop_accel:
+      return 0.0
     return min(float(a_target), 0.0)
 
 
@@ -122,7 +137,8 @@ def apply_stop_go(loc, CS, a_target: float, output_accel: float) -> float:
   hold = getattr(loc, "kova_stop_hold", None)
   if hold is None:
     # KOVA kova_sorstopfix_1229 (janpoo 12/29 14:06:19 '1. B'): Hyundai / Kia CAN too. KOVA: 현대·기아 CAN 도 같은 셈
-    hold = loc.kova_stop_hold = StopHold(stop_go_hyundai_kia(loc.CP))
+    # KOVA kova_longsm4_1231: + the CAN-FD SCC stop form of this start (CarParams.kovaFlags CANFD_STOP_FORM). KOVA: + 정차 칸 꼴 비트
+    hold = loc.kova_stop_hold = StopHold(stop_go_hyundai_kia(loc.CP), car_form=stop_form_enabled(loc.CP))
   if not hold.available:
     return output_accel
   return hold.update(loc.long_control_state == LongCtrlState.stopping, bool(CS.standstill),

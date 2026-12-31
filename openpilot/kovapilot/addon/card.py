@@ -45,6 +45,7 @@ from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_au
 from openpilot.kovapilot.vehicle.auto_blinker import apply_adrv_blinker_hold  # KOVA kova_adrvhold2_1209
 from openpilot.kovapilot.vehicle.auto_blinker import read_adrv_blinker_hold  # KOVA kova_adrvonly2_1210
 from openpilot.kovapilot.vehicle.steer_torque_limit import apply_steer_torque_limit  # KOVA kova_latdelay_1219
+from openpilot.kovapilot.longitudinal.car_stop_form import apply_car_stop_form  # KOVA kova_longsm4_1231
 from openpilot.kovapilot.vehicle.stock_set_speed_tick import apply_set_speed_tick  # KOVA kova_teslatick_1219
 from openpilot.kovapilot.vehicle.radar_scc_check import RadarSccCheck, radar_scc_check_supported, read_radar_scc_moved
 from openpilot.selfdrive.pandad import can_list_to_can_capnp
@@ -328,6 +329,10 @@ class CarAddon:
     # chosen once per session, on the CAN cars of the 255 list only; the opendbc car controller reads it at update.
     # KOVA kova_latdelay_1219: 조향 힘 한도 비트(255 목록 CAN 차만, 시동마다 한 번 — 다음 시동부터), carcontroller 는 update 때 읽음.
     apply_steer_torque_limit(self.CP, self.params)
+    # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, the parent's decision '정한 것' 3, 4): the CAN-FD SCC stop form bit (cruise.car_stop_form,
+    # off by default), also chosen once per session, on the Hyundai/Kia CAN-FD radar cars with openpilot longitudinal only; the opendbc car
+    # controller reads it at update, controlsd from CarParams. KOVA: 정차 칸 꼴 비트(대상 차만, 시동마다 한 번 — 다음 시동부터).
+    apply_car_stop_form(self.CP, self.params)
     # KOVA kova_teslatick_1219 (janpoo 12/19 17:19:10 '1. A', 17:27:18 '추천대로 진행해봐'): the Tesla accelerator sync wheel tick bit, also
     # chosen once per session (cruise.accelerator_sync on and DisengageOnAccelerator off, the Model Y HW4.5 with openpilot longitudinal),
     # after the Hyundai flags (the same bit means the Hyundai stock HDA sync there). KOVA kova_teslatick_1219: 테슬라 휠 올림 비트(시동마다 한 번).
