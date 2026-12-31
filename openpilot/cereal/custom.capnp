@@ -115,6 +115,13 @@ struct KovaLongitudinalPlan @0xf35cc4560bbf6ec2 {
   # (a frame 0.5 s or more after it was taken, until every frame is under 0.2 s for 5 s: kovapilot/longitudinal/front_green.py
   # FrontGreenLate); KovaLink's status row of the setting shows '초록불 감지 늦음' (gateway/runtime_states.py). KOVA: 감지 늦음 → 맨 앞 초록 출발 꺼짐.
   kovaFrontGreenLate @4 :Bool;
+  # KOVA kova_longsm1_1231 (janpoo 12/31 23:05:20 message 1588196366163902517 '모든 판단을 검토하고 최종 결정만 물어봐', the parent's decision
+  # 1588196963432529921 '정한 것' 6): what decided each plan frame, for the log only (kovapilot/longitudinal/long_trace.py, always on) -
+  # the name of what set the final target (WIN_NAMES), the layers that turned the stop on or off (STOP_BITS, bit i = 1 << i) and the
+  # doors a standing car waited on (WAIT_BITS). Nothing reads them. KOVA: 최종 목표를 정한 것 이름 · 서라 겹 비트 · 서 있을 때 기다린 문 비트(기록만).
+  kovaLongWin @5 :Text;
+  kovaLongStop @6 :UInt32;
+  kovaLongWait @7 :UInt32;
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our driver monitoring off reason (was DriverMonitoringState @18 and its enum), sent by dmonitoringd just before

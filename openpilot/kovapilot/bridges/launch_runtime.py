@@ -82,6 +82,9 @@ class LaunchRuntime:
     # frames' clock). KOVA: 감지 늦음(맨 앞 초록 출발만 끔) · 찍힌 때 시계 차이
     self.front_green_late = False
     self.front_green_boot_ns = 0
+    # KOVA kova_longsm1_1231: this frame's lead-go inputs as the profile gets them (constrain), read only by the planner's log
+    # (long_trace.wait_bits: the front green door). KOVA: 이 장 따라 출발 입력 — 계측만 읽음(출발 셈 0)
+    self.trace_inputs: LeadGoInputs | None = None
 
   @property
   def lead_go_state(self) -> int:
@@ -196,6 +199,7 @@ class LaunchRuntime:
         path = self.front_green_path.update(sm.logMonoTime["modelV2"] * 1e-9, model_end_distance(sm), standing, go, go_on_s)
         late = bool(getattr(self, "front_green_late", False))
         lead_go = lead_go._replace(front_green=bool(allowed and path and not late and not self._new_model(now_ns) and first_in_line(sm, now_ns)))
+    self.trace_inputs = lead_go  # KOVA kova_longsm1_1231: 계측만(읽기 — 출발 셈 0)
     # KOVA kova_stopgo2_1223 ②: with the go cap also the standstill hold's pitch (CarControl.orientationNED) and rolling back.
     # KOVA: 출발 묶음이 켜진 차만 밀림 방지와 같은 경사·뒤로 굴러감을 넘김(그 밖은 지금 그대로).
     go_cap = {}
