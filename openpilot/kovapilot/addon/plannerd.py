@@ -34,6 +34,7 @@ from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOV
 from openpilot.kovapilot.longitudinal.cluster_speed import set_speed_ratio
 from openpilot.kovapilot.longitudinal.free_accel import SmallModelDrives, TurnAhead
 from openpilot.kovapilot.longitudinal.front_green import FrontGreenInput, FrontGreenPath, front_green_car  # KOVA kova_tlgreen_1230
+from openpilot.kovapilot.longitudinal.lead_go_one import LeadGoOneSetting, lead_go_one_car  # KOVA kova_longsm2_1231: 따라 출발 한 곳
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.limit_display import limit_targets  # KOVA kova_limitshow_1215: 상한 최종 목표(콤마 화면 숫자만)
 from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
@@ -174,6 +175,10 @@ def _plannerd_addon(CP, params, sm):
   if launch_runtime is not None and front_green_car(CP) and not getattr(launch_runtime, "lead_go_only", False):
     launch_runtime.front_green_path = FrontGreenPath()
     front_green_input = FrontGreenInput(params, CP)
+  # KOVA kova_longsm2_1231 (the parent's decision 1588196963432529921 '정한 것' 4·7): following the lead off in one place on the cars it is for,
+  # by its setting read every second (lead_go_one.py); every other car and VW MEB: none, as before. KOVA: 따라 출발 한 곳 — 대상 차만 설정 읽음
+  if launch_runtime is not None and lead_go_one_car(CP) and not getattr(launch_runtime, "lead_go_only", False):
+    launch_runtime.lead_go_one = LeadGoOneSetting(params, CP)
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
   # KOVA kova_sorfixc_1230: none on the Denso radar (vehicle/denso_radar.py: side distance scale not known), as without radar - so no

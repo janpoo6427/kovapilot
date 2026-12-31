@@ -85,6 +85,11 @@ class LaunchRuntime:
     # KOVA kova_longsm1_1231: this frame's lead-go inputs as the profile gets them (constrain), read only by the planner's log
     # (long_trace.wait_bits: the front green door). KOVA: 이 장 따라 출발 입력 — 계측만 읽음(출발 셈 0)
     self.trace_inputs: LeadGoInputs | None = None
+    # KOVA kova_longsm2_1231 (janpoo 12/31 23:05:20 message 1588196366163902517, the parent's decision 1588196963432529921 '정한 것' 4·7):
+    # following the lead off in one place (launch_profile._lead_go_one) while this setting reads on - plannerd makes it on the cars it is for
+    # (lead_go_one.py LeadGoOneSetting: Hyundai / Kia CAN-FD with openpilot longitudinal and a radar); None (every other car, VW MEB): off.
+    # KOVA: 따라 출발 한 곳 설정(대상 차만 plannerd 가 만듦, None = 끔·지금 그대로)
+    self.lead_go_one = None
 
   @property
   def lead_go_state(self) -> int:
@@ -207,6 +212,10 @@ class LaunchRuntime:
       go_cap = {"pitch": pitch_deg(list(sm["carControl"].orientationNED)), "rolling_backward": bool(state.kovaRollingBackward)}
     if creep_travel_m is not None:  # KOVA kova_jamfix_1223 ②: 다가간 정차만 넘김(없으면 지금 부름 그대로)
       go_cap["creep_travel_m"] = creep_travel_m
+    # KOVA kova_longsm2_1231: the setting of this frame (read every second) on the launch state's flag; None or lead_go_only: off as before.
+    # KOVA: 이 장 설정(1초마다 읽음)을 출발 상태기 깃발에 — None·MEB 는 끔
+    setting = getattr(self, "lead_go_one", None)
+    self.profile.lead_go_one = bool(setting is not None and not self.lead_go_only and setting.update(now_ns))
     out = self.profile.constrain(
       self._observation(sm, now_ns) if allowed and getattr(self, "radar_leads", True) else None,  # KOVA kova_sorfixc_1230: radar_leads
       allowed=allowed, standing=standing, v_ego=state.vEgo,

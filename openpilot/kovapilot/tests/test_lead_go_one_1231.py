@@ -17,13 +17,17 @@ from opendbc.car.structs import car
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
+from openpilot.kovapilot.config.kova_params import bundled_setting
 from openpilot.kovapilot.config.personality_weights import LAUNCH_PROFILE, personality_value
+from openpilot.kovapilot.longitudinal import lead_go_one as lgo
 from openpilot.kovapilot.longitudinal import long_trace as lt
 from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile, LeadGoState
 from openpilot.kovapilot.longitudinal.lead_restart import (DEPARTURE_CONFIRM_NS, LEAD_GO_ALERT_DEPARTURE_MPS, LEAD_GO_DEPARTURE_M,
                                                            LEAD_GO_DEPARTURE_MPS, LEAD_GO_FOLLOW_DEPARTURE_M)
+from openpilot.kovapilot.longitudinal.stand_creep import creep_car
 from openpilot.kovapilot.tests import test_lead_go_1207 as lg
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
+from openpilot.kovapilot.tests.test_jamfix_1223 import car_params
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 
 P = lg.P
@@ -32,9 +36,11 @@ ASIDE = 1.3  # m aside: outside the near cell (1.0 m), inside the wide one (1.8 
 LATER = 2.0  # s: the lead leaves this much later than test_lead_go_1207's (we roll in and stand first). KOVA: 굴러 들어와 선 뒤 떠남
 
 
-def drive(on, *, seconds=10.0, lead=lg.scene_lead, model=lg.scene_model, closed=False, v0=0.0, level=P.standard, runtimes=None):
+def drive(on, *, seconds=10.0, lead=lg.scene_lead, model=lg.scene_model, closed=False, v0=0.0, level=P.standard, runtimes=None,
+          direct=True):
   """test_lead_go_1207.drive (the same planner, runtime, inputs and closed loop) with the one place: on True / False (the setting read off) /
-  None (no setting); v0 > 0 rolls in from that speed (closed loop then). Per frame dict(t, v, a, stop, src, lg, fol, win, stops, waits).
+  None (no setting); v0 > 0 rolls in from that speed (closed loop then); direct: also set the launch state's flag (else LaunchRuntime alone
+  sets it from the setting). Per frame dict(t, v, a, stop, src, lg, fol, win, stops, waits).
   KOVA: test_lead_go_1207.drive 와 같은 틀 + 한 곳 켬/끔/없음 · v0 로 굴러 들어옴."""
   cp = car.CarParams.new_message(openpilotLongitudinalControl=True, pcmCruise=False, longitudinalActuatorDelay=0.2)
   planner = LongitudinalPlanner(cp)
@@ -69,7 +75,7 @@ def drive(on, *, seconds=10.0, lead=lg.scene_lead, model=lg.scene_model, closed=
     lg.set_lead(sm, ld, x, v)
     lg.set_model(sm, *model(t, v), v=v)
     runtime.select(level)
-    if on is not None:
+    if on is not None and direct:
       runtime.profile.lead_go_one = on  # what LaunchRuntime.constrain sets from its setting every frame
     planner.update(sm, launch=runtime, now_ns=now)
     a, stop = float(planner.output_a_target), bool(planner.output_should_stop)
@@ -248,3 +254,48 @@ def test_another_car_still_ends_it_at_once(change):
   on, off = drive(True, lead=lead), drive(False, lead=lead)
   assert on[at - 1]["lg"] == LeadGoState.following and on[at]["lg"] == LeadGoState.none and on[at]["stop"]
   assert plan(on) == plan(off)
+
+
+# --- the switch and the cars (kova_longsm2_1231 commit 3: the parent's decision '정한 것' 4, 7) ---------------------------------------------------
+
+@pytest.mark.parametrize("name,long,radar,on", [("HYUNDAI_IONIQ_9", True, True, True), ("KIA_EV6", True, True, True),
+                                                ("HYUNDAI_IONIQ_9", True, False, False), ("HYUNDAI_IONIQ_9", False, True, False),
+                                                ("HYUNDAI_SONATA", True, True, False), ("TOYOTA_RAV4_TSS2", True, True, False),
+                                                ("TESLA_MODEL_Y", True, True, False)])
+def test_the_cars_are_the_stand_creeps(name, long, radar, on):
+  # Hyundai / Kia CAN-FD with openpilot longitudinal and a radar only (the stand creep's door); Hyundai CAN, Toyota, Tesla: never
+  CP = car_params(name, long=long, radar=radar)
+  assert lgo.lead_go_one_car(CP) == creep_car(CP) == on
+  assert not lgo.lead_go_one_car(None)
+
+
+def test_the_setting():
+  s = bundled_setting(lgo.LEAD_GO_ONE_KEY)
+  assert (s["defaultValue"], s["offValue"], s["errorValue"], s["groupId"], s["options"]) == (1, 0, 0, "cruise", [0, 1])
+  assert s["readers"] == ["openpilot.kovapilot.longitudinal.lead_go_one"]
+  assert [d.get("condition") for d in s["dependencies"]] == ["openpilotLongitudinalApplied"]
+
+
+def test_read_every_second_and_only_on_its_cars(monkeypatch):
+  reads = []
+  monkeypatch.setattr(lgo, "read_lead_go_one", lambda params, CP: reads.append(CP.carFingerprint) is None)
+  s = lgo.LeadGoOneSetting(None, car_params("HYUNDAI_IONIQ_9"))
+  assert s.update(0) and s.update(lgo.SETTING_READ_NS - 1) and len(reads) == 1
+  assert s.update(lgo.SETTING_READ_NS) and len(reads) == 2
+  assert not lgo.LeadGoOneSetting(None, car_params("HYUNDAI_SONATA")).update(0) and len(reads) == 2
+  monkeypatch.setattr(lgo, "read_lead_go_one", lambda params, CP: False)
+  assert not lgo.LeadGoOneSetting(None, car_params("HYUNDAI_IONIQ_9")).update(0)
+
+
+def test_a_broken_read_is_off():
+  assert lgo.read_lead_go_one(object(), car_params("HYUNDAI_IONIQ_9")) is False and lgo.read_lead_go_one_saved(object()) == 0
+
+
+@pytest.mark.parametrize("on", [None, False, True])
+def test_the_runtime_sets_the_flag_from_its_setting(on):
+  # LaunchRuntime alone (no direct flag): the same frames as with the flag set directly, and the flag as its setting reads
+  runtimes = []
+  rows = drive(on, lead=aside, direct=False, runtimes=runtimes)
+  assert rows == drive(on, lead=aside)
+  assert runtimes[0].profile.lead_go_one is bool(on) and (runtimes[0].lead_go_one is None) == (on is None)
+  assert LaunchRuntime().lead_go_one is None
