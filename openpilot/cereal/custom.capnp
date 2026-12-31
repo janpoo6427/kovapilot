@@ -24,6 +24,25 @@ struct KovaSelfdriveState @0x81c2f05a394cf4af {
   kovaPreparing @3 :Bool;
   # KOVA distance button levels: 3, or 4 once the car reported its own cruise gap level 4 (carState.pcmCruiseGap)
   personalityLevels @4 :UInt8;
+  # KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn (steering.lane_turn_desire,
+  # kovapilot/lateral/lane_turn.py) looks at, made by selfdrived in the same step as selfdriveState (kovapilot/addon/selfdrived.py,
+  # engagement/pedal_resume.py BrakeWait): on = selfdriveState.enabled of this step; brakeWait = the brake alone ended cruise on a car
+  # whose pedal resume engages again (Hyundai/Kia automatic cruise), while it is pressed and AUTHORITY_WAIT_NS (0.5 s) after the release;
+  # the rest is off, told apart by what ended it (kept until cruise is on again): waitEnded = that brake wait ended 0.5 s after the
+  # release, cancel = the cancel button, mainOff = MAIN off, off = anything else (no cruise yet, a fault, the brake on another car, ...).
+  # Lane Turn takes on and brakeWait as cruise on, every other value as off. A level, so a 20 Hz reader misses none of it.
+  # KOVA kova_laneturn_1231: Lane Turn 이 보는 크루즈 상태 — on = 이 걸음 selfdriveState.enabled · brakeWait = 페달 다시 켜기 차에서 브레이크만으로 꺼진 뒤
+  # 밟는 동안·뗀 뒤 0.5초 · 그 밖은 꺼짐(끝난 까닭대로: waitEnded 대기 끝(0.5초) · cancel 취소 버튼 · mainOff MAIN 끔 · off 그 밖, 다시 켜질 때까지 그대로).
+  laneTurnCruise @5 :LaneTurnCruise;
+
+  enum LaneTurnCruise {
+    off @0;        # cruise off (anything but the three below) / 크루즈 꺼짐(아래 셋 밖)
+    on @1;         # = selfdriveState.enabled of this step / 이 걸음 selfdriveState.enabled
+    brakeWait @2;  # ended by the brake on a pedal resume car: pressed, and 0.5 s after the release / 브레이크 대기
+    waitEnded @3;  # off: the brake wait ended 0.5 s after the release without cruise on again / 대기 끝(0.5초)
+    cancel @4;     # off: the cancel button ended cruise or its brake wait / 취소 버튼
+    mainOff @5;    # off: MAIN off ended cruise or its brake wait / MAIN 끔
+  }
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our modelV2.meta fields (were ModelDataV2.MetaData @10~18), sent by modeld just before modelV2 (Event

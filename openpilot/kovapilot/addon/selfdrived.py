@@ -39,6 +39,7 @@ from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.settings_not_applied import boot_settings_not_applied  # KOVA kova_kovaweb_1216_fix3b (D9 A)
 from openpilot.kovapilot.engagement.restart_car import restart_car_alerts, restart_car_needed  # KOVA kova_seltosrestart_1225
 from openpilot.kovapilot.engagement.radar_restart import RadarRestart, restart_alerts  # KOVA kova_palimoved_1228
+from openpilot.kovapilot.engagement.pedal_resume import CRUISE_OFF, BrakeWait  # KOVA kova_laneturn_1231: the cruise state of Lane Turn
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
                                                              dashcam_mode_after_hold)
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -142,6 +143,12 @@ class SelfdriveDAddon:
   # KOVA kova_palimoved_1228 (janpoo 12/28 14:31:34 '3.A', 15:15:10 '차량을 한정짓지마'): this start's radar check newly kept 'moved' (made in
   # _kova_init; a SelfdriveD made without __init__ has none = the alerts as they are). KOVA: 이 시동 레이더 확인이 '옮겨짐'을 새로 저장했나
   radar_restart: RadarRestart | None = None
+  # KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn looks at (kovaSelfdriveState.laneTurnCruise)
+  # of this step and its brake wait (made at the first step; a SelfdriveD made without __init__ makes it then too)
+  # KOVA kova_laneturn_1231: Lane Turn 이 보는 이 걸음 크루즈 상태 · 브레이크 대기(첫 걸음에 만듦)
+  lane_turn_cruise = CRUISE_OFF
+  lane_turn_brake_wait: BrakeWait | None = None
+  lane_turn_failed = False
 
   def _kova_init(self) -> None:
     """Right after the stock StateMachine (as these were in SelfdriveD.__init__)."""
@@ -445,6 +452,7 @@ class SelfdriveDAddon:
       ss.alwaysOnLateralActive = self.always_lateral.active
       ss.alwaysOnLateralDriverOff = self.always_lateral.driver_off
     ss.kovaPreparing = self.auto_engage is not None and self.auto_engage.preparing
+    ss.laneTurnCruise = self.lane_turn_cruise  # KOVA kova_laneturn_1231: made in _kova_after_state of this step
     self.pm.send('kovaSelfdriveState', msg)
 
   def _kova_before_state(self, CS) -> tuple[bool, bool]:
@@ -531,4 +539,30 @@ class SelfdriveDAddon:
         was_enabled=was_enabled, enabled=self.enabled, now_ns=time.monotonic_ns())
     if isinstance(runtime, AutoEngageRuntime):
       runtime.note_engagement(self.enabled)  # KOVA kova_engagesound_1220: after this step's sounds
+    self._kova_lane_turn_cruise(CS, was_enabled)  # KOVA kova_laneturn_1231: reads this step only (kovaSelfdriveState.laneTurnCruise)
     return quiet_brake, quiet_engage
+
+  def _kova_lane_turn_cruise(self, CS, was_enabled: bool) -> None:
+    """KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn looks at, from this step after
+    the state machine (engagement/pedal_resume.py BrakeWait): on = self.enabled (what selfdriveState.enabled of this step sends), brakeWait
+    from the step the brake alone ended cruise on a pedal resume car (AutoEngageRuntime.brake_ended_cruise), its end and the off values.
+    It reads only: the pedal resume, the automatic engagement, the state file, the sounds, the alerts, selfdriveState, onroadEvents and what
+    goes to carControl and panda are as before. Never raises: an error is logged once and gives off.
+    KOVA: 이 걸음(상태 기계 뒤)을 읽기만 해 Lane Turn 크루즈 상태를 셈 — 기존 판단·상태 파일·소리·알림·보내는 것 바꿈 0, 오류면 off(한 번 기록)."""
+    try:
+      if self.lane_turn_brake_wait is None:
+        self.lane_turn_brake_wait = BrakeWait()
+      runtime = self.auto_engage if isinstance(self.auto_engage, AutoEngageRuntime) else None
+      ended = runtime is not None and runtime.brake_ended_cruise(CS, self.events, was_enabled=was_enabled, enabled=self.enabled)
+      resumes, cancel_state, pending = runtime.pedal_reads() if runtime is not None else (False, False, False)
+      self.lane_turn_cruise = self.lane_turn_brake_wait.update(
+        now_ns=time.monotonic_ns(), enabled=bool(self.enabled), ended_by_brake=bool(ended), resumes_on_pedal=bool(resumes),
+        cancel_state=bool(cancel_state), cancel_pressed=any(be.type == ButtonType.cancel for be in CS.buttonEvents),
+        cruise_available=bool(CS.cruiseState.available),
+        driving=CS.gearShifter == car.CarState.GearShifter.drive and bool(CS.canValid), brake_pressed=bool(CS.brakePressed),
+        resume_pending=bool(pending))
+    except Exception:
+      self.lane_turn_cruise = CRUISE_OFF
+      if not self.lane_turn_failed:
+        self.lane_turn_failed = True
+        cloudlog.exception("kova_laneturn: the cruise state of Lane Turn failed, off")
