@@ -39,7 +39,8 @@
   {"key": "cruise.openpilot_longitudinal", "groupId": "engagement", "order": 100, "bundleId": null, "parent": null, "defaultValue": 0},
   {"key": "software.auto_update", "groupId": "software", "order": 100, "bundleId": null, "parent": null, "defaultValue": 1},
   {"key": "cruise.front_green_go", "groupId": "cruise", "order": 175, "bundleId": null, "parent": null, "defaultValue": 1},
-  {"key": "cruise.lead_go_one", "groupId": "cruise", "order": 176, "bundleId": null, "parent": null, "defaultValue": 1}
+  {"key": "cruise.lead_go_one", "groupId": "cruise", "order": 176, "bundleId": null, "parent": null, "defaultValue": 1},
+  {"key": "cruise.car_stop_form", "groupId": "cruise", "order": 177, "bundleId": null, "parent": null, "defaultValue": 0}
  ],
  "conditions": ["openpilotLongitudinalApplied", "openpilotCruiseSpeedOwner", "roadLimitSyncCapable", "stockCruiseSpeedOwner", "acceleratorDisengagementOff", "independentLateralControl", "blindSpotMonitor", "blinkerOutput", "radarTracks", "handsOffClearCapable", "autoCruiseCapable", "laneDepartureHaptic", "adrvBlinkerHold", "torqueSteering", "steerTorqueLimitRaisable", "angleSteering", "hillRollbackHold"],
  "condition_states": {}

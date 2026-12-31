@@ -331,6 +331,16 @@
       }
     },
     {
+      "id": "cruise.car_stop_form",
+      "name": "마지막 정차를 차에 맡김",
+      "state": "supported",
+      "reason": null,
+      "guide": {
+        "ko": "'마지막 정차를 차에 맡김' 설정이 보이려면: ① 'openpilot 종방향 제어'를 켜고(P에서 정차) 다시 시동하기",
+        "en": "To show 'Hand the last stop to the car': 1. turn on 'openpilot longitudinal control' (stopped in Park) and start the car again"
+      }
+    },
+    {
       "id": "cruise.openpilot_longitudinal",
       "name": null,
       "state": "supported",

@@ -32,7 +32,8 @@ REBOOT = {"steering.always_on", "steering.stock_hands_off_clear", "steering.auto
           # KOVA kova_smallfirst_1217: labs.small_model_first was here; KOVA kova_smallfirst2_1227: retired (no setting)
           "steering.lateral_delay",  # KOVA kova_latdelay_1219: read once when lagd starts (next start)
           "steering.torque_limit",  # KOVA kova_latdelay_1219: card's bit once per start (next start)
-          "steering.low_speed_gain"}  # KOVA kova_lowsteer_1219: read once when the torque controller is made (next start)
+          "steering.low_speed_gain",  # KOVA kova_lowsteer_1219: read once when the torque controller is made (next start)
+          "cruise.car_stop_form"}  # KOVA kova_longsm4_1231: card's bit once per start (next start)
 
 
 class Params:
