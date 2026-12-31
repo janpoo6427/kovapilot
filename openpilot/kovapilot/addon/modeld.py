@@ -25,6 +25,8 @@ from openpilot.kovapilot.lateral.lane_centering import model_key as lane_centeri
 # KOVA kova_lowspeedsteer_1222: modeld makes kova.LowSpeedCurvature (the labs low speed curvature) / 저속에서 필요한 만큼 꺾기
 from openpilot.kovapilot.lateral.low_speed_curvature import LowSpeedCurvature  # noqa: F401
 from openpilot.kovapilot.lateral.lane_guard import ModeldLaneGuard, lane_guard  # KOVA kova_id4laneguard_1224: MEB 저속 차선 넘음 방지
+# KOVA kova_laneturn_1231: modeld makes kova.LaneTurnModeld (the labs Lane Turn) next to LaneCurvature / 실험실 Lane Turn
+from openpilot.kovapilot.lateral.lane_turn import LaneTurnModeld  # noqa: F401
 from openpilot.kovapilot.vehicle.model_provenance import BIG, LOCAL, ModelProvenance
 from openpilot.selfdrive.modeld.helpers import BigModelMismatch, check_big_model_file, selected_big_sha
 
@@ -144,6 +146,14 @@ class LaneCurvature:
   """Lane centering, the lane guard (VW MEB, kova_id4laneguard_1224), the curve assist, the return and the settle on top of the
   model curvature, after the meta fields."""
 
+  # KOVA kova_laneturn_1231: the LaneTurnModeld of this modeld (it sets itself here); while it is on nothing of lane centering and the lane
+  # guard is added (their own steps go on), the rest as it is. KOVA: Lane Turn 켬 동안 가운데 보정·넘음 방지 더하기만 0
+  lane_turn = None
+
+  def _kova_lane_turn_on(self) -> bool:
+    lane_turn = self.lane_turn
+    return lane_turn is not None and bool(lane_turn.active)
+
   def __init__(self, CP=None):
     guard = lane_guard(CP, DT_MDL) if CP is not None else None
     self.guard = ModeldLaneGuard(guard, GuardConditions(setting=1, low=0)) if guard is not None else None
@@ -162,12 +172,17 @@ class LaneCurvature:
       LCN.set_model_key(lane_centering_model_key(chestnut, models.big_sha, models.provenance.record()))
     centering = LCN.update_modeld(sm, modelv2_send.modelV2, driver_cs, DH.lane_change_state, ALC, v_ego, kova_meta)
     LCN.publish(kova_meta)
+    if self._kova_lane_turn_on():  # KOVA kova_laneturn_1231: Lane Turn on - no centering added (its record: nothing added)
+      centering = 0.0
+      kova_meta.kovaLaneCenteringAccel = 0.0
     if centering != 0.0:
       modelv2_send.modelV2.action.desiredCurvature = corrected_curvature(action.desiredCurvature, centering)
     # KOVA kova_id4laneguard_1224: below 30 km/h a VW MEB is held off the lane lines (lateral/lane_guard.py); its lateral
     # acceleration goes out as kovaLaneCenteringAccel while lane centering gives none. KOVA: 저속 차선 넘음 방지(기록은 같은 칸).
     if self.guard is not None:
       guard = self.guard.update(sm, modelv2_send.modelV2, driver_cs, DH.lane_change_state, ALC, v_ego, kova_meta)
+      if self._kova_lane_turn_on():  # KOVA kova_laneturn_1231: Lane Turn on - no lane guard added
+        guard = 0.0
       if guard != 0.0:
         modelv2_send.modelV2.action.desiredCurvature = float(modelv2_send.modelV2.action.desiredCurvature) + guard
         if centering == 0.0:

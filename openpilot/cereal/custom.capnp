@@ -66,6 +66,29 @@ struct KovaModelMeta @0xaedffd8f31e7b55d {
   # (kovapilot AutoLaneChange.steer_hold); controlsd passes it in CarControl.kovaSteerHold. False on every other car.
   # KOVA kova_teslasoftovimpl_1211 4차: 붙듦(② 뒤 모델이 차선 변경을 끝낼 때까지 다시 안 잡음) — 다른 차는 늘 거짓.
   kovaSteerHold @8 :Bool;
+  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 글 1587676860186238998 '1 A·2 승인', 12/31 07:08:47 글 1587955641354293329 'B'): Lane Turn
+  # (labs steering.lane_turn_desire, kovapilot/lateral/lane_turn.py) - the side of the turn desire it gives the model, its state (off;
+  # active; clearing = the frame it ended, the turn places 1 and 2 of the models' desire memory cleared before the next model frame;
+  # locked = ended by the driver's opposite steering or the blind spot, not again until that turn signal goes off), the short reason of
+  # its last change, and the model's turn probability of this frame (desireState turnLeft + turnRight, the record only).
+  # KOVA kova_laneturn_1231: Lane Turn 기록 — 방향·상태(off·active·clearing 끝난 장·locked 막음)·까닭·모델 회전 확률(기록만).
+  laneTurnDirection @9 :LaneTurnDirection;
+  laneTurnState @10 :LaneTurnState;
+  laneTurnReason @11 :Text;
+  laneTurnProb @12 :Float32;
+
+  enum LaneTurnDirection {
+    none @0;
+    left @1;
+    right @2;
+  }
+
+  enum LaneTurnState {
+    off @0;
+    active @1;    # the turn desire goes to the model / 회전 의도를 모델에 넣는 중
+    clearing @2;  # the frame it ended: the next model frame has no turn desire and turn places 1, 2 cleared / 끝난 장
+    locked @3;    # ended by the opposite steering or the blind spot, until that turn signal goes off / 막음
+  }
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our longitudinalPlan fields (were LongitudinalPlan @41~44), sent by plannerd just before longitudinalPlan

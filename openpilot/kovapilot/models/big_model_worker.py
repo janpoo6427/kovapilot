@@ -290,6 +290,9 @@ class Worker:
       return False
     info = {"vision_input_names": list(getattr(self.model, "vision_input_names", ("img", "big_img"))),
             "output_slices": getattr(self.model, "output_slices", None), "rss_mb": _rss_mb()}
+    # KOVA kova_laneturn_1231: the form of the desire inputs for Lane Turn (kovapilot/lateral/lane_turn.py memory_length) / 의도 입력 꼴
+    info["desire_shapes"] = {name: list(spec[0]) for name, spec in (getattr(self.model, "input_shapes", None) or {}).items()
+                             if name in ("desire", "state_desire_q")}
     try:  # kova_bigtiming_1221: the marks of each RUN (never raises: None, the frames untimed)
       from openpilot.kovapilot.models import big_timing
       on = big_timing.ON if self.timing_on is None or int(self.timing_on) < 0 else bool(int(self.timing_on))
@@ -332,6 +335,11 @@ class Worker:
       tm.begin()
     t0 = time.perf_counter()
     try:
+      if a.get("kova_turn_clear"):
+        # KOVA kova_laneturn_1231: Lane Turn ended - the turn places 1 and 2 of this model's desire memory, of its NaN hold copy and its
+        # desire record to 0 before this run (kovapilot/lateral/lane_turn.py clear_turn_memory). KOVA: 이 런 앞에서 1·2칸 비움
+        from openpilot.kovapilot.lateral.lane_turn import clear_turn_memory
+        clear_turn_memory(m)
       payload = m.run(bufs, a["tf"], a["in"], after_enqueue)
     except RuntimeError as e:
       bad = getattr(m, "kova_nonfinite", None)

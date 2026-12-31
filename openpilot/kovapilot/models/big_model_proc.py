@@ -351,6 +351,12 @@ class BigModelProxy:
     self.backup: RemoteBackup | None = None
     # kova_bigtiming_1221: the 1 s timing line of this big model (None: big_timing.ON off) / 1초 단계 시간 줄
     self.kova_timing = big_timing.FrameTiming() if big_timing.ON else None
+    # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 '2. 승인'): Lane Turn (kovapilot/lateral/lane_turn.py) - the form of the child model's
+    # desire inputs from its LOADED answer (None: an answer without them, Lane Turn unsupported on it) and the request to clear the turn
+    # places of its desire memory before the next RUN (the child clears, its NaN hold copy too: big_model_worker.Worker.on_run)
+    # KOVA kova_laneturn_1231: 자식 모델 의도 입력 꼴(LOADED 답) · 다음 RUN 에 실을 회전 칸 비우기 요청
+    self.kova_desire_shapes = info.get("desire_shapes")
+    self.kova_turn_clear = False
 
   @property
   def kova_pid(self) -> int:
@@ -385,6 +391,9 @@ class BigModelProxy:
       (getattr(gpu, "sends", 0) + 1) % SMU_EVERY == 1
     args = {"tf": {k: np.asarray(transforms[k], dtype=np.float32) for k in self.vision_input_names},
             "in": {k: np.array(v) for k, v in inputs.items()}, "smu": smu}
+    if self.kova_turn_clear:  # KOVA kova_laneturn_1231: the child clears the turn places before this run / 자식이 이 런 앞에서 비움
+      args["kova_turn_clear"] = True
+      self.kova_turn_clear = False
     wait = FIRST_FRAME_WAIT_S if self.kova_frames == 0 else FRAME_WAIT_S
     if self.kova_frames == 0 and self.kova_first_wait_s is not None:
       wait = self.kova_first_wait_s  # kova_egpu3ga_1224: a hand-over while moving (small_first.MOVING_FIRST_WAIT_S)

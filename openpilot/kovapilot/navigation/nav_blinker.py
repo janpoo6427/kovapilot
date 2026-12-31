@@ -319,6 +319,7 @@ class NavBlinker:
     self.v_prev = math.inf  # carState.vEgo at the previous model frame
     # the turn journey
     self.turn_side: str | None = None
+    self.turn_type: int | None = None  # KOVA kova_laneturn_1231: the TMAP turnType that lit turn_side (Lane Turn takes TURN_CODES only)
     self.turn_point = 0.0  # odo at the guide point
     self.turn_frames = 0
     self.turn_rotation = 0.0  # rad the car's heading turned toward turn_side since it came on (moving only)
@@ -529,6 +530,7 @@ class NavBlinker:
     if self.wait_reason:
       return None
     self.turn_side, self.turn_point, self.turned, self.turn_frames = guidance.side, point, False, 0
+    self.turn_type = guidance.turn_type  # KOVA kova_laneturn_1231: a read for Lane Turn (a turn, not a ramp) / 읽기만
     self.turn_rotation, self.heading_prev = 0.0, car_heading(CC)
     return self.turn_side
 

@@ -20,6 +20,19 @@ LANE_MIN_PROB = 0.2  # below this the app hides even an already shown ego lane l
 # KOVA kova_lcdisplay_1205: clusterLaneChange only from a carControl this new and valid, the same 0.5 s as the other cereal
 # sources (parked_setting.fresh_message); a missing service (older test samples) is not fresh
 CAR_CONTROL_FRESH_NS = 500_000_000
+# KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 '2. 승인'): laneTurn only from a kovaModelMeta this new and valid (the same 0.5 s); left out
+# otherwise (an older kovapilot, an old record) and the app draws nothing (as clusterLaneChange). KOVA: 0.5초 안·valid 일 때만, 없으면 칸 없음
+LANE_TURN_FRESH_NS = 500_000_000
+
+
+def lane_turn_fields(meta) -> dict:
+  """KOVA kova_laneturn_1231: {'laneTurn': {direction: none|left|right, state: off|active|clearing|locked, reason: the short reason or None}}
+  from kovaModelMeta (kovapilot/lateral/lane_turn.py REASONS), {} when it cannot be read. KOVA: Lane Turn 기록(방향·상태·까닭)."""
+  try:
+    direction, state, reason = str(meta.laneTurnDirection), str(meta.laneTurnState), str(meta.laneTurnReason)
+  except (AttributeError, TypeError):
+    return {}
+  return {"laneTurn": {"direction": direction, "state": state, "reason": reason or None}}
 
 
 def _kova(sm, name):
@@ -257,6 +270,9 @@ def road_scene(sm, now_ns, auto_lane_change_setting: int | None = None, radar_ob
   fresh_model = fresh_message(sm, now_ns, "modelV2")
   scene.update(auto_lane_change_fields(sm["modelV2"] if fresh_model else None, car,
                                        auto_lane_change_setting, _kova(sm, "kovaModelMeta") if fresh_model else None))  # KOVA
+  # KOVA kova_laneturn_1231: Lane Turn's record from a kovaModelMeta within LANE_TURN_FRESH_NS and valid, left out otherwise
+  if _fresh(sm, now_ns, "kovaModelMeta", LANE_TURN_FRESH_NS):
+    scene.update(lane_turn_fields(_kova(sm, "kovaModelMeta")))
   # KOVA kova_lcdisplay_1205: the cluster lane change display (carControl.hudControl), left out without a fresh carControl
   if _fresh(sm, now_ns, "carControl", CAR_CONTROL_FRESH_NS):
     scene.update(cluster_lane_change_fields(sm["carControl"]))

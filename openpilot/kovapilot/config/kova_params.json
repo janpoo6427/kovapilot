@@ -1104,6 +1104,34 @@
       "availability": "available"
     },
     {
+      "key": "steering.lane_turn_desire",
+      "statusTitle": {"ko": "회전 의도", "en": "Turn intent"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.lane_turn"],
+      "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+      ],
+      "groupId": "labs",
+      "order": 105,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "저속 회전 의도 (Lane Turn)", "en": "Low-speed turn intent (Lane Turn)"},
+      "description": {
+        "ko": "시속 25 km 밑에서 연결된 내비 앱(TMAP)이 100 m 안에서 좌·우회전을 안내하고 같은 쪽 방향지시등(운전자 레버, 또는 자동 방향지시등이 그 회전 안내로 켠 것)이 켜져 있으면 주행 모델에 그쪽 회전 의도를 넣습니다. 크루즈와 조향이 켜진 D에서만 켜지고, 서 있거나 브레이크로 잠깐 대기하는 동안(뗀 뒤 0.5초)에는 이어 갑니다. 방향지시등을 끄거나 반대쪽을 켜거나, 시속 28 km 를 넘거나, 핸들을 반대로 돌리거나, 그쪽 후측방 경고·차선 변경·크루즈 꺼짐이면 바로 끝나고 모델의 회전 기억을 지웁니다. 켠 동안에는 차로 가운데 보정을 더하지 않습니다. 실험실 기능을 켜고 openpilot 종방향 제어를 쓸 때만 고를 수 있습니다. 바로 적용됩니다(끄면 1초 안). 차에서는 아직 확인 전입니다.",
+        "en": "Below 25 km/h, when the connected navigation app (TMAP) guides a left or right turn within 100 m and the turn signal of that side is on (the driver's stalk, or the automatic turn signal lit for that turn), it gives the driving model the turn intent of that side. It turns on only in Drive with cruise and steering on, and goes on while standing or in the short brake wait (0.5 s after the release). Turning the signal off or the other one on, going faster than 28 km/h, steering the other way, the blind spot on that side, a lane change or cruise off end it at once and clear the model's turn memory. While it is on no lane centering is added. Only with Labs features on and openpilot longitudinal control. Applies at once (off within 1 s). Not checked on a car yet."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "applyTiming": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "engagement.hill_rollback_hold",
       "statusTitle": {"ko": "오르막 밀림 잡기", "en": "Hill rollback brake"},
       "offValue": 0,
