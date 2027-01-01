@@ -380,9 +380,18 @@ def test_kova_the_cut_acts_in_the_same_frame_and_the_pull_comes_back_slowly():
   c = Centering()
   settle(c, sample(speed, curve(k, 0.5, car_in=0.05), model_curvature=k), 3.)
   assert c.accel < -0.1  # pulling out (to the left)
-  # the car drifts 1 cm past the centre to the outside: 0 at once, not over the 0.5 s smoothing
-  assert c.update(sample(speed, curve(k, 0.5, car_in=-0.01), model_curvature=k)) == 0.
-  assert c.cut and c.accel == 0. and c.blend == 1.
+  # KOVA kova_rampup_0101 (janpoo 2027-01-01 10:47:57 '1.A'): the car drifts 1 cm past the centre to the outside: the cut acts in
+  # that frame, 0.9 of the pull of the frame before (a tenth of it a frame, CUT_RAMP_S kova_rampfix_0101), never more than the
+  # frame before and 0 at the 10th frame (within 0.5 s), not 0 at once
+  # KOVA: 차가 가운데보다 1 cm 바깥 — 그 장부터 앞 장 힘의 0.9배(한 장에 1/10), 장마다 앞 장보다 크지 않고 10장째(0.5초 안)에 0
+  pull = c.blend * c.accel
+  for n in range(10):
+    out = c.update(sample(speed, curve(k, 0.5, car_in=-0.01), model_curvature=k))
+    assert c.cut and c.blend == 1. and pull <= c.blend * c.accel <= 0.
+    if n == 0:
+      assert c.blend * c.accel == pytest.approx(0.9 * pull, rel=1e-9)
+    pull = c.blend * c.accel
+  assert out == 0. and c.accel == 0.
   # inside again: from 0, at most 0.4 m/s^2 per second
   before = c.accel
   for _ in range(10):
@@ -396,9 +405,18 @@ def test_kova_the_cut_also_acts_while_ramping_out():
   c = Centering()
   settle(c, sample(70. / 3.6, straight(-0.3, 0.)), 3.)  # right of the centre, pulled left
   assert c.accel < -0.05
-  # blocked (driver, turn signal ...) and the car is now left of the centre: the left pull still ramping out is cut
-  assert c.update(sample(70. / 3.6, straight(0.05, -0.3), allowed=False)) == 0.
-  assert c.cut and 0. < c.blend < 1.
+  # KOVA kova_rampup_0101 (janpoo 2027-01-01 10:47:57 '1.A'): blocked (driver, turn signal ...) and the car is now left of the
+  # centre: the left pull still ramping out is cut the same way - 0.9 of the frame before in that frame, never more than the
+  # frame before, 0 at the 10th frame (CUT_RAMP_S kova_rampfix_0101), not 0 at once
+  # KOVA: 풀림(힘 빼는 중)에도 같은 0.5초 내림 — 그 장 앞 장 힘의 0.9배, 장마다 앞 장보다 크지 않고 10장째에 0
+  pull = c.blend * c.accel
+  for n in range(10):
+    out = c.update(sample(70. / 3.6, straight(0.05, -0.3), allowed=False))
+    assert pull <= c.blend * c.accel <= 0.
+    if n == 0:
+      assert c.cut and 0. < c.blend < 1. and c.blend * c.accel == pytest.approx(0.9 * pull, rel=1e-9)
+    pull = c.blend * c.accel
+  assert out == 0.
 
 
 def test_kova_the_integral_does_not_wind_up_toward_an_outer_side(monkeypatch):
@@ -503,6 +521,13 @@ def test_carrot_geometry_conditions(why, kw):
   lcn = LaneCentering(setting=1)
   run(lcn, inputs(), 3.)
   out = run(lcn, inputs(**kw), 1.)
+  if why == "curve tighter than 80 m with unsure lines":
+    # KOVA kova_rampup_0101 (janpoo 2027-01-01 10:47:57 '1.A'): both lines at 0.9 the 3 s before keep 'both lines sure'
+    # down to 0.5 (CONFIDENT_OFF_PROB kova_rampfix_0101): 0.55 in a 70 m curve goes on under the 50 m limit; 0.55 from the start,
+    # 0 within 1 s under the 80 m limit: test_lane_centering_rampwobble_0101.py
+    # KOVA: 앞 3초 두 선 0.9 → 0.55 에도 되돌이가 '두 선 확실'(50 m 한도)로 계속 맞춤 · 처음부터 0.55 면 80 m 한도로 1초 안에 0 은 새 시험 파일
+    assert out[-1] != 0. and lcn.state == State.active and lcn.centering.lines_sure, why
+    return
   assert out[-1] == 0., why
   assert lcn.state == State.idle
 

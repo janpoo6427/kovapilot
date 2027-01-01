@@ -169,10 +169,14 @@ def test_on_or_off_apart_from_the_lane_centering_above():
 # _pin_rows() through update_modeld() and publish(): 120 s from standing to 120 km/h and back with the lane centre, the
 # model path and the road curvature moving, faint lines, a turn signal, the driver's steering and steering off. The hashes
 # are of b23d3ee69 lane_centering.py (sha256 c1d047ee29bea025) on the same rows, made by kova_lclowflag_1205 mkpin_lf.py.
+# KOVA kova_rampup_0101 (janpoo 2027-01-01 10:47:57 '1.A'): the setting 1 (lane centering on) hashes are of the
+# kova_rampfix_0101 lane_centering.py (sha256 e5d762a683c08372: the cut down to 0 over 0.5 s, 'both lines sure' hysteresis); both
+# rules off by value (CUT_RAMP_S = DT, CONFIDENT_OFF_PROB = CONFIDENT_PROB) give the b23d3ee69 ones, 93699a3b... and 27e1212b...
+# KOVA: 가운데 맞춤 켬(setting 1) 해시 둘만 rampfix_0101 lane_centering.py(e5d762a6…)로 새로 — 두 규칙을 값으로 끄면 옛 해시 그대로, 길이·setting 0 손 0
 PIN_ALL = {0: "bd6ac795effb7b625168333e6bf4c39fee0105f9e85030b3ffe05395df0b36dd",
-           1: "93699a3b363057873485e29e8ddac85a4de784d8980d46b4a9418151b9aebb4b"}
+           1: "8cc4d4285c7538256c1cbecec79a0b11d0f81ed34a5a583bdcfe19a6dd7a6d78"}
 PIN_FROM_30 = {0: "f03f9d705c387b8f13dd46f272419fdb7380227a1a111a161faca3cf5fcbfb1d",
-               1: "27e1212babee8286a55ffc152819d481331a1f6476ffd709ea27e81d230faaf3"}
+               1: "307dd00d44fcc5b09cc85df98b04aed7da75e89a00cf7e06d5cd1d24db8f664f"}
 PIN_FRAMES = (2400, 981)  # all rows, rows from 30 km/h
 
 
