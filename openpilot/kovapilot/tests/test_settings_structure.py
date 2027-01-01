@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from openpilot.kovapilot.config import setting_conditions as sc
-from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, OFF_NONE, RENAMED_KEYS, RETIRED_KEYS, KovaParamsStore,
+from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, OFF_NONE, RENAMED_KEYS, KovaParamsStore,
                                                    KovaParamsValidationError, kova_params_settings, load_bundled_catalog,
                                                    validate_catalog)
 
@@ -57,7 +57,7 @@ KEY_TEXT = {
   "cruise.accelerator_sync_stock_shadow": {"openpilot/kovapilot/config/kova_params.py"},
   # kova_paramstree_1208: the labs switch (its constant LABS_ENABLED_KEY)
   "labs.enabled": {"openpilot/kovapilot/config/kova_params.py"},
-  # KOVA kova_smallfirst_1217: labs.small_model_first (small_first.py); KOVA kova_smallfirst2_1227: retired (RETIRED_KEYS)
+  # KOVA kova_smallfirst_1217: labs.small_model_first (small_first.py); KOVA kova_smallfirst2_1227: retired (the out-of-catalog rule, kova_longdef1b_0101)
   "power.auto_power_off_minutes": {"openpilot/kovapilot/config/power_off_settings.py"},
   "cruise.openpilot_longitudinal": {"openpilot/kovapilot/gateway/native_longitudinal.py"},
   "software.auto_update": {"openpilot/kovapilot/gateway/auto_update.py"},
@@ -137,7 +137,8 @@ def test_t1_keys_are_unique_and_written_only_where_they_were():
   # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, 정한 것 3·4): + cruise.car_stop_form (32 + 7). KOVA: 새 키 하나
   # KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21): - cruise.lead_go_one, cruise.car_stop_form (no setting, 32 + 5). KOVA: 두 키 뺌
   assert len(KEYS) == len(set(KEYS)) == 32 + 5
-  assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
+  # KOVA kova_longdef1b_0101: 옛 기대 은퇴·옛 이름과 안 겹침 → 새 기대 RENAMED_KEYS 옛 이름과 안 겹침 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
     for key in KEYS:
@@ -156,7 +157,8 @@ def test_t2_code_names_only_defined_keys_and_every_reader_reads_its_setting():
       named.setdefault(f"{match[1]}.{match[2]}", str(path.relative_to(REPO)))
     for name, value in re.findall(r"^([A-Z_]+) = [\"']([a-z_]+\.[a-z_]+)[\"']", text, re.MULTILINE):
       constants[value].add(name)
-  unknown = {name: path for name, path in named.items() if name not in BY_KEY and name not in RETIRED_KEYS}
+  # KOVA kova_longdef1b_0101: 옛 기대 카탈로그 또는 은퇴 → 새 기대 카탈로그 또는 RENAMED_KEYS 옛 이름 · 까닭 장푸님 16:03 글 1588452651727855728
+  unknown = {name: path for name, path in named.items() if name not in BY_KEY and name not in RENAMED_KEYS}
   assert not unknown, f"code names settings the definition does not have: {unknown}"
   for setting in SETTINGS:
     wanted = {setting["key"], *constants[setting["key"]]}
@@ -483,7 +485,9 @@ def test_t9_kova_params_md_has_every_setting_and_no_retired_key_as_current():
   text = (REPO / "docs/kovapilot/KOVA_PARAMS.md").read_text(encoding="utf-8")
   for setting in SETTINGS:
     assert f"`{setting['key']}`" in text, setting["key"]
-  for old in RETIRED_KEYS:
+  # KOVA kova_longdef1b_0101: 옛 기대 은퇴 키는 옛 줄에만 → 새 기대 카탈로그 밖 이름은 옛(없앰) 줄에만 · 까닭 장푸님 16:03 글 1588452651727855728
+  known = {*BY_KEY, *(bundle["id"] for bundle in CATALOG["bundles"])}  # the catalog's names: the settings and their bundles
+  for old in sorted({n for n in re.findall(r"`([a-z]+\.[a-z0-9_]+)`", text) if n.split(".")[0] in {k.split(".")[0] for k in BY_KEY} and n not in known}):
     lines = text.splitlines()
     for i, line in enumerate(lines):
       if f"`{old}`" in line:
@@ -504,7 +508,8 @@ def test_t9_kova_params_md_has_every_setting_and_no_retired_key_as_current():
 @pytest.mark.parametrize("old,target", list(RENAMED_KEYS.items()))
 def test_t10_renamed_keys_move_their_values(old, target):
   new, mapping = target
-  assert new in BY_KEY and old not in BY_KEY and old in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 옛 이름이 RETIRED_KEYS 안 → 새 기대 저장된 옛 이름은 값에 안 남음(규칙) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert new in BY_KEY and old not in BY_KEY and old not in KovaParamsStore(Backend({old: next(iter(mapping))})).values()
   for value, moved in mapping.items():
     store = KovaParamsStore(Backend({old: value}))
     assert store.values()[new] == moved

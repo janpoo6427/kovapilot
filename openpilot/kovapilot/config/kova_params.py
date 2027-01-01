@@ -14,9 +14,8 @@ from typing import Any, Protocol
 
 KOVA_PARAMS_KEY = "KovaParams"
 # janpoo 11/29: the automatic engagement is now automatic cruise (10-Rules/FEATURE_DEFINITIONS.md in the vault), with a new
-# key; the old value is not carried over (set it again), the old key is retired.
+# key; the old value is not carried over (set it again), the old key engagement.auto_engage is out of the catalog.
 AUTO_CRUISE_KEY = "engagement.auto_cruise"
-AUTO_ENGAGE_RETIRED_KEY = "engagement.auto_engage"
 BRIGHTNESS_MODE_KEY = "display.onroad_brightness_mode"
 BRIGHTNESS_MODE_AUTO, BRIGHTNESS_MODE_AUTO_DARK, BRIGHTNESS_MODE_FIXED = range(3)
 _LEGACY_BRIGHTNESS_MODES = {
@@ -29,30 +28,6 @@ CAMERA_PROFILE_KEY = "navigation.speed_camera_profile"
 # (TMAP type 7) slowed for like the fixed ones by the camera profile (navcamd, kova_navi_udp.mobile_as_camera), off by default.
 # KOVA: 이동식 카메라 감속 칸(기본 끔) — 켜면 앱의 이동식(7)도 고정식처럼.
 MOBILE_CAMERA_KEY = "navigation.mobile_camera_slowdown"
-# KOVA kova_paramstree_1208 (janpoo 12/08 13:01:07, 13:33:17 3-2 A, 3-3 A): retired - the road limit slowdown of the sync 2 follows
-# the driving personality (personality_weights.ROAD_LIMIT_PROFILE); the key stays for RETIRED_KEYS (a saved value is not read).
-# KOVA: 은퇴 — 동기화 2 의 도로 제한 감속은 주행 성향 칸을 따름. 저장값은 안 읽고 다음 쓰기에서 지움.
-ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
-# KOVA kova_paramstree2_1208 (janpoo 12/08 13:33:17 'the stock MAIN/LFA sync out of the user settings, always on in the code',
-# 15:46:24): retired - card turns the stock camera MAIN/LFA sync and the stock HDA road class on at every start where the car
-# takes them (card.py); a saved value is not read and is dropped at the next write, the settings import skips it.
-# KOVA kova_paramstree2_1208: 은퇴 — 순정 MAIN·LFA 맞추기·일반도로 HDA 는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
-STOCK_HDA_SYNC_RETIRED_KEY = "steering.stock_hda_sync"
-STOCK_HDA_ROAD_RETIRED_KEY = "steering.stock_hda_road_override"
-# KOVA kova_paramstree2_1208 (janpoo 12/08 15:54, 16:18:29 'B'): retired - card turns the stock LFA green on at every start where
-# the car takes it (CAN FD angle steering), as with it saved on; a saved value is not read and is dropped at the next write.
-# KOVA kova_paramstree2_1208: 은퇴 — 콤마 조향 중 순정 LFA 켜기는 설정 없이 지원 차에서 늘 켬. 저장값은 안 읽고 다음 쓰기에서 지움.
-STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
-# KOVA kova_frontcell_1209 (janpoo 12/09 14:01 '차로의 차량 존재 여부를 더하자·차선 카메라 제거'): retired - the lane line camera (process
-# kovalaned, kova_laneguardfix_1203) is removed and the navigation outermost lane always blocks the automatic start; a saved
-# value (the janpoo comma has 2) is not read and is dropped at the next write, the settings import skips it.
-# KOVA kova_frontcell_1209: 은퇴 — 차선 카메라 뺌, 저장값(장푸님 차 2)은 안 읽고 다음 쓰기에서 지움.
-LANE_CAMERA_RETIRED_KEY = "steering.lane_camera_nav_edge"
-# KOVA kova_adrvonly2_1210 (janpoo 12/10 10:11·10:17 '가'): retired - the driver's turn signal hold goes by the camera 0x1EA on
-# every car whose start fingerprint shows it (no switch), elsewhere it does not run; a saved value is not read and is dropped at
-# the next write, the settings import skips it.
-# KOVA kova_adrvonly2_1210: 은퇴 — 0x1EA 가 보인 차는 늘 0x1EA 로 유지(스위치 없음), 아닌 차는 유지 안 함. 저장값은 안 읽고 다음 쓰기에서 지움.
-ADRV_BLINKER_HOLD_RETIRED_KEY = "steering.driver_blinker_adrv_hold"
 # kova_limitsync_1203 (janpoo 12/03 20:18): the road speed limit sync (card). KOVA kova_limitlower_1208 (janpoo 12/08 20:11:50,
 # 20:16:59 '1. A 2. A'): now 0 off / 1 on = lower only under a new key; the old key (0 off, 1 raise only, 2 raise and lower)
 # moves to it (RENAMED_KEYS: 2 on, 1 and 0 off).
@@ -72,7 +47,7 @@ LEGACY_PARAM_KEYS = {
 }
 LANE_CHANGE_MODE_KEY = "steering.lane_change_mode"
 # Settings replaced by a new key: when the new key has no saved value yet, the saved old value moves to it through the
-# map (other values: the new default), then the old key is dropped as a retired one. steering.auto_lane_change
+# map (other values: the new default), then the old key is dropped like every name the catalog does not have. steering.auto_lane_change
 # 0 (stock nudge) / 1 (automatic) became steering.lane_change_mode 1 (on steering input) / 2 (automatic), so a saved
 # choice keeps its behaviour; 0 (off) is new.
 RENAMED_KEYS = {
@@ -85,24 +60,12 @@ RENAMED_KEYS = {
   # KOVA: 옛 2(올리고 내리기) → 켬, 옛 1(올리기만)·0 → 끔.
   ROAD_LIMIT_SYNC_OLD_KEY: (ROAD_LIMIT_SYNC_KEY, {0: 0, 1: 0, 2: 1}),
 }
-# Settings that were removed from the catalog. A saved value is ignored when read and dropped when the store is next
-# initialized or written. cruise.lead_restart_response: following a stopped lead away now follows the driving
-# personality (kovapilot/config/personality_weights.py). navigation.road_speed_limit_profile (kova_paramstree_1208): the road
-# limit slowdown of the sync 2 follows the driving personality too, nothing carried over (janpoo 12/08 13:01:07).
-# KOVA: 도로 제한속도 프로필 키 은퇴(저장값 옮기기 0).
-# KOVA kova_caricons_1223d (janpoo 12/23 21:43:07, 글 1585276571076268043): 계기판 차량 표시 모양 설정 둘 은퇴 / cluster car shape settings retired
-# KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39, 글 1586693036279079082 '아예 실험실이라는 구분을 제거하고 코드에 임베딩'): retired - the small
-# model first runs on every start with an eGPU, no setting (models/small_first.py small_model_first_running); a saved value (0 or 1)
-# is not read and is dropped at the next write, the settings import skips it.
-# KOVA kova_smallfirst2_1227: 은퇴 — 작은 모델 먼저는 설정 없이 eGPU 있으면 늘 켬. 저장값(0·1)은 안 읽고 다음 쓰기에서 지움.
-SMALL_MODEL_FIRST_RETIRED_KEY = "labs.small_model_first"
-RETIRED_KEYS = frozenset({"cruise.lead_restart_response", "steering.trailer_mode", AUTO_ENGAGE_RETIRED_KEY, ROAD_LIMIT_PROFILE_KEY,
-                          STOCK_HDA_SYNC_RETIRED_KEY, STOCK_HDA_ROAD_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY,  # KOVA kova_paramstree2_1208
-                          LANE_CAMERA_RETIRED_KEY,  # KOVA kova_frontcell_1209
-                          ADRV_BLINKER_HOLD_RETIRED_KEY,  # KOVA kova_adrvonly2_1210
-                          "engagement.cluster_white_box_icon", "engagement.cluster_gray_box_icon",  # KOVA kova_caricons_1223d
-                          SMALL_MODEL_FIRST_RETIRED_KEY,  # KOVA kova_smallfirst2_1227
-                          *RENAMED_KEYS})
+# KOVA kova_longdef1b_0101 (janpoo 2027-01-01 16:03:44 message 1588452651727855728 '은퇴 목록을 따로둬? 그렇게 하지 말고 아예 대체하는걸
+# 원한건데?', 16:11:43 message 1588454663777296435 '관리 포인트를 여러군데 두고 싶지 않아'): no list of retired settings - a stored name the
+# catalog does not have (a setting taken out of it: cruise.lead_restart_response, the road limit profile, the stock HDA / LFA switches, the
+# lane camera, the 0x1EA hold, the cluster car shapes, the small model first switch, cruise.lead_go_one, cruise.car_stop_form, ...) is left
+# out when read and dropped at the next boot (KovaParamsStore._read_state, initialize_storage); the settings import skips it as unknown.
+# KOVA: 은퇴 목록 없음 — 카탈로그에 없는 저장 이름은 읽을 때 버리고 다음 부팅에 지움(설정 가져오기는 '모르는 이름'으로 건너뜀).
 CATALOG_PATH = Path(__file__).with_name("kova_params.json")
 # KOVA kova_drive10_1216 (janpoo 12/16 21:35:54 '3.A'): the schema next to the catalog; both files make the stamp of the checked
 # catalog (load_bundled_catalog). KOVA: 검사한 카탈로그 도장에 같이 넣는 스키마 파일.
@@ -705,10 +668,12 @@ class KovaParamsStore:
       raise KovaParamsValidationError("stored KovaParams has an unsupported schemaVersion")
     revision = state.get("revision")
     values = state.get("values")
-    if isinstance(values, dict) and not RETIRED_KEYS.isdisjoint(values):
-      values = {key: value for key, value in _migrate_renamed(values).items() if key not in RETIRED_KEYS}
+    # KOVA kova_longdef1b_0101 (janpoo 01/01 16:03:44 message 1588452651727855728): a renamed key's value moves, then a stored name the catalog
+    # does not have is left out (no list). KOVA: 카탈로그에 없는 이름은 버림(다음 부팅에 지움)
+    if isinstance(values, dict) and not set(values).issubset(self._settings):
+      values = {key: value for key, value in _migrate_renamed(values).items() if key in self._settings}
       state = {**state, "values": values}
-    if type(revision) is not int or revision < 0 or not isinstance(values, dict) or not set(values).issubset(self._settings):
+    if type(revision) is not int or revision < 0 or not isinstance(values, dict):
       raise KovaParamsValidationError("stored KovaParams has an invalid revision or value set")
     state = deepcopy(state)
     if PENDING in state:
@@ -731,10 +696,11 @@ class KovaParamsStore:
       kept[key] = value
     return kept
 
-  def _stored_retired_keys(self) -> bool:
+  def _stored_unknown_keys(self) -> bool:
+    """KOVA kova_longdef1b_0101: the stored values name something the catalog does not have (initialize_storage writes them again without it)."""
     state = self._backend.get(KOVA_PARAMS_KEY)
     values = state.get("values") if isinstance(state, dict) else None
-    return isinstance(values, dict) and not RETIRED_KEYS.isdisjoint(values)
+    return isinstance(values, dict) and not set(values).issubset(self._settings)
 
   def _journal(self) -> Path | None:
     path = getattr(self._backend, "journal_path", None)
@@ -773,7 +739,7 @@ class KovaParamsStore:
       unreadable = left is not None and bool(left.get("broken"))  # KOVA kova_kovaweb_1216_fix3 [검토 고침 S3]
       before = deepcopy(self._backend.get(KOVA_PARAMS_KEY))  # KOVA kova_kovaweb_1216_fix3: KovaParams as stored (old and old)
       state = self._read_state()
-      changed = state is None or self._stored_retired_keys()
+      changed = state is None or self._stored_unknown_keys()
       if state is None:
         if isinstance(self._backend, ParamsKovaParamsBackend) and self._backend.has_saved_settings():
           raise KovaParamsValidationError("stored KovaParams could not be decoded")

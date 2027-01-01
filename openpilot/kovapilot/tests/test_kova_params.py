@@ -223,7 +223,8 @@ def test_unknown_setting_is_rejected():
 
 
 def test_corrupt_stored_state_fails_closed_without_overwrite():
-  backend = MemoryBackend({"schemaVersion": 1, "revision": 0, "values": {"removed.setting": True}})
+  # KOVA kova_longdef1b_0101: 옛 입력 모르는 이름 → 새 입력 revision -1(정말 망가짐) · 기대(못 읽음·안 씀) 그대로 · 까닭 장푸님 16:03 글 1588452651727855728
+  backend = MemoryBackend({"schemaVersion": 1, "revision": -1, "values": {"steering.always_on": 1}})
 
   with pytest.raises(KovaParamsValidationError, match="invalid revision or value set"):
     KovaParamsStore(backend).document()

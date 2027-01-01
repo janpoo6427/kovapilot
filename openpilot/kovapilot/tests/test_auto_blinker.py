@@ -92,14 +92,16 @@ class World:
 
 # ---- the setting
 def test_catalog_and_rename():
-  from openpilot.kovapilot.config.kova_params import RETIRED_KEYS, load_bundled_catalog
+  from openpilot.kovapilot.config.kova_params import load_bundled_catalog
+  from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
   settings = {s["key"]: s for s in load_bundled_catalog()["settings"]}
   setting = settings["steering.auto_blinker"]
   assert (setting["groupId"], setting["options"], setting["defaultValue"], setting["applyPolicy"]) == ("steering", [0, 1, 2], 0, "restart")
   assert [setting["optionTitles"][str(i)]["ko"] for i in range(3)] == ["끔", "내비 회전·진출입 램프", "내비 회전·진출입 램프 + 차선 변경"]
   assert [setting["optionTitles"][str(i)]["en"] for i in range(3)] == ["Off", "Navigation turns and ramps",
                                                                      "Navigation turns, ramps and lane changes"]
-  assert "navigation.auto_blinker" not in settings and "navigation.auto_blinker" in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert "navigation.auto_blinker" not in settings and dropped("navigation.auto_blinker")
 
 
 @pytest.mark.parametrize("old,new", [(0, 0), (1, 1), (False, 0), (True, 1), (None, 0)])

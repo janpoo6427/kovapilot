@@ -25,7 +25,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_
 from openpilot.kovapilot.config import setting_conditions as sc
 from openpilot.kovapilot.config.cruise_sync_settings import read_cruise_sync_settings, read_labs_enabled
 from openpilot.kovapilot.config.kova_params import (CRUISE_SYNC_KEY, CRUISE_SYNC_SHADOW_KEY, KOVA_PARAMS_KEY, LABS_ENABLED_KEY,
-                                                   RETIRED_KEYS, ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY, KovaParamsStore,
+                                                   ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY, KovaParamsStore,
                                                    load_bundled_catalog)
 from openpilot.kovapilot.config.personality_weights import ROAD_LIMIT_PROFILE, road_limit_profile
 from openpilot.kovapilot.gateway import runtime_states
@@ -37,6 +37,9 @@ from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
 from tools.kovapilot import kova_params_import as imp
 
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
+# KOVA kova_longdef1b_0101: 옛 kova_params 상수 → 같은 글자의 시험 안 상수(값 그대로) · 까닭 장푸님 16:03 글 1588452651727855728
+ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
 P = log.LongitudinalPersonality
 LEVELS = (P.aggressive, P.standard, P.relaxed, P.moreRelaxed)  # 1칸 2칸 3칸 4칸
 CATALOG = load_bundled_catalog()
@@ -141,12 +144,13 @@ def test_1_the_tree_and_the_lfa_settings_as_they_were():
     (LABS_ENABLED_KEY, 1), "stockCruiseSpeedOwner", "acceleratorDisengagementOff"]
   labs = BY_KEY[LABS_ENABLED_KEY]
   assert (labs["control"], labs["options"], labs["defaultValue"], labs["offValue"], labs["statusTitle"]["ko"]) == ("switch", [0, 1], 0, 0, "실험실")
-  assert ROAD_LIMIT_PROFILE_KEY not in BY_KEY and ROAD_LIMIT_PROFILE_KEY in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대(이 칸 두 줄) RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert ROAD_LIMIT_PROFILE_KEY not in BY_KEY and dropped(ROAD_LIMIT_PROFILE_KEY)
   # kova_paramstree2_1208: the stock MAIN/LFA sync, the stock HDA on all roads and stockHdaSyncCapable are retired (always on);
   # the hands-off warning removal and handsOffClearCapable are as f562984aa but for the place (107 -> 140)
   conditions = {condition["id"]: condition for condition in CATALOG["conditions"]}
   for key in ("steering.stock_hda_sync", "steering.stock_hda_road_override", "steering.stock_lfa_green"):  # B: LFA green too
-    assert key not in BY_KEY and key in RETIRED_KEYS, key
+    assert key not in BY_KEY and dropped(key), key
   assert not {"stockHdaSyncCapable", "stockLfaGreenCapable"} & set(conditions)
   assert BY_KEY["steering.stock_hands_off_clear"]["order"] == 140
   assert _sha({**BY_KEY["steering.stock_hands_off_clear"], "order": 107}) == LFA_SHA256["steering.stock_hands_off_clear"]
@@ -363,7 +367,8 @@ def test_6_the_retired_profile_key_is_not_read_dropped_and_skipped(tmp_path):
   data = {"format": "kova-settings", "formatVersion": 1, "schemaVersion": 1,
           "values": {ROAD_LIMIT_PROFILE_KEY: 2, ROAD_LIMIT_SYNC_OLD_KEY: 2, LABS_ENABLED_KEY: 1}}  # KOVA kova_limitlower_1208: the old key
   plan = imp.plan_import(KovaParamsStore(Backend({})), data)
-  assert (ROAD_LIMIT_PROFILE_KEY, 2, "retired setting") in plan.skipped
+  # KOVA kova_longdef1b_0101: 옛 기대 'retired setting' → 새 기대 'unknown setting'(은퇴 목록 없음) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert (ROAD_LIMIT_PROFILE_KEY, 2, "unknown setting") in plan.skipped
   assert plan.changes == {ROAD_LIMIT_SYNC_KEY: 1, LABS_ENABLED_KEY: 1}  # KOVA kova_limitlower_1208: the old 2 moves to on
 
 
