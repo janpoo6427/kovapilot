@@ -1,12 +1,15 @@
 """KOVA kova_longdef1_0101 (janpoo 2027-01-01 11:51:21 message 1588389137247903807 '사용자 설정에서 빼고 … 콤마 종방향의 기본 코드로 넣고 이전의
 불필요한 코드를 정리', 16:03:44 message 1588452651727855728, 16:11:43 message 1588454663777296435): the two switches of the one standstill /
 launch / follow state (stage 2 cruise.lead_go_one, stage 4 cruise.car_stop_form) are out of the settings - always on for the cars they are for:
-- the Hyundai / Kia CAN-FD radar cars with openpilot longitudinal (the IONIQ 9, the EV9): plannerd's launch flag on, card's CarParams.kovaFlags
-  CANFD_STOP_FORM bit set, controlsd's CarControl.kovaPlanJerk = the plan's jerk now, stop_go's 0 below the form's entry speed - what the two
-  switches on gave (the planner and CAN replays of the task compare the bytes);
-- the other cars (the Sorento - Hyundai / Kia CAN, a Hyundai CAN-FD car with the camera only, Tesla, VW MEB): the flag off, no bit, as before;
-- neither key is in the catalog, and the setting readers are gone.
-KOVA: 두 스위치 뺌 — 대상 차(아이오닉 9·EV9)면 깃발·비트·계획 jerk·시속 2.5 km 밑 0 늘 켬 · 그 밖 차 끔·비트 없음 · 카탈로그에 두 키 없음."""
+- the Hyundai / Kia CAN-FD radar cars with openpilot longitudinal (the IONIQ 9, the EV9): following the lead off in one place, card's
+  CarParams.kovaFlags CANFD_STOP_FORM bit set, controlsd's CarControl.kovaPlanJerk = the plan's jerk now, stop_go's 0 below the form's entry
+  speed - what the two switches on gave (the planner and CAN replays of the task compare the bytes);
+- the other cars (the Sorento - Hyundai / Kia CAN, a Hyundai CAN-FD car with the camera only, Tesla, VW MEB): no bit, as before;
+- neither key is in the catalog, and the setting readers are gone;
+- kova_longdef2_0101 (janpoo 16:11:43 message 1588454663777296435, 17:53:14 message 1588480209848500275): plannerd's launch flag is gone
+  as well - the one place is every LaunchRuntime car's (launch_profile.LaunchProfile.ONE_PLACE), VW MEB keeps its own rule (meb_lead_go).
+KOVA: 두 스위치 뺌 — 대상 차(아이오닉 9·EV9)면 한 곳·비트·계획 jerk·시속 2.5 km 밑 0 늘 켬 · 그 밖 차 비트 없음 · 카탈로그에 두 키 없음 ·
+2단계(kova_longdef2_0101)부터 출발 깃발도 없음 — LaunchRuntime 차 모두 한 곳, MEB 는 자기 규칙."""
 import importlib.util
 from types import SimpleNamespace
 
