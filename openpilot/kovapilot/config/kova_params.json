@@ -1314,62 +1314,6 @@
       "applyTiming": "immediate",
       "savePolicy": "anytime",
       "availability": "available"
-    },
-    {
-      "key": "cruise.lead_go_one",
-      "statusTitle": {"ko": "따라 출발 한 곳", "en": "Lead departure in one place"},
-      "offValue": 0,
-      "errorValue": 0,
-      "readers": ["openpilot.kovapilot.longitudinal.lead_go_one"],
-      "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
-      ],
-      "groupId": "cruise",
-      "order": 176,
-      "type": "enum",
-      "control": "switch",
-      "options": [0, 1],
-      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
-      "defaultValue": 1,
-      "title": {"ko": "앞차 따라 출발 한 곳", "en": "Following the lead off in one place"},
-      "description": {
-        "ko": "지원 차량(현대·기아 CAN-FD 레이더 차 — 아이오닉 9·EV9 등, openpilot 종방향)에서 크루즈로 앞차 뒤에 서 있다가 앞차가 떠날 때 따라 출발할지를 한 곳에서 정합니다. 바로 앞(20 m·옆 1 m 안)뿐 아니라 조금 비켜 선 앞차(30 m·옆 1.8 m 안)도 선 자리에서 1.5 m 를 초속 1 m 넘게 0.25초 가면 따라 출발하고(모델의 10초 뒤 속도가 시속 11 km 를 0.2초 넘어야 하는 '곧 다시 섬' 막기와 정차마다 한 번은 그대로), 따라 출발 중에는 세우는 중 붙잡기(0.5초)를 기다리지 않으며, 따라가던 앞차의 레이더 번호가 카메라 SCC 점으로 바뀌어도 자리가 이어지고 움직이면 같은 차로 봅니다(그 자리에 서 있는 차면 멈춥니다). 앞차 떠남 없이 출발할 때의 0.5초 확인은 그대로입니다. 끄면 지금처럼 비켜 선 앞차는 3 m 갈 때까지 기다립니다. 주행 중에도 바꿀 수 있고 1초 안에 적용됩니다. 차에서는 아직 확인 전입니다.",
-        "en": "On supported vehicles (Hyundai/Kia CAN FD with a radar, e.g. IONIQ 9 and EV9, with openpilot longitudinal), standing behind a lead on cruise, one place decides when to follow the lead off: besides a lead right ahead (within 20 m, 1 m aside) a lead a little aside (within 30 m, 1.8 m aside) that goes 1.5 m from where it stood at over 1 m/s for 0.25 s is followed off too (the 'stop again soon' check - the model's speed 10 s ahead over 11 km/h for 0.2 s - and once per stop as they are); while following it does not wait for the 0.5 s creep hold; and the lead followed, renumbered by the radar to the camera SCC point, is the same car while it keeps its place and moves (a car standing there stops it). The 0.5 s check of a start without a departing lead stays. Off: as now, a lead aside waits until it has gone 3 m. It can be changed while driving and applies within 1 s. Not checked on a car yet."
-      },
-      "access": "readWrite",
-      "risk": "control",
-      "applyPolicy": "immediate",
-      "applyTiming": "immediate",
-      "savePolicy": "anytime",
-      "availability": "available"
-    },
-    {
-      "key": "cruise.car_stop_form",
-      "statusTitle": {"ko": "정차 차 칸 꼴", "en": "Car-side stop form"},
-      "offValue": 0,
-      "errorValue": 0,
-      "readers": ["openpilot.kovapilot.longitudinal.car_stop_form"],
-      "dependencies": [
-        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
-      ],
-      "groupId": "cruise",
-      "order": 177,
-      "type": "enum",
-      "control": "switch",
-      "options": [0, 1],
-      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
-      "defaultValue": 0,
-      "title": {"ko": "마지막 정차를 차에 맡김", "en": "Hand the last stop to the car"},
-      "description": {
-        "ko": "지원 차량(현대·기아 CAN-FD 레이더 차 — 아이오닉 9·EV9 등, openpilot 종방향)에서 크루즈로 서기 직전 시속 2.5 km 밑이 되면 콤마가 감속 요청을 0으로 두고 정차 요청을 보내 마지막 정차와 붙잡기를 차(순정 크루즈 꼴)에 맡깁니다. 그 위(다가가다 서는 끝 포함)에서는 정차 요청 없이 감속 요청을 그대로 보냅니다. 가속을 올리는 빠르기 한도는 고정 3 대신 콤마 계획의 두 배(1~5 m/s³)입니다. 차가 구르거나 오르막에 섰을 때·센 제동(앞차 급정거)은 지금처럼 콤마가 밟습니다. 끄면 지금 그대로입니다. 재부팅 뒤 첫 시동부터 적용됩니다. 서는 자리·출발 느낌은 차에서 아직 확인 전이라 기본 끔입니다.",
-        "en": "On supported vehicles (Hyundai/Kia CAN FD with a radar, e.g. IONIQ 9 and EV9, with openpilot longitudinal), stopping on cruise below 2.5 km/h comma asks 0 with the stop request, so the car (as its stock cruise does) makes the last stop and holds. Above it (the end of an approach too) the deceleration is asked without the stop request. The limit of how fast the car may raise its acceleration is twice comma's planned jerk (1 to 5 m/s³) instead of a fixed 3. When the car rolls or stands on an uphill, and for a strong brake (a lead stopping hard), comma brakes as now. Off: as now. Applies from the first start after a reboot. Off by default: where it stops and how the start feels are not checked on a car yet."
-      },
-      "access": "readWrite",
-      "risk": "control",
-      "applyPolicy": "restart",
-      "applyTiming": "reboot",
-      "savePolicy": "anytime",
-      "availability": "available"
     }
   ]
 }
