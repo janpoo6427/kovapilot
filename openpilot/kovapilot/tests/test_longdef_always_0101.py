@@ -7,6 +7,7 @@ launch / follow state (stage 2 cruise.lead_go_one, stage 4 cruise.car_stop_form)
 - the other cars (the Sorento - Hyundai / Kia CAN, a Hyundai CAN-FD car with the camera only, Tesla, VW MEB): the flag off, no bit, as before;
 - neither key is in the catalog, and the setting readers are gone.
 KOVA: 두 스위치 뺌 — 대상 차(아이오닉 9·EV9)면 깃발·비트·계획 jerk·시속 2.5 km 밑 0 늘 켬 · 그 밖 차 끔·비트 없음 · 카탈로그에 두 키 없음."""
+import importlib.util
 from types import SimpleNamespace
 
 import pytest
@@ -17,10 +18,10 @@ from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.kovapilot.addon import plannerd as kova_plannerd
 from openpilot.kovapilot.addon.controlsd import ControlsAddon
-from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.config.kova_params import kova_params_settings, load_bundled_catalog
 from openpilot.kovapilot.longitudinal import car_stop_form as csf
-from openpilot.kovapilot.longitudinal import lead_go_one as lgo
+from openpilot.kovapilot.longitudinal.launch_profile import LaunchProfile  # KOVA kova_longdef2_0101: 깃발 대신 클래스 값
+from openpilot.kovapilot.longitudinal.meb_lead_go import MebLaunchProfile  # KOVA kova_longdef2_0101
 from openpilot.kovapilot.longitudinal.stand_creep import creep_car
 from openpilot.kovapilot.longitudinal.stop_go import apply_stop_go
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
@@ -54,14 +55,16 @@ def test_neither_key_is_in_the_catalog():
   catalog = load_bundled_catalog()
   assert not {s["key"] for s in catalog["settings"]} & set(KEYS)
   assert not {s["key"] for s in kova_params_settings(catalog)} & set(KEYS)
-  assert not any(hasattr(lgo, n) for n in ("LEAD_GO_ONE_KEY", "SETTING_READ_NS", "LeadGoOneSetting", "read_lead_go_one", "read_lead_go_one_saved"))
+  # KOVA kova_longdef2_0101: 옛 '읽는 이름 없음' → 새 'lead_go_one.py 째 없음' · 까닭 장푸님 16:11 글 1588454663777296435 · 17:53 글 1588480209848500275
+  assert importlib.util.find_spec("openpilot.kovapilot.longitudinal.lead_go_one") is None
   assert not any(hasattr(csf, n) for n in ("CAR_STOP_FORM_KEY", "read_car_stop_form", "read_car_stop_form_saved"))
 
 
 @pytest.mark.parametrize("name,radar,its", CARS)
 def test_the_cars_they_are_for(name, radar, its):
   CP = car_params(name, radar)
-  assert lgo.lead_go_one_car(CP) is csf.car_stop_form_car(CP) is its
+  assert csf.car_stop_form_car(CP) is its  # KOVA kova_longdef2_0101: lead_go_one_car 지움 — 차 문은 car_stop_form_car
+  # · 까닭 장푸님 16:11 글 1588454663777296435 · 17:53 글 1588480209848500275
   assert creep_car(CP) == its  # the stand creep's door. KOVA: 다가감과 같은 문
 
 
@@ -84,8 +87,9 @@ def plannerd_runtime(CP, monkeypatch):
 @pytest.mark.parametrize("name,radar,its", HYUNDAI)
 def test_plannerd_sets_the_launch_flag_on_its_cars_only(name, radar, its, monkeypatch):
   launch = plannerd_runtime(car_params(name, radar), monkeypatch)
-  assert launch is not None and launch.lead_go_one is its  # True / False, nothing read (no setting)
-  assert LaunchRuntime().lead_go_one is False and LaunchRuntime(lead_go_only=True).lead_go_one is False
+  # KOVA kova_longdef2_0101: 깃발 줄 — 옛 '대상 차만 참' → 새 '깃발 없음(LaunchRuntime 차 모두 한 곳, MEB 는 자기 규칙)'
+  assert launch is not None and not hasattr(launch, "lead_go_one")
+  assert LaunchProfile.ONE_PLACE is True and MebLaunchProfile.ONE_PLACE is False
 
 
 @pytest.mark.parametrize("name,radar,its", CARS)

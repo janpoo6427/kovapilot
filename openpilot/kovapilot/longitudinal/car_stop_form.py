@@ -4,24 +4,28 @@ stop form (opendbc car/hyundai/canfd_stop_form.py, the module text there).
 KOVA kova_longdef1_0101 (janpoo 2027-01-01 11:51:21 message 1588389137247903807 '사용자 설정에서 빼고 … 콤마 종방향의 기본 코드로 넣고',
 16:03:44 message 1588452651727855728, 16:11:43 message 1588454663777296435): no setting - on for every car it is for, as the switch
 cruise.car_stop_form on was (it was off by default); the switch is out of the catalog.
-- the cars: car_stop_form_car - the ones following the lead off in one place is for (lead_go_one.lead_go_one_car = stand_creep.creep_car:
+- the cars: car_stop_form_car - the stand creep's (stand_creep.creep_car; lead_go_one.py is gone since kova_longdef2_0101:
   Hyundai / Kia CAN-FD with openpilot longitudinal and a radar - the Ioniq 9, the EV9). Hyundai / Kia CAN (the Sorento), Tesla, VW MEB and
   every other car: never.
 - card, once per start (apply_car_stop_form): a car it is for - CarParams.kovaFlags CANFD_STOP_FORM; another Hyundai - the bit cleared (no
   bit, the same bytes as before); another brand - untouched.
 - with the bit (car_stop_form_on): the car controller sends the form, stop_go.py asks 0 below the form's entry speed, controlsd fills
   CarControl.kovaPlanJerk with plan_jerk_now.
-KOVA: 정차 칸 꼴 — 설정 없음, 대상 차(따라 출발 한 곳과 같은 문: 현대·기아 CAN-FD 콤마 종방향·레이더 — 아이오닉 9·EV9)면 card 가 시동마다 한 번
+KOVA: 정차 칸 꼴 — 설정 없음, 대상 차(다가감과 같은 문: 현대·기아 CAN-FD 콤마 종방향·레이더 — 아이오닉 9·EV9)면 card 가 시동마다 한 번
 kovaFlags 비트를 늘 세움(옛 스위치 켬과 같음 — 옛 기본은 끔) · 그 밖 현대 차는 비트를 지움(바이트 같음) · 다른 브랜드는 손 0.
 """
 import math
 
-from openpilot.kovapilot.longitudinal.lead_go_one import lead_go_one_car
+from openpilot.kovapilot.longitudinal.stand_creep import creep_car
 
 
 def car_stop_form_car(CP) -> bool:
-  """the cars the stop form is for (CarParams; None or unreadable: no). KOVA: 대상 차(따라 출발 한 곳과 같은 문)."""
-  return lead_go_one_car(CP)
+  """the cars the stop form is for (CarParams; None or unreadable: no) - the stand creep's door, read here since kova_longdef2_0101 (the
+  one place needs no car door: lead_go_one.py is gone). KOVA: 대상 차(다가감과 같은 문 — lead_go_one.py 지움 뒤 여기서 바로)."""
+  try:
+    return bool(creep_car(CP))
+  except Exception:
+    return False
 
 
 def apply_car_stop_form(CP) -> bool:

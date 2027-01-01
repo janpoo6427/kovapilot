@@ -101,6 +101,11 @@ class CrawlDeparture(LeadDeparture):
 
 
 class MebLaunchProfile(LaunchProfile):
+  # KOVA kova_longdef2_0101 (launch_profile.py the module text): VW MEB follows the lead off by its own rule (_lead_go_inputs below), not in
+  # LaunchProfile's one place - its creep hold keeps the reaction's confirm while following and the record has no wide door, as before.
+  # KOVA: MEB 는 자기 규칙 — 한 곳 아님(세우는 중 붙잡기 확인·기록 넓은 칸 문 0 그대로)
+  ONE_PLACE = False
+
   def __init__(self, reaction: LaunchReaction, rule: LeadGoRule = MEB_LEAD_GO_RULE):
     self.rule = rule
     self.left = CrawlDeparture(rule.departure_m, rule.departure_mps)

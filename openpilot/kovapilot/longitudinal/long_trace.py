@@ -83,8 +83,9 @@ WAIT_BITS = (
   'green_late',    # the front green start off as its detector is behind. KOVA: 초록 감지 늦음
   'creep',         # the stand creep moving us closer, or its end ramp. KOVA: 서 있는 앞차 뒤 다가감 중
   'ramp_line',     # the launch ramp keeps the stop (its output under the stop line) once every hold above let it go. KOVA: 출발 오름 서라 선
-  # KOVA kova_longsm2_1231: following the lead off in one place (launch_profile._lead_go_one, on only) - its new door. KOVA: 한 곳의 새 문
-  'ev15_wide',     # the wide cell's 1.5 m evidence (30 m, 1.8 m aside) not confirmed, the one place on. KOVA: 넓은 칸 1.5 m 증거 아직(켬만)
+  # KOVA kova_longsm2_1231: following the lead off in one place (launch_profile._lead_go_one; every LaunchRuntime car but VW MEB since
+  # kova_longdef2_0101) - its new door. KOVA: 한 곳의 새 문(MEB 빼고 늘)
+  'ev15_wide',     # the wide cell's 1.5 m evidence (30 m, 1.8 m aside) not confirmed (never on VW MEB). KOVA: 넓은 칸 1.5 m 증거 아직(MEB 0)
 )
 
 
@@ -215,7 +216,7 @@ def wait_bits(runtime, lead_go, *, standing: bool, now_ns: int, new_model_before
     rolling = p.lead_go_rolling_departure
     if p.lead_go_rolling_far and not (rolling.confirmed and rolling.baseline_distance is None):
       on.append('ev30')
-    if getattr(p, 'lead_go_one', False) and not p.lead_go_wide_departure.confirmed:  # KOVA kova_longsm2_1231: 한 곳 켬일 때만
+    if getattr(p, 'ONE_PLACE', False) and not p.lead_go_wide_departure.confirmed:  # KOVA kova_longdef2_0101: 한 곳(MEB 빼고 늘)
       on.append('ev15_wide')
     inputs = getattr(runtime, 'trace_inputs', None)
     if getattr(runtime, 'front_green_path', None) is not None and not (inputs is not None and inputs.front_green):

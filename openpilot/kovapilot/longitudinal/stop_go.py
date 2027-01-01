@@ -39,7 +39,7 @@ KOVA: (kova_sorstopfix_1229, 장푸님 12/29 13:18:25 'CAN·CAN FD 는 전달 �
 (CAN-FD) 그대로 · CAN 은 뒤로 굴러감 비트가 없어 0 중 '구름'은 바퀴(선 표시 꺼짐)로만 봄.
 
 kova_longsm4_1231 (janpoo 2026-12-31 23:05:20 message 1588196366163902517 -> the parent's decision 1588196963432529921 '정한 것' 3, 4):
-with the CAN-FD SCC stop form of this start (CarParams.kovaFlags CANFD_STOP_FORM - cruise.car_stop_form, off by default; opendbc
+with the CAN-FD SCC stop form of this start (CarParams.kovaFlags CANFD_STOP_FORM - card sets it on its cars, car_stop_form.py; opendbc
 car/hyundai/canfd_stop_form.py) 1 asks 0 instead of min(plan, 0) while the car is slower than the form's ENTRY_SPEED (0.7 m/s): the car
 controller sends StopReq with 0 there and the car stops by itself. a and b come first (as they are), and a plan below stopAccel (a
 stronger brake, E1) is sent as it is. Without the bit: as before.
