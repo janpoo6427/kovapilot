@@ -96,6 +96,7 @@
         "requiredCapabilities": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "statusTitle": {"$ref": "#/$defs/localizedText", "description": "Title of the setting's KovaLink status row (runtimeStates); the title when absent"},
         "offValue": {"oneOf": [{"type": "number"}, {"const": "none"}], "description": "The value that turns it off (the status row 'off', the value a car uses while a condition is not met); 'none': always on (display choices)"},
+        "statusOffValue": {"oneOf": [{"type": "number"}, {"const": "none"}], "description": "kova_lagd_status_1230: the off value of the KovaLink status row only (runtimeStates 'off'); offValue when absent; 'none': that row is never off. The car uses offValue"},
         "errorValue": {"type": "number", "description": "The value the car code uses when the saved settings cannot be read; the defaultValue when absent"},
         "optionRequires": {
           "type": "object",

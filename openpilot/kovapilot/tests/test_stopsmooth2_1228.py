@@ -18,9 +18,11 @@ LEVELS = cg.LEVELS
 
 
 def test_the_glide_takes_over_in_the_restore_once_the_lead_stands():
-  """The restore holds, 8 m behind a lead standing 0.5 s the model sees at 10 km/h, the last plan -1.1 (the glide asks -0.93): it takes
-  over from the last plan, the MPC's stop distance as the frame's."""
-  creep = c4.gate(restoring=True)
+  """The restore holds, 9 m (8 m with the old target) behind a lead standing 0.5 s the model sees at 10 km/h, the last plan -1.1 (the
+  glide asks -0.93): it takes over from the last plan, the MPC's stop distance as the frame's."""
+  # KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+  # the scene 1.0 m farther with the target (8 -> 9 m) - this cell and the next only. KOVA: 장면 +1.0 m — 그 칸만
+  creep = c4.gate(restoring=True, d=9.0)
   assert creep.active and creep.glide and creep.glide_taken and creep.reason == "start gliding" and creep.cap == -1.1
 
 
@@ -35,8 +37,8 @@ def test_the_glide_does_not_take_over_in_the_restore(case):
 
 
 def test_a_glide_taken_over_is_not_ended_by_the_restore():
-  creep = c4.gate(restoring=True)
-  creep.update(cg.fake(d=7.85), allowed=True, standing=False, v_ego=10.0 / 3.6, personality=P.standard, lead_go_state=0, restoring=True,
+  creep = c4.gate(restoring=True, d=9.0)  # KOVA kova_gapstop_1228: the scene 1.0 m farther (8 -> 9, 7.85 -> 8.85 m)
+  creep.update(cg.fake(d=8.85), allowed=True, standing=False, v_ego=10.0 / 3.6, personality=P.standard, lead_go_state=0, restoring=True,
                a_prev=creep.cap, normal_stop_distance=6.0, now_ns=lg.T0 + 11 * lg.DT_NS)
   assert creep.active and creep.glide and creep.reason == "gliding"
 

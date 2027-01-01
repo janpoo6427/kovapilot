@@ -56,8 +56,7 @@ def read_share_file(path: Path) -> dict[str, Any]:
 
 def plan_import(store, data: dict[str, Any]) -> ImportPlan:
   """What the file would change in this store (nothing is written)."""
-  from openpilot.kovapilot.config.kova_params import (APP_WRITE_RISKS, RENAMED_KEYS, RETIRED_KEYS, KovaParamsError,
-                                                     stored_in_kova_params)
+  from openpilot.kovapilot.config.kova_params import APP_WRITE_RISKS, RENAMED_KEYS, KovaParamsError, stored_in_kova_params
 
   document = store.document()
   definition = {setting["key"]: setting for setting in store.catalog()["settings"]}
@@ -78,9 +77,8 @@ def plan_import(store, data: dict[str, Any]) -> ImportPlan:
         plan.skipped.append((old, value, f"old name of {new} without a value that moves"))
   for key, value in values.items():
     setting = definition.get(key)
-    if key in RETIRED_KEYS:
-      plan.skipped.append((key, value, "retired setting"))
-      continue
+    # KOVA kova_longdef1b_0101 (janpoo 01/01 16:03:44 message 1588452651727855728): a name out of the catalog - an old setting too - is
+    # an unknown one (no retired list). KOVA: 카탈로그에 없는 이름(옛 설정도)은 모르는 설정으로 건너뜀
     if setting is None:
       plan.skipped.append((key, value, "unknown setting"))
       continue

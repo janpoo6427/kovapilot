@@ -16,9 +16,7 @@ from opendbc.car.structs import car
 from opendbc.safety import ALTERNATIVE_EXPERIENCE as AE
 
 from openpilot.kovapilot.config import setting_conditions as sc
-from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, RETIRED_KEYS, STOCK_HDA_ROAD_RETIRED_KEY,
-                                                   STOCK_HDA_SYNC_RETIRED_KEY, STOCK_LFA_GREEN_RETIRED_KEY, KovaParamsStore,
-                                                   load_bundled_catalog)
+from openpilot.kovapilot.config.kova_params import KOVA_PARAMS_KEY, KovaParamsStore, load_bundled_catalog
 from openpilot.kovapilot.gateway import apply_states
 from openpilot.kovapilot.tests.test_paramstree_1208 import LFA_SHA256, _sha
 from openpilot.kovapilot.tests import kova_pins  # KOVA kova_testfix_1225: settings / conditions added after 297117652 (12/25)
@@ -29,6 +27,11 @@ from tools.kovapilot import kova_params_import as imp
 # KOVA kova_adrvonly2_1210 (proposed): the KOVA flags are in CarParams.kovaFlags
 from openpilot.kovapilot.tests.kova_flags_compat_1210 import KOVA_OLD_CANFD_ANGLE_STEERING, KOVA_OLD_CANFD_LONGITUDINAL_CANDIDATE, kova_split
 
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
+# KOVA kova_longdef1b_0101: 옛 kova_params 상수 → 같은 글자의 시험 안 상수(값 그대로) · 까닭 장푸님 16:03 글 1588452651727855728
+STOCK_HDA_SYNC_RETIRED_KEY = "steering.stock_hda_sync"
+STOCK_HDA_ROAD_RETIRED_KEY = "steering.stock_hda_road_override"
+STOCK_LFA_GREEN_RETIRED_KEY = "steering.stock_lfa_green"
 REPO = Path(__file__).parents[3]
 CATALOG = load_bundled_catalog()
 BY_KEY = {setting["key"]: setting for setting in CATALOG["settings"]}
@@ -76,7 +79,8 @@ class Backend:
 def test_1_the_keys_and_their_conditions_are_retired():
   conditions = {condition["id"] for condition in CATALOG["conditions"]}
   for key in RETIRED_NOW:
-    assert key not in BY_KEY and key in RETIRED_KEYS, key
+    # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+    assert key not in BY_KEY and dropped(key), key
   assert not set(RETIRED_CONDITIONS) & conditions
   for setting in CATALOG["settings"]:
     for dependency in setting.get("dependencies", ()):
@@ -106,7 +110,8 @@ def test_1_a_saved_value_is_not_read_dropped_at_the_next_write_and_skipped_by_th
           "values": {**dict.fromkeys(RETIRED_NOW, saved), "steering.always_on": 1}}
   plan = imp.plan_import(KovaParamsStore(Backend({})), data)
   for key in RETIRED_NOW:
-    assert (key, saved, "retired setting") in plan.skipped, key
+    # KOVA kova_longdef1b_0101: 옛 기대 'retired setting' → 새 기대 'unknown setting'(은퇴 목록 없음) · 까닭 장푸님 16:03 글 1588452651727855728
+    assert (key, saved, "unknown setting") in plan.skipped, key
   assert plan.changes == {"steering.always_on": 1}
 
 

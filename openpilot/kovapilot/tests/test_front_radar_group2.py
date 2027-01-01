@@ -189,7 +189,7 @@ def test_default_group2_startup_preserves_other_radar_paths(case, monkeypatch):
   if case == "other_platform":
     CP.carFingerprint = str(CAR.HYUNDAI_IONIQ_9)
   elif case == "other_firmware":
-    CP.carFw[0].fwVersion = RECORDED_RADAR_FW.replace(b"1.04", b"1.02")
+    CP.carFw[0].fwVersion = RECORDED_RADAR_FW.replace(b"1.04", b"1.03")  # KOVA kova_ev9gt_1231: 1.02 is listed now -> 1.03
   elif case == "group3":
     CP.carFingerprint = str(CAR.HYUNDAI_IONIQ_9)
     CP.radarUnavailable = False

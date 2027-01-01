@@ -54,6 +54,9 @@ def nan_frame(hold, model, clock):
 # --- ① the waits of a NaN frame -------------------------------------------------------------------------------------------
 def test_a_nan_frame_waits_once_and_links_nothing_on_an_hcq_device(monkeypatch):
   """NULL = the eGPU's (AMD) HCQ path without hardware. 12/14: 3 device waits and 3 links each NaN frame (+3 first runs)."""
+  # KOVA: 앞 시험이 버린 CPU 버퍼(tinygrad 할당기 캐시)를 비우고 시작 — NULL 장치는 복사를 안 해 옛 바이트를 그대로 읽음(kova_mhfl_1231)
+  from tinygrad.device import Device
+  Device["CPU"].allocator.free_cache()
   m = TinyModel(device="NULL")
   m.kova_hold_backup = StateBackup(m)
   calls = Calls(monkeypatch, "NULL")

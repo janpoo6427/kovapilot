@@ -256,3 +256,124 @@ nav.kw-nav button { min-width: 0; border-radius: 12px; min-height: 48px; padding
   .kw-setting.kw-readonly .kw-meta { justify-content: flex-end; }
   .kw-seg span { white-space: nowrap; }
 }
+
+/* Local discovery tools; catalog controls and timing badges keep their layout. */
+.kw-settings-tools > label { display: block; font-weight: 700; margin-bottom: 8px; }
+.kw-search-line { display: flex; gap: 8px; }
+.kw-search-line input[type="search"] {
+  flex: 1; min-width: 0; min-height: var(--kova-size-touchMin); padding: 0 12px;
+  border: 1px solid var(--kova-divider); border-radius: var(--kova-radius-input);
+  background: var(--kova-surfaceLow); color: var(--kova-ink); font: inherit;
+}
+.kw-settings-views { display: flex; gap: 8px; margin-top: 12px; }
+.kw-settings-views button[aria-pressed="true"] { background: var(--kova-accentTint); border-color: var(--kova-accentText); }
+.kw-settings-jumps { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-settings-jumps button { font-size: var(--kova-font-small); text-align: left; overflow-wrap: anywhere; }
+.kw-setting button.kw-favorite {
+  flex: none; width: 48px; min-width: 48px; padding: 0; border: 0; background: transparent; font-size: 22px;
+}
+.kw-setting button.kw-favorite[aria-pressed="true"] { background: var(--kova-accentTint); }
+.kw-setting { scroll-margin-top: 110px; scroll-margin-bottom: 110px; }
+.kw-setting-highlight { background: var(--kova-accentTint); box-shadow: inset 3px 0 var(--kova-accentText); }
+/* KOVA kovaweb_ux1r_1230 (장푸님 12/30 15:08 글 1587713920465109014): no ring on a setting row, keyboard too - focus still moves to the row
+   KOVA: 설정 줄 테두리 선 없앰(키보드일 때도, '너무 두꺼워 굳이 표시 안해도 될듯') · 키보드 자리 옮기기·원래 위치 강조·다른 단추 고리 그대로. */
+.kw-setting:focus { outline: none; }
+/* Grid/flex author rules must not override the native hidden attribute. */
+#kw-settings-list [hidden] { display: none !important; }
+
+/* KOVA kovaweb_ux1b_1230 (장푸님 12/30 11:50 글 1587664233611665560 '디자인 밀도를 좀 더 올려' = D1 · 부모 캡처 F1~F3 · D2):
+   a denser settings screen. Font sizes stay; only padding, gaps and line heights shrink. Tap targets: phone >= 40px,
+   wide screen (600px and up) >= 32px. Every rule above stays byte for byte; this block only comes after them.
+   KOVA: 글자 크기 그대로 · 여백·간격·줄 높이만 줄임 · 누르는 곳 휴대폰 40px·넓은 화면 32px 이상 · 위 덩이는 손 0. */
+body { line-height: 1.45; }
+header.kw-top { padding: 8px max(12px, calc((100% - 680px) / 2)); gap: 8px; }
+header.kw-top h1 { line-height: 1.25; }
+#kw-drive { padding: 2px 10px; }
+main { padding: 8px 12px calc(60px + env(safe-area-inset-bottom)); }
+nav.kw-nav { min-height: 0; padding: 4px max(8px, calc((100% - 680px) / 2)) calc(4px + env(safe-area-inset-bottom)); }
+nav.kw-nav button { min-height: 40px; padding: 4px; }
+#kw-message.kw-state { padding: 8px 12px; margin: 4px 0 8px; }
+#kw-settings .kw-page-heading { margin: 2px 0 8px; }
+#kw-settings .kw-page-heading h2 { line-height: 1.2; margin-bottom: 2px; }
+#kw-settings .kw-card { padding: 10px 14px; margin-bottom: 8px; }
+#kw-settings .kw-card h2 { margin-bottom: 2px; line-height: 1.3; }
+#kw-settings .kw-card p { margin: 4px 0; }
+#kw-settings .kw-state { padding: 8px 12px; margin: 6px 0; }
+#kw-settings .kw-badge { padding: 1px 8px; }
+#kw-settings button { min-height: 40px; min-width: 40px; padding: 4px 12px; }
+#kw-settings select, #kw-settings input[type="number"], #kw-settings input[type="search"] { min-height: 40px; }
+/* the search card: label and its help on one line, the view buttons and the count on one line */
+#kw-settings .kw-search-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 4px; }
+#kw-settings .kw-search-head label { font-weight: 700; }
+#kw-settings .kw-settings-views-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
+#kw-settings .kw-settings-views-line .kw-settings-views { margin-top: 0; gap: 6px; }
+#kw-settings .kw-settings-views-line #kw-settings-count { margin: 0; }
+#kw-settings .kw-settings-tools > p { margin: 4px 0 0; line-height: 1.4; }
+#kw-settings .kw-settings-jumps { gap: 4px; margin-top: 6px; }
+#kw-settings .kw-settings-jumps:empty { margin-top: 0; }
+#kw-settings .kw-settings-jumps button { padding: 4px 10px; word-break: keep-all; }
+/* D2 ①: one way to clear the search - the page's '지우기'; the browser's own × is hidden */
+#kw-settings-search::-webkit-search-cancel-button, #kw-settings-search::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+/* F3: on a phone (under 600px) many results show the first ones and '나머지 N개 보기' (kovaweb.js); a wide screen shows them
+   all, wrapped, without that button */
+@media not all and (min-width: 600px) { #kw-settings .kw-settings-jumps:not(.kw-jumps-open) > .kw-jump-extra { display: none; } }
+@media (min-width: 600px) { #kw-settings .kw-settings-jumps > .kw-jumps-more { display: none; } }
+#kw-settings .kw-settings-jumps > .kw-jumps-more { background: var(--kova-surfaceLow); }
+/* the groups (a group card keeps no padding of its own, as before) */
+#kw-settings .kw-category { padding: 0; }
+#kw-settings .kw-category summary { min-height: 48px; padding: 8px 14px; gap: 8px; }
+#kw-settings .kw-category summary:focus-visible { outline-offset: -3px; }
+#kw-settings .kw-category-title { line-height: 1.3; }
+#kw-settings .kw-category-description { margin-top: 0; line-height: 1.4; }
+#kw-settings .kw-category summary::after { line-height: 1; }
+/* a setting row: 8px inside its edge so the jump highlight do not touch the name (D2 ③) */
+#kw-settings .kw-category .kw-setting { margin: 0 6px; padding: 6px 8px 4px; gap: 0 8px; }
+/* the space between the lines of a row comes from margins (a grid gap also stood before the closed ⓘ box's empty line);
+   6px = how far ⓘ ☆ reach past their line, so nothing they cover is pressable */
+#kw-settings .kw-setting .kw-control { margin-top: 6px; }
+#kw-settings .kw-setting.kw-reserved .kw-meta, #kw-settings .kw-setting.kw-readonly .kw-meta { margin-top: 6px; }
+/* F1: the name breaks only between words (keep-all) and takes the free room first - ☆ moves under it only when even its
+   longest word would not fit beside ⓘ ☆ (flex-wrap; the name's smallest width is its longest word) */
+#kw-settings .kw-setting .kw-head { flex-wrap: wrap; gap: 12px 2px; }
+#kw-settings .kw-setting .kw-name { flex: 1 1 0; max-width: max-content; line-height: 1.3; word-break: keep-all; overflow-wrap: break-word; }
+@media (max-width: 300px) { #kw-settings .kw-setting .kw-name { min-width: 0; overflow-wrap: anywhere; } }
+#kw-settings .kw-setting button.kw-info, #kw-settings .kw-setting button.kw-favorite {
+  width: 40px; height: 40px; min-width: 40px; min-height: 40px; margin: -6px 0; padding: 0;
+}
+#kw-settings .kw-seg { padding: 2px; gap: 2px; }
+#kw-settings .kw-seg span { min-height: 36px; }
+#kw-settings .kw-row .kw-seg input { inset: -2px 0; height: auto; }  /* the pressable part is 2px taller than its face */
+#kw-settings .kw-setting .kw-help { margin-top: 6px; padding: 8px 10px; line-height: 1.5; }
+@media (min-width: 600px) {
+  #kw-settings button { min-height: 34px; min-width: 34px; }
+  #kw-settings select, #kw-settings input[type="number"], #kw-settings input[type="search"] { min-height: 34px; }
+  #kw-settings .kw-setting button.kw-info, #kw-settings .kw-setting button.kw-favorite {
+    width: 32px; height: 32px; min-width: 32px; min-height: 32px; margin: -4px 0;
+  }
+  #kw-settings .kw-seg span { min-height: 30px; }
+  #kw-settings .kw-setting .kw-control, #kw-settings .kw-setting.kw-readonly .kw-meta { margin-top: 0; }
+  #kw-settings .kw-setting.kw-reserved .kw-meta { margin-top: 4px; }
+}
+
+/* KOVA kovaweb_ux1b_1230 2nd round (parent 12/30 12:37 B1 B3): every Korean line on the settings screen breaks only between
+   words (keep-all); a word longer than its line still breaks (break-word - not anywhere, which also lets a flex item shrink below
+   a word). On the jump highlight the badges keep a face and an edge in their own text colour (the tint hid them).
+   KOVA: 설정 화면 모든 한국어 글 낱말 단위 줄바꿈 · 강조 행 안 시점 표 바탕·테두리(기존 변수만). */
+#kw-settings, #kw-message, header.kw-top, nav.kw-nav { word-break: keep-all; overflow-wrap: break-word; }
+#kw-settings .kw-card p, #kw-settings .kw-row .kw-small, #kw-settings .kw-settings-jumps button { overflow-wrap: break-word; }
+#kw-settings .kw-setting-highlight .kw-badge { background: var(--kova-surface); box-shadow: inset 0 0 0 1px currentColor; }
+/* B6 (WCAG contrast; no new colour variable): the search field's hint text (the light screen takes the grey the segmented
+   buttons already use on this same --kova-surfaceLow, #5F6D81 4.69:1 - 12/20 'B'; the dark screen --kova-muted), the read-only
+   badge (a face and an edge like the highlighted badges, 4.82:1) and the muted lines on the jump highlight (--kova-ink) reach 4.5:1 */
+#kw-settings-search::placeholder { color: #5F6D81; opacity: 1; }
+@media (prefers-color-scheme: dark) { #kw-settings-search::placeholder { color: var(--kova-muted); } }
+#kw-settings .kw-setting .kw-badge.kw-ro { background: var(--kova-surface); box-shadow: inset 0 0 0 1px currentColor; }
+#kw-settings .kw-setting-highlight .kw-muted { color: var(--kova-ink); }
+/* KOVA kovaweb_ux1c_1230 D4: the short line a failed save or cancel leaves in its row (kovaweb.js rowLine), under the row's controls
+   across the row, on its own face as the top line (error: not taken or not known / warning: read again) - so it reads at 4.5:1 or
+   more on a plain and on a moved-to row, light and dark (14:12: the danger ink on the dark jump highlight was 3.9:1) */
+#kw-settings .kw-setting .kw-row-failed, #kw-settings .kw-setting .kw-row-reread {
+  grid-column: 1 / -1; justify-self: start; margin: 4px 0 0; padding: 2px 8px; border-radius: var(--kova-radius-tooltip); font-weight: 600;
+}
+#kw-settings .kw-setting .kw-row-failed { background: var(--kova-dangerTint); color: var(--kova-onDangerTint); }
+#kw-settings .kw-setting .kw-row-reread { background: var(--kova-surfaceHigh); color: var(--kova-warning); }

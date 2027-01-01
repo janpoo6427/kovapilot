@@ -16,8 +16,20 @@ when that plan is not alive or not valid, has no speeds, is all zero (the MPC so
 The feedback is logged in controlsState.upAccelCmd (the PID's proportional term, always 0 here before since kp is 0).
 KOVA: carrot 식 계획 속도 - 실제 속도 보탬을 감속 쪽만(차가 계획보다 빠를 때만 더 세움, 느리면 0), kp 1.0, 토요타 포함 전 차종.
 KOVA: pid 상태에서만, 차 ki 적분은 그대로 두고 따로 더함, 끝에 accel_limits 로 한 번 자름.
+
+kova_sorstopfix_1229 (janpoo 2026-12-29 14:06:19 message 1587335941247467652 '2. B'; 15:09:40 message 1587351882966376512 'B'): both
+sides (kova_velfb_1218 A - the value with VEL_FEEDBACK_DECEL_ONLY False) on Hyundai / Kia CAN with openpilot longitudinal (not
+HyundaiFlags.CANFD - both_sides); Hyundai / Kia CAN-FD and every other car the braking side only as above, byte for byte. Why
+(kova_setstop_1219, a Sorento under 15 km/h): asked -0.14 m/s^2 the car braked -0.76 and the feedback added nothing while the car was
+slower than the plan. Why not CAN-FD (15:09:40 'B'): with both sides an Ioniq 9 like car stopped 0.9~3.2 m closer behind the lead in
+the closed loop sim (kova_sorstopfix_1229 run 1), so CAN-FD stays as it is.
+KOVA: (kova_sorstopfix_1229, 장푸님 12/29 14:06:19 '2. B' · 15:09:40 'B') 현대·기아 CAN 콤마 종방향만 양쪽(velfb_1218 A 와 같은 셈, kp 1.0 —
+차가 계획보다 느리면 그만큼 더 요구) · 현대·기아 CAN-FD·다른 차는 위 감속 쪽만 그대로(바이트 같음) · 까닭: 12/19 쏘렌토 시속 15 km 밑
+요구 -0.14 → 실제 -0.76 · CAN-FD 는 모의에서 아이오닉 9 꼴이 서는 자리가 0.9~3.2 m 가까워져 지금 그대로.
 """
 import math
+
+from opendbc.car.hyundai.values import HyundaiFlags  # KOVA kova_sorstopfix_1229 'B': both_sides 의 CAN-FD 가름(stop_go.py 꼴)
 
 # False: the longitudinal output is the one before kova_velfbc_1219 (e0da795ef), byte for byte. KOVA: 끔(False) = e0da795ef 와 출력 같음.
 VEL_FEEDBACK_ENABLED = True
@@ -40,6 +52,16 @@ def plan_speed_now(sm) -> float | None:
   return v_now if math.isfinite(v_now) else None
 
 
+def both_sides(CP) -> bool:
+  """KOVA kova_sorstopfix_1229 (janpoo 12/29 14:06:19 '2. B', 15:09:40 'B'): Hyundai / Kia CAN with openpilot longitudinal - both
+  sides; CAN-FD (HyundaiFlags.CANFD) the braking side only as before. KOVA: 현대·기아 CAN(CAN-FD 아님) + 콤마 종방향이면 양쪽."""
+  # KOVA kova_sorstopfix_1229 (janpoo 12/29 15:09:40 message 1587351882966376512 'B'): not on CAN-FD - with both sides an Ioniq 9 like
+  # car stopped 0.9~3.2 m closer behind the lead in the closed loop sim, so CAN-FD stays as it is.
+  # KOVA: (장푸님 15:09:40 'B') CAN-FD 는 빼고 지금 그대로 — 모의에서 아이오닉 9 꼴이 서는 자리가 0.9~3.2 m 가까워짐.
+  return (getattr(CP, "brand", "") == "hyundai" and not (getattr(CP, "flags", 0) & HyundaiFlags.CANFD) and
+          bool(getattr(CP, "openpilotLongitudinalControl", False)))
+
+
 def apply_velocity_feedback(long_control, CS, output_accel):
   """The pid state's output with KP x (the plan's speed now - vEgo), the braking side only, added to the stock PID's terms (left unclipped -
   LongControl clips it to accel_limits right after). The feedback goes in the PID's proportional term (controlsState.upAccelCmd)."""
@@ -47,7 +69,8 @@ def apply_velocity_feedback(long_control, CS, output_accel):
   if not VEL_FEEDBACK_ENABLED or v_plan_now is None:
     return output_accel
   feedback = VEL_FEEDBACK_KP * (v_plan_now - CS.vEgo)
-  if VEL_FEEDBACK_DECEL_ONLY:
+  # KOVA kova_sorstopfix_1229: Hyundai / Kia CAN with openpilot longitudinal both sides (both_sides). KOVA: 현대·기아 CAN 콤마 종방향은 양쪽
+  if VEL_FEEDBACK_DECEL_ONLY and not both_sides(getattr(long_control, "CP", None)):
     feedback = min(feedback, 0.0)  # KOVA: 감속 쪽만 — 차가 계획보다 느리면(+) 0
   if not math.isfinite(feedback):
     return output_accel

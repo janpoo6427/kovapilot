@@ -46,6 +46,28 @@
       <p class="kw-muted kw-small"><span class="kw-badge">즉시</span> 저장하면 바로 적용 · <span class="kw-badge reboot">재부팅 후</span> 다음 재부팅 때 한 번에 적용(그때까지 예약). 주행 중에도 저장됩니다. 저장은 재시작하지 않습니다.</p>
       <div id="kw-settings-apply" class="kw-state warning kw-hidden" role="status"></div>
     </div>
+    <div class="kw-card kw-settings-tools">
+      <div class="kw-search-head">
+        <label for="kw-settings-search">설정 검색</label>
+        <span id="kw-settings-search-help" class="kw-small kw-muted">2글자 이상 입력하면 찾습니다</span>
+      </div>
+      <div class="kw-search-line">
+        <input id="kw-settings-search" type="search" placeholder="이름·설명·설정 키" autocomplete="off" aria-describedby="kw-settings-search-help kw-settings-count kw-settings-alias" aria-controls="kw-settings-list">
+        <button id="kw-settings-clear" type="button">지우기</button>
+      </div>
+      <div class="kw-settings-views-line">
+        <div class="kw-settings-views" role="group" aria-label="설정 보기">
+          <button id="kw-settings-all" type="button" aria-pressed="true">전체</button>
+          <button id="kw-settings-favorites" type="button" aria-pressed="false">즐겨찾기</button>
+        </div>
+        <p id="kw-settings-count" class="kw-small" role="status" aria-live="polite" aria-atomic="true"></p>
+      </div>
+      <p id="kw-settings-alias" class="kw-small kw-muted kw-hidden"></p>
+      <p class="kw-small kw-muted">★는 이 브라우저·접속 주소에만 보관(차량 설정 안 바뀜)</p>
+      <p id="kw-settings-storage" class="kw-small kw-muted kw-hidden" role="status"></p>
+      <div id="kw-settings-jumps" class="kw-settings-jumps" role="group" aria-label="검색 결과 원래 설정으로 이동"></div>
+    </div>
+    <p id="kw-settings-empty" class="kw-state waiting kw-hidden"></p>
     <div id="kw-settings-list"></div>
   </section>
 

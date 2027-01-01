@@ -279,7 +279,9 @@ def test_low_speed_centering_keeps_its_old_path_point_on_a_path_that_turns_back(
 
 LIMITS = [
   # (what, sample, found): the blocked one and its neighbour that passes, all on paths that turn back
-  ("line probability 0.49", {"radius": 85., "kph": 50., "cut": 0.5, "probs": (0.49, 0.9)}, False),
+  # KOVA kova_rampfix_1229 (janpoo 12/29): the inner line 0.55, not 0.9 - a faint outer line with a sure inner one in a curve
+  # counts as sure now (lane_centering.outer_line_faint()); 0.55 keeps this case on the 0.5 line test
+  ("line probability 0.49", {"radius": 85., "kph": 50., "cut": 0.5, "probs": (0.49, 0.55)}, False),
   ("line probability 0.5", {"radius": 85., "kph": 50., "cut": 0.5, "probs": (0.5, 0.9)}, True),
   ("unsure lines, radius 79 m", {"radius": 79., "kph": 50., "cut": 0.5, "probs": (0.55, 0.55)}, False),
   ("unsure lines, radius 81 m", {"radius": 81., "kph": 50., "cut": 0.5, "probs": (0.55, 0.55)}, True),

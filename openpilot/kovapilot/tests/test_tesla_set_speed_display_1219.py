@@ -274,6 +274,17 @@ def frames(page, tacc, monkeypatch, *, set_kph, tacc_kph, mode, count=60):  # no
   """a fresh comma four page of a Tesla (ui_state.CP) engaged at set_kph (vCruiseCluster), TACC tacc_kph, LIMIT 69 and a section zone"""
   monkeypatch.setattr(ui_state, "CP", _reader("TESLA_MODEL_Y_HW45"))
   monkeypatch.setattr(ui_state, "screen_mode", mode)
+  # KOVA kova_longdef1b_0101: each page starts from new shared wheel fades, as test_navigation_off_1211 run_page does (kova_navfade_1223): in one
+  #  process the test before it (test_speed_set_1220 test_no_limit_display_or_section_line_without_max_in_random_drives) left hud_renderer's
+  #  and long_indicator's status_fade with an override at 1017.35 s of its fake clock, after this page's 1000-1003 s (the override held), so
+  #  the first page drew another fade than the second. Test only, car code 0 lines.
+  # KOVA: 까닭 장푸님 17:53 글 1588480209848500275 · 앞 시험 test_speed_set_1220 무작위 주행 칸이 남긴 공용 핸들 페이드 둘
+  #  (status_fade — 가짜 시계 1017.35 s 의 override) → 그림마다 새 페이드로(test_navigation_off_1211 run_page 꼴)
+  #  · 칸 이름·수·기대 그대로 · 시험만, 차 코드 0줄.
+  from openpilot.selfdrive.ui.mici.onroad import hud_renderer, long_indicator
+  from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
+  for module in (hud_renderer, long_indicator):
+    monkeypatch.setattr(module, "status_fade", StatusFade(0.1))
   page.now[0] = START
   page.feed.set_kph, page.feed.limit = set_kph, (69, ld.ROAD_LIMIT)
   tacc.kph = tacc_kph

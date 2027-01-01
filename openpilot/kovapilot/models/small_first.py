@@ -11,7 +11,7 @@ The parent 12/17 09:0x: four carrot ways, each turned off by one constant (on by
 loads (COUNT_LATE), (d) the big model run on zeros before it takes over (PRE_RUN). On the 07:31 start of 12/17 the big model took
 28.0 s and Getting Ready 28.7 s; the start of 00:34 that ran the small model only had Getting Ready for 5.0 s (kova_readyslow_1217).
 
-With an eGPU (always since kova_smallfirst2_1227, janpoo 12/27 19:31:39: no setting, the labs switch SMALL_MODEL_FIRST_KEY retired;
+With an eGPU (always since kova_smallfirst2_1227, janpoo 12/27 19:31:39: no setting, the labs switch labs.small_model_first out of the catalog;
 before it the switch, under the labs switch, read once when modeld starts):
 1. modeld loads the small model first and runs it at once. The stock big model loader thread starts after it, and a watcher thread
    (made before modeld turns realtime, so the threads it starts keep normal scheduling) waits for it as the stock join did
@@ -180,10 +180,6 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.kovapilot.models import log_lines
 from openpilot.kovapilot.models.tinygrad_threads import own_flags
 from openpilot.selfdrive.controls.lib.drive_helpers import should_stop
-
-# KOVA kova_smallfirst2_1227: the retired switch's key (config/kova_params.py RETIRED_KEYS) - nothing reads it any more.
-# KOVA: 은퇴한 스위치 키 — 이제 아무도 안 읽음.
-SMALL_MODEL_FIRST_KEY = "labs.small_model_first"
 
 # ---- the hand-over rule, in one place (janpoo 12/17 09:17:12 'B') ------------------------------------------------------------
 # KOVA: 넘김 조건·잇기 — 바꿀 때는 여기만

@@ -161,7 +161,11 @@ def test_a_lead_rolling_back(v_back, k_true):
   else:
     if k_true == 0.0:
       assert new == aa8
-    assert sn["closest"] >= sb["closest"] - 0.15, (sn, sb)
+    # KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+    # with the target 1.0 m farther the -0.2 cell without a radar lag rolls in 0.17 m closer than before B (3.62 vs 3.79 m, over the
+    # target 3.5 - 0.3) - this cell only at most 0.2 m, the other as it was. KOVA: 이 칸만 0.15 → 0.2 m
+    near = 0.2 if (v_back, k_true) == (-0.2, 0.0) else 0.15
+    assert sn["closest"] >= sb["closest"] - near, (sn, sb)
 
 
 @pytest.mark.parametrize("k_true", [0.0, K_TRUE])

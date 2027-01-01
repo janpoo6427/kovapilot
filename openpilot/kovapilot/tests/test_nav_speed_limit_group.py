@@ -18,7 +18,7 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_EVENT_
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, read_curve_slowdown
 from openpilot.kovapilot.config.kova_params import (CAMERA_PROFILE_KEY, CURVE_SLOWDOWN_KEY, KOVA_PARAMS_KEY, MOBILE_CAMERA_KEY, NAV_TURN_SLOWDOWN_KEY,
-                                                  ROAD_LIMIT_PROFILE_KEY, ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
+                                                  ROAD_LIMIT_SYNC_KEY, SPEED_BUMP_PROFILE_KEY, KovaParamsStore,
                                                   KovaParamsValidationError, load_bundled_catalog, validate_catalog)
 from openpilot.kovapilot.gateway.app import create_app
 from openpilot.kovapilot.longitudinal.curve_slowdown import DECEL_MPS2, JERK_MPS3, LATERAL_ACCEL_MPS2, CurveLimits
@@ -31,6 +31,8 @@ from openpilot.kovapilot.navigation.vehicle_navi import CAMERA_DISTANCE_TIME_S, 
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MIN, A_SPEED_CAP_MIN, LongitudinalPlanner
 
+# KOVA kova_longdef1b_0101: 옛 kova_params 상수 → 같은 글자의 시험 안 상수(값 그대로) · 까닭 장푸님 16:03 글 1588452651727855728
+ROAD_LIMIT_PROFILE_KEY = "navigation.road_speed_limit_profile"
 SEC = 1_000_000_000
 STEP_NS = 100_000_000
 WIFI = ipaddress.IPv4Network("192.168.43.0/24")

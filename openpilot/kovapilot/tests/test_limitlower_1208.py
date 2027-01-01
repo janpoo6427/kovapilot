@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from openpilot.kovapilot.bridges.camera_runtime import BUMP_KIND, CAMERA_KIND, ROAD_LIMIT_KIND, read_profiles
 from openpilot.kovapilot.bridges.road_limit_sync import (MODES, SYNC_STATE_SERVICE, RoadLimitFollow, RoadLimitSyncBridge,
                                                        read_road_limit_sync)
-from openpilot.kovapilot.config.kova_params import (RENAMED_KEYS, RETIRED_KEYS, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY,
+from openpilot.kovapilot.config.kova_params import (RENAMED_KEYS, ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY,
                                                   KovaParamsStore, load_bundled_catalog)
 from openpilot.kovapilot.config.personality_weights import road_limit_profile
 from openpilot.kovapilot.longitudinal import road_limit_sync as policy_module
@@ -34,6 +34,7 @@ from openpilot.selfdrive.car import card
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from opendbc.car.structs import car
 
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
 SEC = 1_000_000_000
 NEW, OLD = ROAD_LIMIT_SYNC_KEY, ROAD_LIMIT_SYNC_OLD_KEY
 
@@ -324,7 +325,8 @@ def test_the_camera_side_runs_the_road_limit_only_with_on():
 # ---- the saved value: one move, 2 -> on, 1 and 0 -> off ----------------------------------------------------------------------
 
 def test_the_saved_old_value_moves_once():
-  assert RENAMED_KEYS[OLD] == (NEW, {0: 0, 1: 0, 2: 1}) and OLD in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert RENAMED_KEYS[OLD] == (NEW, {0: 0, 1: 0, 2: 1}) and dropped(OLD, 2)
   for old, moved in ((0, 0), (1, 0), (2, 1), (True, 0), (3, 0), ("2", 0)):
     backend = Backend({OLD: old, "steering.always_on": 1})
     store = KovaParamsStore(backend)

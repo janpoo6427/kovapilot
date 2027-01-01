@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from openpilot.kovapilot.config import setting_conditions as sc
-from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, OFF_NONE, RENAMED_KEYS, RETIRED_KEYS, KovaParamsStore,
+from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, OFF_NONE, RENAMED_KEYS, KovaParamsStore,
                                                    KovaParamsValidationError, kova_params_settings, load_bundled_catalog,
                                                    validate_catalog)
 
@@ -57,7 +57,7 @@ KEY_TEXT = {
   "cruise.accelerator_sync_stock_shadow": {"openpilot/kovapilot/config/kova_params.py"},
   # kova_paramstree_1208: the labs switch (its constant LABS_ENABLED_KEY)
   "labs.enabled": {"openpilot/kovapilot/config/kova_params.py"},
-  # KOVA kova_smallfirst_1217: labs.small_model_first (small_first.py); KOVA kova_smallfirst2_1227: retired (RETIRED_KEYS)
+  # KOVA kova_smallfirst_1217: labs.small_model_first (small_first.py); KOVA kova_smallfirst2_1227: retired (the out-of-catalog rule, kova_longdef1b_0101)
   "power.auto_power_off_minutes": {"openpilot/kovapilot/config/power_off_settings.py"},
   "cruise.openpilot_longitudinal": {"openpilot/kovapilot/gateway/native_longitudinal.py"},
   "software.auto_update": {"openpilot/kovapilot/gateway/auto_update.py"},
@@ -70,6 +70,12 @@ KEY_TEXT = {
   "engagement.hill_rollback_hold": {"openpilot/kovapilot/longitudinal/standstill_hold.py"},
   # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key (its constant). KOVA: 새 키(그 모듈 상수)
   "display.clock_timezone": {"openpilot/kovapilot/display/screen_mode.py"},
+  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): + cruise.front_green_go (front_green.py FRONT_GREEN_KEY). KOVA: 새 키 하나
+  "cruise.front_green_go": {"openpilot/kovapilot/longitudinal/front_green.py"},
+  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 '1 A·2 승인'): + steering.lane_turn_desire (lane_turn.py LANE_TURN_KEY). KOVA: 새 키 하나
+  "steering.lane_turn_desire": {"openpilot/kovapilot/lateral/lane_turn.py"},
+  # KOVA kova_longsm2_1231 / kova_longsm4_1231: cruise.lead_go_one, cruise.car_stop_form were here; KOVA kova_longdef1_0101 (janpoo 01/01
+  # 11:51:21 message 1588389137247903807): no setting (their keys gone). KOVA: 두 키 뺌(설정 없음)
   # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the two new keys (their constants). KOVA: 새 키 둘(그 모듈 상수)
   "steering.always_on_min_speed": {"openpilot/kovapilot/vehicle/always_lateral.py"},
   "engagement.auto_cruise_min_speed_lead": {"openpilot/kovapilot/config/auto_engage_settings.py"},
@@ -125,8 +131,14 @@ def test_t1_keys_are_unique_and_written_only_where_they_were():
   # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): + display.clock_timezone (32 + 2). KOVA: 새 키 하나 더함
   # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): + steering.always_on_min_speed, engagement.auto_cruise_min_speed_lead (32 + 4). KOVA: 새 키 둘 더함
   # KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39): - labs.small_model_first (retired, 32 + 3). KOVA: 작은 모델 먼저 은퇴로 하나 뺌
-  assert len(KEYS) == len(set(KEYS)) == 32 + 3
-  assert not set(KEYS) & RETIRED_KEYS and not set(KEYS) & set(RENAMED_KEYS)
+  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): + cruise.front_green_go (32 + 4). KOVA: 새 키 하나
+  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 '1 A·2 승인'): + steering.lane_turn_desire (32 + 5). KOVA: 새 키 하나
+  # KOVA kova_longsm2_1231 (janpoo 12/31 23:05:20, 정한 것 4): + cruise.lead_go_one (32 + 6). KOVA: 새 키 하나
+  # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, 정한 것 3·4): + cruise.car_stop_form (32 + 7). KOVA: 새 키 하나
+  # KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21): - cruise.lead_go_one, cruise.car_stop_form (no setting, 32 + 5). KOVA: 두 키 뺌
+  assert len(KEYS) == len(set(KEYS)) == 32 + 5
+  # KOVA kova_longdef1b_0101: 옛 기대 은퇴·옛 이름과 안 겹침 → 새 기대 RENAMED_KEYS 옛 이름과 안 겹침 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert not set(KEYS) & set(RENAMED_KEYS)
   found = defaultdict(set)
   for path, text in _sources():
     for key in KEYS:
@@ -145,7 +157,8 @@ def test_t2_code_names_only_defined_keys_and_every_reader_reads_its_setting():
       named.setdefault(f"{match[1]}.{match[2]}", str(path.relative_to(REPO)))
     for name, value in re.findall(r"^([A-Z_]+) = [\"']([a-z_]+\.[a-z_]+)[\"']", text, re.MULTILINE):
       constants[value].add(name)
-  unknown = {name: path for name, path in named.items() if name not in BY_KEY and name not in RETIRED_KEYS}
+  # KOVA kova_longdef1b_0101: 옛 기대 카탈로그 또는 은퇴 → 새 기대 카탈로그 또는 RENAMED_KEYS 옛 이름 · 까닭 장푸님 16:03 글 1588452651727855728
+  unknown = {name: path for name, path in named.items() if name not in BY_KEY and name not in RENAMED_KEYS}
   assert not unknown, f"code names settings the definition does not have: {unknown}"
   for setting in SETTINGS:
     wanted = {setting["key"], *constants[setting["key"]]}
@@ -188,6 +201,8 @@ def _readers():
   from openpilot.kovapilot.longitudinal.standstill_hold import read_hill_rollback
   # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key's reader. KOVA: 새 키 읽기
   from openpilot.kovapilot.display.screen_mode import load_clock_timezone
+  from openpilot.kovapilot.longitudinal.front_green import read_front_green_saved  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): + cruise.front_green_go
+  from openpilot.kovapilot.lateral.lane_turn import read_lane_turn  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01): + steering.lane_turn_desire
   # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the new keys' readers. KOVA: 새 키 읽기 둘
   from openpilot.kovapilot.vehicle.always_lateral import read_always_on_min_speed
   from openpilot.kovapilot.config.auto_engage_settings import read_auto_cruise_min_speed_lead
@@ -233,6 +248,9 @@ def _readers():
     "engagement.hill_rollback_hold": read_hill_rollback,
     # KOVA kova_clocktzpush_1225 (janpoo 12/25 22:59:29 '시간대 설정도 올려줘'): the new key. KOVA: 새 키
     "display.clock_timezone": load_clock_timezone,
+    "cruise.front_green_go": read_front_green_saved,  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): + cruise.front_green_go
+    "steering.lane_turn_desire": read_lane_turn,  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01): + steering.lane_turn_desire
+    # KOVA kova_longdef1_0101: cruise.lead_go_one, cruise.car_stop_form were here (no setting). KOVA: 두 키 뺌
     # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the new keys. KOVA: 새 키 둘
     "steering.always_on_min_speed": stored(read_always_on_min_speed),
     "engagement.auto_cruise_min_speed_lead": read_auto_cruise_min_speed_lead,
@@ -308,22 +326,23 @@ def test_t4_conditions_name_existing_things_and_parents_come_just_before():
     validate_catalog(missing)
 
 
-# ---- T5 the off value of every setting is 'off' in KovaLink; no two rows share a title ----------------------------
+# ---- T5 the status off value (statusOffValue, else offValue) of every setting is 'off' in KovaLink; no two rows share a title ---
 def test_t5_every_setting_off_is_off_and_status_titles_are_unique():
   from openpilot.kovapilot.gateway import runtime_states
   titles = [setting["statusTitle"]["ko"] for setting in SETTINGS]
   assert len(titles) == len(set(titles)), titles
   for setting in SETTINGS:
+    off = setting.get("statusOffValue", setting["offValue"])
     row = {**setting, "availability": "available", "applyStatus": "available", "applyState": "applied",
            "dependencies": [{**d, "state": "met"} for d in setting.get("dependencies", ())]}
-    if setting["offValue"] == OFF_NONE:
+    if off == OFF_NONE:
       assert all(runtime_states.row_state({**row, "value": v, "appliedValue": v}) == "active" for v in _values_of(setting))
       continue
-    assert runtime_states.row_state({**row, "value": setting["offValue"], "appliedValue": setting["offValue"]}) == "off", setting["key"]
+    assert runtime_states.row_state({**row, "value": off, "appliedValue": off}) == "off", setting["key"]
     for value in _values_of(setting):
-      if value != setting["offValue"]:
+      if value != off:
         assert runtime_states.row_state({**row, "value": value, "appliedValue": value}) == "active", (setting["key"], value)
-    rows = [{**row, "value": setting["offValue"]}]
+    rows = [{**row, "value": off}]
     runtime_states.add_runtime_states(rows)
     assert rows[0]["runtimeStates"] == [{"title": setting["statusTitle"], "state": "off"}]
   assert not hasattr(runtime_states, "TITLES") and not hasattr(runtime_states, "OFF_VALUES")
@@ -378,7 +397,12 @@ def test_t6_hidden_exactly_when_a_condition_does_not_hold():
   brings = [s["key"] for s in SETTINGS if any(d.get("condition") == sc.LONGITUDINAL for d in s.get("dependencies", ()))]
   # kova_paramstree_1208: the road speed limit profile retired; kova_paramstree2_1208: the stock MAIN/LFA sync and HDA road class
   # KOVA kova_mobilecam_1215: + the mobile camera slowdown (8)
-  assert longitudinal["dependents"] == brings and len(brings) == 8
+  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): + cruise.front_green_go (9). KOVA: 콤마 종방향에 걸린 설정 하나 더
+  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 '1 A·2 승인'): + steering.lane_turn_desire (10). KOVA: 콤마 종방향에 걸린 설정 하나 더
+  # KOVA kova_longsm2_1231 (janpoo 12/31 23:05:20, 정한 것 4): + cruise.lead_go_one (11). KOVA: 콤마 종방향에 걸린 설정 하나 더
+  # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, 정한 것 3·4): + cruise.car_stop_form (12). KOVA: 콤마 종방향에 걸린 설정 하나 더
+  # KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21): - cruise.lead_go_one, cruise.car_stop_form (10, no setting). KOVA: 두 키 뺌
+  assert longitudinal["dependents"] == brings and len(brings) == 10
   assert all(shown[key]["parent"] is None for key in brings if not any("condition" not in d for d in BY_KEY[key]["dependencies"]))
 
 
@@ -461,7 +485,9 @@ def test_t9_kova_params_md_has_every_setting_and_no_retired_key_as_current():
   text = (REPO / "docs/kovapilot/KOVA_PARAMS.md").read_text(encoding="utf-8")
   for setting in SETTINGS:
     assert f"`{setting['key']}`" in text, setting["key"]
-  for old in RETIRED_KEYS:
+  # KOVA kova_longdef1b_0101: 옛 기대 은퇴 키는 옛 줄에만 → 새 기대 카탈로그 밖 이름은 옛(없앰) 줄에만 · 까닭 장푸님 16:03 글 1588452651727855728
+  known = {*BY_KEY, *(bundle["id"] for bundle in CATALOG["bundles"])}  # the catalog's names: the settings and their bundles
+  for old in sorted({n for n in re.findall(r"`([a-z]+\.[a-z0-9_]+)`", text) if n.split(".")[0] in {k.split(".")[0] for k in BY_KEY} and n not in known}):
     lines = text.splitlines()
     for i, line in enumerate(lines):
       if f"`{old}`" in line:
@@ -482,7 +508,8 @@ def test_t9_kova_params_md_has_every_setting_and_no_retired_key_as_current():
 @pytest.mark.parametrize("old,target", list(RENAMED_KEYS.items()))
 def test_t10_renamed_keys_move_their_values(old, target):
   new, mapping = target
-  assert new in BY_KEY and old not in BY_KEY and old in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 옛 이름이 RETIRED_KEYS 안 → 새 기대 저장된 옛 이름은 값에 안 남음(규칙) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert new in BY_KEY and old not in BY_KEY and old not in KovaParamsStore(Backend({old: next(iter(mapping))})).values()
   for value, moved in mapping.items():
     store = KovaParamsStore(Backend({old: value}))
     assert store.values()[new] == moved

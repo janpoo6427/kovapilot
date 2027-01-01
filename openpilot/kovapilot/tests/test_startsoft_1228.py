@@ -271,3 +271,49 @@ def test_a_other_cars_and_no_radar_as_before(name, radar, monkeypatch):
   old = drive(CP=CP, lead=lead, jump_kmh=1.9, seconds=12.0, model=go)
   assert [(r["a"], r["stop"], r["v"]) for r in new] == [(r["a"], r["stop"], r["v"]) for r in old]
   assert not any(r["creep"] for r in new)
+
+
+# --- ⓑ ------------------------------------------------------------------------------------------------------------------
+
+def test_b_the_numbers():
+  """The lead's place 0.5 m either way. KOVA: 앞차 자리 0.5 m."""
+  assert sc.CREEP_LEAD_MOVE_M == 0.5 and sc.LEAD_STOPPED_SPEED == 0.25
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("tau", [0.15, 0.3, 0.45])
+def test_b_a_jump_read_as_the_lead_moving_does_not_end_it(level, tau):
+  """The radar reads the standing lead off by aEgo x 0.25 s (+0.66 m/s in the jump): one creep at the target +-0.3 m, never nearer than
+  the target - 0.3 m - the same number's place stays (before: 'lead moves' in the jump). KOVA: 튀 때 레이더 속도 흔들려도 한 번에."""
+  target = sc.creep_target(level)
+  rows = drive(level, stand=stand_of(level), jump_kmh=4.2, tau=tau, k=0.25)
+  ds = [r["d"] for r in rows if r["d"] is not None]
+  assert starts(rows) == 1, [(r["t"], r["why"]) for r in rows if r["why"].startswith(("start", "end"))][:8]
+  assert abs(rows[-1]["d"] - target) <= 0.3 and min(ds) >= target - 0.3 and not any(r["fcw"] for r in rows)
+
+
+@pytest.mark.parametrize("speed", [1.0, -1.0])
+def test_b_the_lead_moving_0_5_m_ends_it(speed):
+  """Creeping from 9.0 m, the lead goes off (or backs) at 1 m/s from 5.0 s: the creep ends 'lead moves' in the first frame its place
+  moved over 0.5 m (after 0.5 s), to the stopping side (the end ramp, the stop on). KOVA: 앞차 자리 0.5 m 넘게 움직이면 그 장에 끝."""
+  t_x = 5.0
+
+  def lead(t):
+    return {"track": 7001, "x": 9.0 + speed * max(0.0, t - t_x), "v": speed if t >= t_x else 0.0}
+  rows = drive(P.moreRelaxed, lead=lead, jump_kmh=0.0, seconds=8.0)
+  k = next(i for i, r in enumerate(rows) if r["t"] >= t_x and not r["creep"])
+  assert rows[k - 1]["creep"] and rows[k]["why"] == "end: lead moves" and rows[k]["end"], (rows[k]["t"], rows[k]["why"])
+  assert t_x + 0.5 - DT_MDL - 1e-9 <= rows[k]["t"] <= t_x + 0.5 + DT_MDL + 1e-9  # 0.5 m at 1 m/s: 0.5 s (a frame either way)
+
+
+def test_b_another_number_or_no_radar_ends_it_as_before():
+  """Another number nearer (a cut in) or the radar lead gone: the creep ends in that frame as before. KOVA: 번호 바뀜·레이더 놓침은 그대로 그 장에."""
+  for case in ("cut_in", "gone"):
+    def lead(t, case=case):
+      if t >= 4.0:
+        return {"track": 7002, "x": 6.0, "v": 0.0} if case == "cut_in" else None
+      return {"track": 7001, "x": 9.0, "v": 0.0}
+    rows = drive(P.moreRelaxed, lead=lead, jump_kmh=0.0, seconds=6.0)
+    k = int(round(4.0 / DT_MDL))
+    assert rows[k - 1]["creep"] and not rows[k]["creep"], (case, rows[k]["why"])
+    assert rows[k]["why"] == ("end: another track" if case == "cut_in" else "end: radar lead gone")

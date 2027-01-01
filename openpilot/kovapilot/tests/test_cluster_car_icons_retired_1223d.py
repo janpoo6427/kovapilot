@@ -1,6 +1,6 @@
 """KOVA kova_caricons_1223d (janpoo 2026-12-23 21:43:07, message 1585276571076268043 '사용자 설정에서 다시 빼자'): the two cluster
 car shape settings of kova_caricons_1223c (engagement.cluster_white_box_icon, engagement.cluster_gray_box_icon) are out of the
-catalog again and retired (RETIRED_KEYS) - the panda shows a white box as a white car and a gray box as a gray car on every
+catalog again and retired (the out-of-catalog rule) - the panda shows a white box as a white car and a gray box as a gray car on every
 supported car, with no setting. A comma that saved them (a save or a start writes every value) reads its KovaParams as before:
 the two saved values are not read, the other values stay, the next start or save drops the two; a store without them is as
 before. Memory store only (no file, no comma).
@@ -11,10 +11,11 @@ from copy import deepcopy
 
 import pytest
 
-from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, RETIRED_KEYS, KovaParamsStore, kova_params_settings,
+from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, KovaParamsStore, kova_params_settings,
                                                    load_bundled_catalog)
 from tools.kovapilot import kova_params_import as imp
 
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
 CATALOG = load_bundled_catalog()
 BY_KEY = {setting["key"]: setting for setting in CATALOG["settings"]}
 WHITE, GRAY = "engagement.cluster_white_box_icon", "engagement.cluster_gray_box_icon"
@@ -50,7 +51,8 @@ def _stored(values):
 
 def test_the_two_settings_are_out_of_the_catalog_and_retired():
   for key in OLD:
-    assert key not in BY_KEY and key not in DEFAULTS and key in RETIRED_KEYS, key
+    # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+    assert key not in BY_KEY and key not in DEFAULTS and dropped(key), key
   assert all(DEFAULTS[key] != value for key, value in OTHER.items())
 
 
@@ -90,7 +92,8 @@ def test_the_settings_import_skips_them_as_retired():
   data = {"format": "kova-settings", "formatVersion": 1, "schemaVersion": CATALOG["schemaVersion"],
           "values": {WHITE: 4, GRAY: 4, "steering.always_on": 1}}
   plan = imp.plan_import(KovaParamsStore(Backend({})), data)
-  assert (WHITE, 4, "retired setting") in plan.skipped and (GRAY, 4, "retired setting") in plan.skipped
+  # KOVA kova_longdef1b_0101: 옛 기대 'retired setting' → 새 기대 'unknown setting'(은퇴 목록 없음) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert (WHITE, 4, "unknown setting") in plan.skipped and (GRAY, 4, "unknown setting") in plan.skipped
   assert plan.changes == {"steering.always_on": 1}
 
 

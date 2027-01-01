@@ -333,6 +333,21 @@ class AutoEngageRuntime:
     if enabled:
       self.engaged_once = True
 
+  def brake_ended_cruise(self, cs, events, *, was_enabled: bool, enabled: bool) -> bool:
+    """KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 'B'): a read only, for the brake wait of Lane Turn (engagement/pedal_resume.py
+    BrakeWait) - this step ended cruise by the brake pedal alone on a car whose pedal resume engages again: the judgement of
+    quiet_brake_disengage itself (the automatic engagement on with pedal resume, enabled before and not now, carState.brakePressed, no
+    fault, the only disable event pedalPressed), the Tesla stock automatic cruise left out (no pedal resume there: its brake ends cruise).
+    KOVA: 읽기만 — 조용한 브레이크 끌 판단 그대로(테슬라 순정 자동 크루즈 뺌), 기존 판단·상태 바꿈 0."""
+    return not self.tesla_stock and self.quiet_brake_disengage(cs, events, was_enabled=was_enabled, enabled=enabled)
+
+  def pedal_reads(self) -> tuple[bool, bool, bool]:
+    """KOVA kova_laneturn_1231: a read only - (resumes_on_pedal, PedalResume.cancel_state, PedalResume.resume_pending()) after this step;
+    a car without pedal resume (False, False, False). KOVA: 읽기만 — 페달 다시 켜기 차인가·취소 눌림 기억·다시 켜기 기다림."""
+    if self.pedal is None:
+      return False, False, False
+    return self.resumes_on_pedal, self.pedal.cancel_state, self.pedal.resume_pending()
+
   def _read_preferences(self) -> None:
     """KOVA kova_lowspeedlead_1220: engagement.auto_cruise and engagement.auto_cruise_no_lead_speed from one values() of the store
     (the KovaParams file read once, as for the automatic cruise alone before). KOVA: 두 설정을 한 번 읽어서."""

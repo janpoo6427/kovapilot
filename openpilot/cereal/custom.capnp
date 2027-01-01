@@ -24,6 +24,25 @@ struct KovaSelfdriveState @0x81c2f05a394cf4af {
   kovaPreparing @3 :Bool;
   # KOVA distance button levels: 3, or 4 once the car reported its own cruise gap level 4 (carState.pcmCruiseGap)
   personalityLevels @4 :UInt8;
+  # KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn (steering.lane_turn_desire,
+  # kovapilot/lateral/lane_turn.py) looks at, made by selfdrived in the same step as selfdriveState (kovapilot/addon/selfdrived.py,
+  # engagement/pedal_resume.py BrakeWait): on = selfdriveState.enabled of this step; brakeWait = the brake alone ended cruise on a car
+  # whose pedal resume engages again (Hyundai/Kia automatic cruise), while it is pressed and AUTHORITY_WAIT_NS (0.5 s) after the release;
+  # the rest is off, told apart by what ended it (kept until cruise is on again): waitEnded = that brake wait ended 0.5 s after the
+  # release, cancel = the cancel button, mainOff = MAIN off, off = anything else (no cruise yet, a fault, the brake on another car, ...).
+  # Lane Turn takes on and brakeWait as cruise on, every other value as off. A level, so a 20 Hz reader misses none of it.
+  # KOVA kova_laneturn_1231: Lane Turn 이 보는 크루즈 상태 — on = 이 걸음 selfdriveState.enabled · brakeWait = 페달 다시 켜기 차에서 브레이크만으로 꺼진 뒤
+  # 밟는 동안·뗀 뒤 0.5초 · 그 밖은 꺼짐(끝난 까닭대로: waitEnded 대기 끝(0.5초) · cancel 취소 버튼 · mainOff MAIN 끔 · off 그 밖, 다시 켜질 때까지 그대로).
+  laneTurnCruise @5 :LaneTurnCruise;
+
+  enum LaneTurnCruise {
+    off @0;        # cruise off (anything but the three below) / 크루즈 꺼짐(아래 셋 밖)
+    on @1;         # = selfdriveState.enabled of this step / 이 걸음 selfdriveState.enabled
+    brakeWait @2;  # ended by the brake on a pedal resume car: pressed, and 0.5 s after the release / 브레이크 대기
+    waitEnded @3;  # off: the brake wait ended 0.5 s after the release without cruise on again / 대기 끝(0.5초)
+    cancel @4;     # off: the cancel button ended cruise or its brake wait / 취소 버튼
+    mainOff @5;    # off: MAIN off ended cruise or its brake wait / MAIN 끔
+  }
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our modelV2.meta fields (were ModelDataV2.MetaData @10~18), sent by modeld just before modelV2 (Event
@@ -47,6 +66,29 @@ struct KovaModelMeta @0xaedffd8f31e7b55d {
   # (kovapilot AutoLaneChange.steer_hold); controlsd passes it in CarControl.kovaSteerHold. False on every other car.
   # KOVA kova_teslasoftovimpl_1211 4차: 붙듦(② 뒤 모델이 차선 변경을 끝낼 때까지 다시 안 잡음) — 다른 차는 늘 거짓.
   kovaSteerHold @8 :Bool;
+  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01 글 1587676860186238998 '1 A·2 승인', 12/31 07:08:47 글 1587955641354293329 'B'): Lane Turn
+  # (labs steering.lane_turn_desire, kovapilot/lateral/lane_turn.py) - the side of the turn desire it gives the model, its state (off;
+  # active; clearing = the frame it ended, the turn places 1 and 2 of the models' desire memory cleared before the next model frame;
+  # locked = ended by the driver's opposite steering or the blind spot, not again until that turn signal goes off), the short reason of
+  # its last change, and the model's turn probability of this frame (desireState turnLeft + turnRight, the record only).
+  # KOVA kova_laneturn_1231: Lane Turn 기록 — 방향·상태(off·active·clearing 끝난 장·locked 막음)·까닭·모델 회전 확률(기록만).
+  laneTurnDirection @9 :LaneTurnDirection;
+  laneTurnState @10 :LaneTurnState;
+  laneTurnReason @11 :Text;
+  laneTurnProb @12 :Float32;
+
+  enum LaneTurnDirection {
+    none @0;
+    left @1;
+    right @2;
+  }
+
+  enum LaneTurnState {
+    off @0;
+    active @1;    # the turn desire goes to the model / 회전 의도를 모델에 넣는 중
+    clearing @2;  # the frame it ended: the next model frame has no turn desire and turn places 1, 2 cleared / 끝난 장
+    locked @3;    # ended by the opposite steering or the blind spot, until that turn signal goes off / 막음
+  }
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our longitudinalPlan fields (were LongitudinalPlan @41~44), sent by plannerd just before longitudinalPlan
@@ -69,6 +111,17 @@ struct KovaLongitudinalPlan @0xf35cc4560bbf6ec2 {
   # ratio, as the set speed on the screen); a curve or navigation turn the wheel speed as before. KOVA: 카메라·구간·방지턱은 계기판 숫자.
   kovaLimitTargetKph @2 :UInt8;
   kovaLimitReason @3 :UInt8;
+  # KOVA kova_greenlag_1230 (janpoo 12/30 21:24:43 'A', plan ① 21:11:19): the front green light start held off as its detector is behind
+  # (a frame 0.5 s or more after it was taken, until every frame is under 0.2 s for 5 s: kovapilot/longitudinal/front_green.py
+  # FrontGreenLate); KovaLink's status row of the setting shows '초록불 감지 늦음' (gateway/runtime_states.py). KOVA: 감지 늦음 → 맨 앞 초록 출발 꺼짐.
+  kovaFrontGreenLate @4 :Bool;
+  # KOVA kova_longsm1_1231 (janpoo 12/31 23:05:20 message 1588196366163902517 '모든 판단을 검토하고 최종 결정만 물어봐', the parent's decision
+  # 1588196963432529921 '정한 것' 6): what decided each plan frame, for the log only (kovapilot/longitudinal/long_trace.py, always on) -
+  # the name of what set the final target (WIN_NAMES), the layers that turned the stop on or off (STOP_BITS, bit i = 1 << i) and the
+  # doors a standing car waited on (WAIT_BITS). Nothing reads them. KOVA: 최종 목표를 정한 것 이름 · 서라 겹 비트 · 서 있을 때 기다린 문 비트(기록만).
+  kovaLongWin @5 :Text;
+  kovaLongStop @6 :UInt32;
+  kovaLongWait @7 :UInt32;
 }
 
 # KOVA kova_up10_1215 5부 B (janpoo 12/16 13:11:22 '1. B'): our driver monitoring off reason (was DriverMonitoringState @18 and its enum), sent by dmonitoringd just before
@@ -99,7 +152,26 @@ struct KovaAutoCruisePress @0xf416ec09499d9d19 {
   driverPressNanos @1 :UInt64;  # the driver's last cruise button (SET, RES, MAIN, CANCEL) or real right wheel frame other than idle, 0 none
 }
 
-struct CustomReserved9 @0xa1680744031fdb2d {
+# KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09 'master-jh 에 반영해줘'): the reserved struct of Event kovaFrontGreen @116:
+# CustomReserved9 renamed, its ID kept. frontgreend (kovapilot/longitudinal/front_greend.py) sends it for each qcamera frame while the
+# setting 'Front green light start' is on: the front green light start's detector (the frozen v4 of kova_tldetect4_1229); plannerd's
+# launch reads it on the cars it is for (kovapilot/longitudinal/front_green.py).
+# KOVA: 맨 앞 초록불 출발 감지 — frontgreend 가 qcamera 장마다 냄(설정 켬), plannerd 출발 문이 대상 차에서 읽음.
+struct KovaFrontGreen @0xa1680744031fdb2d {
+  go @0 :Bool;                   # the green start (after the turn signal gate) on in this frame
+  state @1 :State;
+  frameTimestampSof @2 :UInt64;  # the frame's qNarrowRoadEncodeData idx.timestampSof (ns)
+  decoded @3 :Bool;              # the frame was decoded (standing, from a keyframe on)
+  computeMs @4 :Float32;         # decoding, candidates and state of the frame (ms)
+  redCount @5 :UInt8;            # the red lights remembered
+  goOnNanos @6 :UInt64;          # timestampSof of the frame the go now on came on (0: none)
+
+  enum State {
+    none @0;         # nothing seen, not standing or not decoded
+    red @1;          # a remembered red light is on
+    go @2;           # the green start
+    blinkerHeld @3;  # a green start the turn signal holds
+  }
 }
 
 struct CustomReserved10 @0xcb9fd56c7057593a {

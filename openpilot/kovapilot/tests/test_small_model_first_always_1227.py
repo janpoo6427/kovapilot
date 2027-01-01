@@ -1,6 +1,6 @@
 """KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39 글 1586693036279079082 '아예 실험실이라는 구분을 제거하고 코드에 임베딩 시키는건데 이전
 값의 유무가 의미가 있어?'): the small model first has no setting any more - always on in the code. The labs switch
-labs.small_model_first is out of the catalog and retired (RETIRED_KEYS): a saved 0 or 1 is not read (a comma that saved 0 starts on
+labs.small_model_first is out of the catalog and retired (the out-of-catalog rule): a saved 0 or 1 is not read (a comma that saved 0 starts on
 the small model first too) and is dropped at the next start or save, the settings import skips it. modeld takes it only with an
 eGPU, as before (no eGPU: nothing changes). What it does (the hand-over rule, the child process, the way back) is as 12/17-12/24.
 The other labs settings and labs.enabled are untouched. Memory store only (no file, no comma).
@@ -15,11 +15,12 @@ from pathlib import Path
 import pytest
 
 from openpilot.kovapilot.config import kova_params, kova_params_cache
-from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, LABS_ENABLED_KEY, RETIRED_KEYS, KovaParamsStore, kova_params_settings,
+from openpilot.kovapilot.config.kova_params import (KOVA_PARAMS_KEY, LABS_ENABLED_KEY, KovaParamsStore, kova_params_settings,
                                                    load_bundled_catalog)
 from openpilot.kovapilot.models import small_first as sf
 from tools.kovapilot import kova_params_import as imp
 
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
 OP = Path(__file__).resolve().parents[2]
 KEY = "labs.small_model_first"
 CATALOG = load_bundled_catalog()
@@ -72,7 +73,8 @@ def fresh_cache(monkeypatch):
 def test_1_no_key_in_the_definition_and_retired():
   keys = [s["key"] for s in CATALOG["settings"]]
   assert KEY not in keys and KEY not in DEFAULTS
-  assert KEY in RETIRED_KEYS and kova_params.SMALL_MODEL_FIRST_RETIRED_KEY == KEY == sf.SMALL_MODEL_FIRST_KEY
+  # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안·은퇴 상수 둘 → 새 기대 읽힘·버려짐·은퇴 상수 없음 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert dropped(KEY) and not hasattr(kova_params, "SMALL_MODEL_FIRST_RETIRED_KEY") and not hasattr(sf, "SMALL_MODEL_FIRST_KEY")
   text = (OP / "kovapilot/config/kova_params.json").read_text(encoding="utf-8")
   for word in (KEY, "small_model_first", "작은 모델로 먼저", "Small model first", "small_first"):
     assert word not in text, word
@@ -138,7 +140,8 @@ def test_6_the_settings_import_skips_it_as_retired():
   data = {"format": "kova-settings", "formatVersion": 1, "schemaVersion": CATALOG["schemaVersion"],
           "values": {KEY: 0, "steering.always_on": 1}}
   plan = imp.plan_import(KovaParamsStore(Backend({})), data)
-  assert (KEY, 0, "retired setting") in plan.skipped and plan.changes == {"steering.always_on": 1}
+  # KOVA kova_longdef1b_0101: 옛 기대 'retired setting' → 새 기대 'unknown setting'(은퇴 목록 없음) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert (KEY, 0, "unknown setting") in plan.skipped and plan.changes == {"steering.always_on": 1}
 
 
 def test_7_no_link_row_and_no_document_item():

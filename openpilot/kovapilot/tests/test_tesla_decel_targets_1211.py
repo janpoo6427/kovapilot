@@ -33,7 +33,7 @@ from openpilot.kovapilot.bridges.camera_runtime import BUMP_KIND, CAMERA_KIND, P
 from openpilot.kovapilot.config.kova_params import CURVE_SLOWDOWN_KEY, KOVA_PARAMS_KEY, NAV_TURN_SLOWDOWN_KEY
 from openpilot.kovapilot.config.personality_weights import cruise_accel_limits
 from openpilot.kovapilot.longitudinal import stock_plan
-from openpilot.kovapilot.longitudinal.stock_plan import decel_targets, longitudinal_addons
+from openpilot.kovapilot.longitudinal.stock_plan import decel_targets, longitudinal_addons, official_plan
 from openpilot.kovapilot.longitudinal.stopped_scc_lead import SCC_TRACK_ID
 from openpilot.kovapilot.tests.test_camera_runtime import planner_inputs
 from openpilot.kovapilot.tests.test_free_road_raise import set_model
@@ -103,10 +103,13 @@ def test_decel_targets_is_the_old_judgement_on_every_other_fingerprint():
       if CP.brand == "tesla":
         assert decel_targets(CP) == (long and not dashcam) and not longitudinal_addons(CP), name
         seen["tesla"] += 1
+      elif official_plan(CP):  # KOVA kova_id4official_1222: VW MEB, the deceleration targets only
+        assert decel_targets(CP) == (long and not dashcam) and not longitudinal_addons(CP), name
+        seen["meb"] = seen.get("meb", 0) + 1
       else:
         assert decel_targets(CP) == longitudinal_addons(CP), name
         seen["other"] += 1
-  assert seen["tesla"] >= 4 and seen["other"] >= 4 * 100
+  assert seen["tesla"] >= 4 and seen["other"] >= 4 * 100 and seen["meb"] >= 4
 
 
 # ---- every other car: frame by frame as before --------------------------------------------------------------------------------
@@ -190,7 +193,10 @@ def test_tesla_acceleration_side_stays_stock():
   assert max(row.cruise for row in tesla) > cap + 0.2  # the stock ACCEL_MAX
   assert max(row.cruise for row in hyundai) <= cap + 1e-6
   assert {row.raise_ for row in plan(TESLA)} == {("off",)}  # no free road raise on Tesla
-  assert {row.raise_ for row in plan(HYUNDAI)} == {("off",)}
+  # KOVA kova_freeraise_1231 (janpoo 12/31 09:46:07 '1. A'): with the default too Hyundai raises again, on top of AccelBoost
+  # (stock_plan.hyundai_free_raise) - the 12/18 pin {("off",)} for Hyundai is back to 'raises' (the 12/16 expectation); Tesla stays off.
+  # KOVA: 옛 기대(12/18 현대 기본 = 올림 0) → 새 기대(현대 기본도 올림, 12/16 기대로 되돌림 — 일부러 바꾼 동작), 테슬라 0 그대로.
+  assert {row.raise_ for row in plan(HYUNDAI)} != {("off",)}
 
 
 def test_tesla_settings_off_is_as_before():

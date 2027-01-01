@@ -2694,7 +2694,8 @@ struct Event {
     kovaRoadLimitSync @114 :Custom.KovaRoadLimitSync;
     # KOVA kova_engagesound_1220 (janpoo 12/20 13:47:22): card's automatic cruise press times (customReserved8 renamed, its ID and struct kept)
     kovaAutoCruisePress @115 :Custom.KovaAutoCruisePress;
-    customReserved9 @116 :Custom.CustomReserved9;
+    # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09): the front green light start's detector (customReserved9 renamed, its ID kept)
+    kovaFrontGreen @116 :Custom.KovaFrontGreen;
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;
     customReserved12 @138 :Custom.CustomReserved12;

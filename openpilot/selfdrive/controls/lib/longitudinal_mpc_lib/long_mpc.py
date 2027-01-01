@@ -346,9 +346,10 @@ class LongitudinalMpc:
 
     return radar_xv
 
-  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_T_FOLLOW(personality)
-    t_follow *= self.kova_gap_scale  # KOVA kova_gap70_1222: 테슬라·현대 차간 배율·급정지 되돌림(gap_scale.py), 그 밖 1.0
+  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, t_follow=None):  # KOVA kova_id4jam_1224: t_follow
+    if t_follow is None:  # KOVA kova_id4jam_1224: given in a traffic jam only. KOVA: 정체 따라가기만 줌
+      t_follow = get_T_FOLLOW(personality)
+      t_follow *= self.kova_gap_scale  # KOVA kova_gap70_1222: 테슬라·현대 차간 배율·급정지 되돌림(gap_scale.py), 그 밖 1.0
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)

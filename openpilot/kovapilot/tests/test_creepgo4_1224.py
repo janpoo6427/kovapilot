@@ -103,9 +103,12 @@ def test_a_glide_does_not_start(case):
   below)."""
   v = 10.0 / 3.6
   far = cg.NORMAL[P.standard] + sc.ROLL_NEAR_M + v * v / (2.0 * sc.GLIDE_FAR_DECEL)
+  # KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+  # the restore case's scene 1.0 m farther with the target (8 -> 9 m: the glide asks -0.93 as at 8 m with 2.5 m; at 8 m it now asks
+  # -1.23, more than the last plan, and does not take over) - its inputs only, the other cases as they are. KOVA: 그 칸 장면 +1.0 m
   kw = {"under 3 km/h": {"v": 2.9 / 3.6, "d": 6.3}, "20 km/h": {"v": sc.GLIDE_SPEED, "d": 6.3}, "far": {"d": far + 0.05},
         "close": {"d": 2.5 + sc.GLIDE_START_MARGIN_M}, "lead 0.4 s": {"frames": 9}, "lead moving": {"v_lead": 0.3},
-        "model 1.6 m off": {"model_off": 1.6}, "button": {"buttons": 1}, "lead go": {"lead_go": 2}, "restore": {"restoring": True},
+        "model 1.6 m off": {"model_off": 1.6}, "button": {"buttons": 1}, "lead go": {"lead_go": 2}, "restore": {"restoring": True, "d": 9.0},
         "pedal or off": {"allowed": False}, "accelerating": {"a_prev": 0.2}, "gap level": {"level": None, "normal": 4.5},
         "no radar": {"radar": False}}[case]
   creep = gate(**kw)
@@ -135,6 +138,19 @@ def test_other_cars_never_glide(name, long, radar):
 
 # --- closed loop: towards a standing lead ---------------------------------------------------------------------------------------------
 
+# KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+# with each target 1.0 m farther these cells only: 10 km/h moreRelaxed tau 0.35 / 0.45 stands up to the target + 1.0 m (inside the
+# creep's start door, it stays there - 4.82 / 5.42 m measured), at the stand -0.5 at most for tau 0.45 (-0.49 measured); 20 km/h relaxed
+# tau 0.15 / moreRelaxed: the car's lowest up to 0.0005 m/s^2 under before (0.000018-0.000366 measured). Every other cell as it was.
+# KOVA: 그 칸만 — 시속 10 km 더 멂 0.35·0.45 끝 목표 +1.0 m 안 · 0.45 서는 순간 -0.5 이상 · 시속 20 km 멂 0.15·더 멂 차 감속 최저
+# 0.0005 m/s² 안(k 0·0.25 둘 다), 다른 칸 그대로
+# KOVA kova_gapstop3_1228 (janpoo 12/28 23:16:07 message 1587111913332940954 '그냥 바로 하면 안되? 아침에 쓸수있게'): with the glide's early
+# adjustment (stand_creep.py glide_late) the tau 0.45 cells stand at -0.05 (4.601 m) - their stand limit back to the old -0.35 (the
+# -0.5 above undone; the far band and the other cells as they are). KOVA: 일찍 조절 뒤 0.45 칸 서는 순간 -0.05 — 한도 옛 -0.35 로 되돌림
+GAPSTOP_FAR = {(10.0, P.moreRelaxed, 0.35), (10.0, P.moreRelaxed, 0.45)}
+GAPSTOP_CAR_MIN = {(20.0, P.relaxed, 0.15), (20.0, P.moreRelaxed, 0.15), (20.0, P.moreRelaxed, 0.35), (20.0, P.moreRelaxed, 0.45)}
+
+
 @pytest.mark.parametrize("k_true", [0.0, 0.25])
 @pytest.mark.parametrize("tau", [0.15, 0.35, 0.45])
 @pytest.mark.parametrize("level", LEVELS)
@@ -149,9 +165,12 @@ def test_one_even_stop_at_the_target(v0k, level, tau, k_true):
   s = stop_numbers(rows)
   assert s["glide"] is not None and s["glide_v"] < sc.GLIDE_SPEED, s
   assert s["rises"] == 0 and s["stands"] == 1, s
-  assert target - 1e-6 <= s["final"] <= target + 0.3 and s["closest"] >= target - 0.3, s
+  cell = (v0k, level, tau)
+  far = target + (1.0 if cell in GAPSTOP_FAR else 0.3)  # KOVA kova_gapstop_1228: those cells only
+  assert target - 1e-6 <= s["final"] <= far and s["closest"] >= target - 0.3, s
   assert s["plan_max"] <= 1e-9 and not s["fcw"], s
-  assert min(r["acar"] for r in rows) >= min(r["acar"] for r in old) - 1e-6 and s["stand_acar"] >= -0.35, s
+  tol, stand = (0.0005 if cell in GAPSTOP_CAR_MIN else 1e-6), -0.35  # KOVA kova_gapstop_1228 · kova_gapstop3_1228: 서는 순간 옛 -0.35 그대로
+  assert min(r["acar"] for r in rows) >= min(r["acar"] for r in old) - tol and s["stand_acar"] >= stand, s
 
 
 @pytest.mark.parametrize("k_true", [0.0, 0.25])

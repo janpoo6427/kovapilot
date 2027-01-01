@@ -19,6 +19,9 @@ from openpilot.kovapilot.bridges.camera_runtime import (BUMP_KIND, CAMERA_BATCH_
 from openpilot.kovapilot.bridges.curve_runtime import CurveRuntime
 from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
 from openpilot.kovapilot.longitudinal.stop_go import stop_go_available  # KOVA kova_stopgo2_1223 ②
+from openpilot.kovapilot.longitudinal.stop_go import stop_go_hyundai_kia  # KOVA kova_sorstopfix_1229
+from openpilot.kovapilot.longitudinal.jam_smooth import jam_smooth_car  # KOVA kova_jamsmooth_1230 ②a: 아이오닉 9
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 from openpilot.kovapilot.bridges.nav_turn_runtime import NavTurnRuntime
 from openpilot.kovapilot.bridges.road_limit_sync import RoadLimitFollow, road_limit_sync_supported
 from openpilot.kovapilot.config.curve_slowdown_settings import CurveSlowdownPreference, publish_applied_curve_slowdown
@@ -29,12 +32,15 @@ from openpilot.kovapilot.config.personality_weights import received_personality
 from openpilot.kovapilot.longitudinal.curve_slowdown import CurveLimits, MIN_MOVING_SPEED_MPS
 # KOVA kova_limitexactimpl_1214: the set speed's wheel / cluster ratio for the camera and bump caps. KOVA: 카메라·방지턱 상한 = 계기판 기준.
 from openpilot.kovapilot.longitudinal.cluster_speed import set_speed_ratio
-from openpilot.kovapilot.longitudinal.free_accel import TurnAhead
+from openpilot.kovapilot.longitudinal.free_accel import SmallModelDrives, TurnAhead
+from openpilot.kovapilot.longitudinal.front_green import FrontGreenInput, FrontGreenPath, front_green_car  # KOVA kova_tlgreen_1230
 from openpilot.kovapilot.longitudinal.lane_change_speed import LaneChangeSpeed
 from openpilot.kovapilot.longitudinal.limit_display import limit_targets  # KOVA kova_limitshow_1215: 상한 최종 목표(콤마 화면 숫자만)
 from openpilot.kovapilot.longitudinal.stock_plan import longitudinal_addons  # KOVA kova_teslalongimpl_1210: 테슬라는 우리 종방향 덧붙임 0
+from openpilot.kovapilot.longitudinal.stock_plan import lead_go_only  # KOVA kova_id4leadgo_1222: MEB 는 앞차 따라 출발만
 from openpilot.kovapilot.longitudinal.stock_plan import road_limit_cap_allowed  # KOVA kova_teslanavlimitimpl_1211: 도로 제한 상한 모든 차 0
 from openpilot.kovapilot.longitudinal.stock_plan import decel_targets  # KOVA kova_tesladecelimpl_1211: 감속 목표는 콤마 종방향 차 전부
+from openpilot.kovapilot.longitudinal.stock_plan import small_free_raise  # KOVA kova_id4smallraise_1227: MEB 작은 모델 빈 길 가속
 from openpilot.kovapilot.longitudinal.nav_turn import NAVIGATION_SERVICE
 from openpilot.kovapilot.navigation.camera_profile import STOCK_NAVI_DECEL_MPS2
 from openpilot.kovapilot.navigation.vehicle_navi import VEHICLE_SOURCE
@@ -131,6 +137,15 @@ def _plannerd_addon(CP, params, sm):
   # The next navigation turn within 12 s keeps the free road raise off (longitudinal_planner, free_accel.py).
   turn_ahead = TurnAhead() if curve_supported else None
   _report_curve_setting(False, curve_supported, NAV_TURN_SLOWDOWN_KEY)
+  # KOVA kova_id4smallraise_1227: None = 그대로(MEB 아님)
+  # KOVA kova_hknewmodel_1229 (janpoo 12/29 11:28:58 '1.A', 12:25:45 'A'): also on Hyundai / Kia CAN-FD with the go cap, for the launch's
+  # model switch time only (below); the planner's small_model stays the VW MEB's (False elsewhere, as before).
+  # KOVA: 현대·기아 CAN-FD 출발 묶음도 모델이 바뀐 시각만 읽음(작은 모델 빈 길 가속 값은 MEB 만 그대로).
+  small_raise = small_free_raise(CP) or lead_go_only(CP)
+  # KOVA kova_sorstopfix_1229 (janpoo 12/29 16:16:32 message 1587368710753226764, 16:29:26 message 1587371959094743123 'C'): the model
+  # switch time on Hyundai / Kia CAN with openpilot longitudinal too (stop_go_hyundai_kia - with 1 B it has the go cap), as on CAN-FD.
+  # KOVA: 1 B 로 현대·기아 CAN 도 출발 묶음이라 모델 바뀐 시각도 CAN-FD 와 같게 읽음(작은 모델 빈 길 가속 값은 MEB 만 그대로).
+  small_model = SmallModelDrives(lambda: params.get("ChestnutActive")) if small_raise or stop_go_hyundai_kia(CP) else None
   curve_limits = CurveLimits(decel_mps2=-A_CRUISE_MIN, jerk_mps3=min(J_CRUISE_VALS), response_s=CRUISE_ACCEL_RESPONSE_TIME + delay,
                              min_turn_speed_mps=MIN_MOVING_SPEED_MPS)
   launch_supported = longitudinal_supported and not CP.pcmCruise and not CP.notCar
@@ -138,10 +153,35 @@ def _plannerd_addon(CP, params, sm):
   launch_runtime = LaunchRuntime() if launch_supported else None
   # KOVA kova_stopgo2_1223 ② (janpoo 12/23 16:42:17 '추천대로'): the go cap (launch_profile.py) on Hyundai/Kia CAN-FD with openpilot
   # longitudinal only. KOVA: 출발 묶음은 현대·기아 CAN-FD 만(그 밖 차는 지금 그대로).
+  # KOVA kova_sorstopfix_1229 (janpoo 12/29 14:06:19 '1. B'): + Hyundai/Kia CAN with openpilot longitudinal (stop_go_hyundai_kia); the first
+  # step behind a radar lead stays CAN-FD's (stop_go_available). KOVA: 현대·기아 CAN 도 출발 묶음 · 레이더 앞차 뒤 첫 단은 CAN-FD 만 그대로.
   if launch_runtime is not None:
-    launch_runtime.go_cap = stop_go_available(CP)
+    launch_runtime.go_cap = stop_go_hyundai_kia(CP)
+    launch_runtime.go_soft_on = stop_go_available(CP)
+    # KOVA kova_jamsmooth_1230 ②a (janpoo 12/30 21:24:43 'A'): following a lead that never stood sees it out to 30 m on the Ioniq 9 only
+    # (jam_smooth.py). KOVA: 서 본 적 없는 앞차 30 m — 아이오닉 9 만(그 밖 차 지금 그대로)
+    launch_runtime.rolling_far = jam_smooth_car(CP)
+    # KOVA kova_sorfixc_1230: on the Denso radar the launch sees no radar lead (vehicle/denso_radar.py), as without radar.
+    # KOVA: Denso 레이더 차는 출발 때 레이더 앞차로 안 봄('레이더 없음'과 같게).
+    launch_runtime.radar_leads = not denso_vision_gated(CP)
+  if lead_go_only(CP) and not CP.pcmCruise and not CP.notCar:
+    # KOVA kova_id4leadgo_1222: a VW MEB runs it only to follow the lead off (stock_plan.lead_go_only). KOVA: MEB 는 앞차 따라 출발만.
+    launch_runtime = LaunchRuntime(lead_go_only=True)
+  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09 'master-jh 에 반영해줘'): the front green light start on the
+  # cars it is for (front_green.py) - the detector's message from its own conflated socket (the SubMaster and its checks as they are).
+  # KOVA: 맨 앞 초록불 출발(대상 차만 · SubMaster 밖 소켓 — longitudinalPlan.valid·alive·freq 판정 그대로)
+  front_green_input = None
+  if launch_runtime is not None and front_green_car(CP) and not getattr(launch_runtime, "lead_go_only", False):
+    launch_runtime.front_green_path = FrontGreenPath()
+    front_green_input = FrontGreenInput(params, CP)
+  # KOVA kova_longdef2_0101 (janpoo 01/01 16:11:43 message 1588454663777296435): following the lead off in one place is every LaunchRuntime
+  # car's (launch_profile.LaunchProfile.ONE_PLACE) - no flag here any more; VW MEB its own rule. KOVA: 한 곳 = LaunchRuntime 차 모두(깃발 없음)
   # Lane change speed (cruise.lane_change_speed): the side radar tracks while the turn signal waits for a lane change.
   lane_change_speed = LaneChangeSpeed(CP, params) if longitudinal_supported and not CP.radarUnavailable else None
+  # KOVA kova_sorfixc_1230: none on the Denso radar (vehicle/denso_radar.py: side distance scale not known), as without radar - so no
+  # radarTracks socket either. KOVA: Denso 레이더 차는 '레이더 없음'처럼 없음(소켓도 안 만듦).
+  if denso_vision_gated(CP):
+    lane_change_speed = None
   radar_tracks_sock = messaging.sub_sock('radarTracks', conflate=True) if lane_change_speed is not None else None
 
   # the curve and turn speed caps of the last model frame: a change of those settings waits while one limits the speed
@@ -223,6 +263,14 @@ def _plannerd_addon(CP, params, sm):
     turn_ahead_m = turn_ahead.distance(now_ns, sm['carState'].vEgo) if turn_ahead is not None else None
     # navigation guidance within 1 s (free_accel.guidance_known); the raise is the same without it since 12/07 (decision 5 = A)
     nav_known = turn_ahead.known(now_ns) if turn_ahead is not None else False
+    small_drives = small_model is not None and small_model.update(now_ns)  # KOVA kova_id4smallraise_1227
+    if small_model is not None and launch_runtime is not None:
+      launch_runtime.model_switched_ns = small_model.switched_ns  # KOVA kova_id4newmodel_1228: 모델이 바뀐 직후엔 출발 안 함
+    if front_green_input is not None:  # KOVA kova_tlgreen_1230: 감지 최신 메시지(설정 끔이면 None)
+      launch_runtime.front_green = front_green_input.poll(now_ns)
+      # KOVA kova_greenlag_1230: 감지 늦음(0.5초 넘게 밀림 → 맨 앞 초록 출발만 끔)·찍힌 때 시계 차이
+      launch_runtime.front_green_late, launch_runtime.front_green_boot_ns = front_green_input.late, front_green_input.boot_ns
+    small_drives = small_drives and small_raise  # KOVA kova_hknewmodel_1229: the planner's value on a VW MEB only. KOVA: MEB 만 그대로
     yield dict(camera_speed_cap=camera_cap, camera_eligible=camera is not None and cruise_speed is not None,  # noqa: C408  (the planner's keyword call as it was)
                curve_speed_cap=curve_cap, curve_eligible=curve_eligible, launch=launch_runtime, now_ns=now_ns,
                camera_decel_mps2=camera.cap_decel_mps2 if camera is not None else None,
@@ -236,6 +284,7 @@ def _plannerd_addon(CP, params, sm):
                camera_recovery=camera is not None and camera.cap_recovery,
                road_limit_recovery=road_limit is not None and road_limit.cap_recovery,
                bump_recovery=bump is not None and bump.cap_recovery,
+               small_model=small_drives,  # KOVA kova_id4smallraise_1227
                # KOVA kova_limitshow_1215: the caps' final targets, for the comma screen number only
                limit_targets=limit_targets(camera, bump, curve, nav_turn))
     if live_profiles is not None:

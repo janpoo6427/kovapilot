@@ -9,6 +9,7 @@ from openpilot.kovapilot.bridges.cloud_upload import comma_connect_enabled, rout
 from openpilot.kovapilot.config.driver_monitoring import monitoring_enabled
 from openpilot.kovapilot.gateway.runtime import runtime_ready
 from openpilot.kovapilot.display.navigation_off import navigation_enabled  # KOVA kova_navoff_1211: 길 안내 스위치(꺼 둠)
+from openpilot.kovapilot.longitudinal.front_green import front_green_process  # KOVA kova_tlgreen_1230: 맨 앞 초록불 출발 감지
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
@@ -130,6 +131,9 @@ procs = [
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("navcamd", "openpilot.kovapilot.navigation.navcamd", only_onroad),
+  # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09 'master-jh 에 반영해줘'): the front green light start's detector,
+  # onroad on the cars it is for (kovapilot/longitudinal/front_green.py). KOVA: 맨 앞 초록불 출발 감지(대상 차·온로드만)
+  PythonProcess("frontgreend", "openpilot.kovapilot.longitudinal.front_greend", front_green_process),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),

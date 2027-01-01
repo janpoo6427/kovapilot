@@ -437,6 +437,7 @@ class SelfdriveD(SelfdriveDAddon):  # KOVA: kovapilot/addon/selfdrived.py
     planner_fcw = self.sm['longitudinalPlan'].fcw and self.enabled
     if (planner_fcw or model_fcw) and not self.CP.notCar:
       self.events.add(EventName.fcw)
+    self._kova_stock_fca(CS)  # KOVA kova_fcabeep_1230: IONIQ 9 only - the stock camera collision warning gives this fcw too (one a step)
     self._kova_lead_go()  # KOVA kova_leadgo_1207
 
     # GPS checks

@@ -24,8 +24,9 @@ for 1 s.
 KOVA keeps the car inside (kova_lanemode3_1202, janpoo 2026-12-02 12:49 decision 1 A): when the car already is past the
 lane centre to the left (the centre line side) or, in a curve (the road's lateral acceleration over 0.5 m/s^2), to its
 outside, the correction toward that side is cut to 0 in that same frame (not through the 0.5 s smoothing) and the
-integral does not grow toward that side; the correction back toward the centre stays as it is. The car's side is the
-car offset 5 m ahead (car_offset, the one the integral uses). carrot pulls on there: the open-loop replay of
+integral does not grow toward that side; the correction back toward the centre stays as it is (kova_rampfix_0101 below:
+down to 0 over 0.5 s instead of in that frame). The car's side is the car offset 5 m ahead (car_offset, the one the
+integral uses). carrot pulls on there: the open-loop replay of
 kova_lanemode2_1202 counted 576 curve and 6,469 centre line side frames of it.
 
 KOVA finds the lookahead point on a path that turns back (kova_rampinA_1224, janpoo 2026-12-24 06:48:29 'A로하자'): the
@@ -39,6 +40,28 @@ back, the step before already more sideways than forward to the same side) and g
 that part. A path whose x increases all along gives the same bytes as before; a path that stops or wobbles (a stop ahead,
 x hardly moving) still gives None; geometry_low() (below 30 km/h) keeps path_at() as before. Every limit, the strength and
 the smoothing stay as they are.
+
+KOVA counts the lane lines as sure in a curve whose outer line alone is faint (kova_rampfix_1229, janpoo 2026-12-29
+08:41:33 '1 고치고 바로올려줘'): on the 12/29 07:51 ramp (radius 53-58 m, 42-44 km/h) the model drew the outer line at
+probability 0.33 and the inner one at 0.91, 3.1-3.2 m apart, while its path cut 0.8 m inside 10 m ahead; the 0.5 line test,
+the 80 m radius limit and the 0.9 m path limit held this correction off (on in 6 % of the frames) and the car stayed
+1.05-1.25 m inside. In a curve (the road's lateral acceleration over OUTSIDE_CURVE_ACCEL) with the inner line (the side the
+model curves to) at 0.6 or more, the outer one at 0.2 or more and the lane 5 m ahead 2.8-3.8 m wide (outer_line_faint()),
+offsets() counts the lines as sure: the 0.5 line test passes and the sure numbers hold (50 m radius, 2.0 m path, 1.5 m
+car). Every other frame gives the same bytes as before; every limit, the strength and the smoothing stay as they are, and
+geometry_low() (below 30 km/h) keeps its own test.
+
+KOVA ramps the cut down and holds 'both lines sure' (kova_rampfix_0101, janpoo 2026-12-31 20:57:00 '2. A'): on the 12/31
+19:38 ramp (00000876, radius 47-250 m, 29-49 km/h, both lines seen) the correction went between 0 and 0.31 m/s^2 outward
+every 1-2 s and the wheel wound and unwound at about 2 s with it: the cut to an outer side above put it to 0 in one frame
+while the 20 m path pursuit pulled outward again, and the inner line around 0.6 switched 'both lines sure' (the 50 m
+radius limit) 18 times in 23 s. The correction toward an outer side now goes down to 0 over CUT_RAMP_S from the force of
+the frame before the cut began, the same step every frame and never more than the frame's update gives (it never grows
+outward while the cut lasts); once the cut ends it comes back through the smoothing and the rate limit as before, and the
+pull back toward the centre is untouched. 'Both lines sure' comes on with both lines at CONFIDENT_PROB or more as before
+and, once on, goes off only when one of them falls below CONFIDENT_OFF_PROB (Centering.lines_sure, lines_sure()); it starts
+over wherever the centring starts over (a new Centering). Every other limit and value, the faint outer line rule and
+geometry_low() stay as they are; a frame neither rule touches gives the same bytes as before.
 
 KOVA conditions on top (LaneCentering): steering active (carControl.latActive; always-on steering without cruise the
 same), no driver steering (and 1 s after), no turn signal of the driver (also while a lane change waits), no lane change
@@ -73,7 +96,7 @@ model like the sr learner (Params KovaLaneCenteringLearned, every minute and whe
 LEARNED_VERSION starts from 0, and nothing is learned or used before modeld knows its model (model_key()). With the
 setting 0 none of it runs: the same bytes as before at every speed, and the saved values are not touched.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 import numpy as np
@@ -113,6 +136,10 @@ CURVE_ACCEL_MAX = 3.
 CURVE_FULL = 1.5
 CURVATURE_MAX = 1. / 80.
 CONFIDENT_PROB = 0.6
+# KOVA kova_rampfix_0101 (janpoo 2026-12-31 20:57:00 '2. A'): once both lines were at CONFIDENT_PROB they stay sure until one
+# of them falls below this (lines_sure(), Centering.lines_sure)
+# KOVA: '두 선 확실' 되돌이 — 두 선 다 0.6 이상에서 켜고, 켠 뒤엔 어느 한 선이 0.5 밑일 때만 끔
+CONFIDENT_OFF_PROB = 0.5
 PATH_OFFSET_MAX_CONFIDENT = 2.0
 CAR_OFFSET_MAX_CONFIDENT = 1.5
 CURVATURE_MAX_CONFIDENT = 1. / 50.
@@ -120,6 +147,10 @@ LANE_JUMP = 0.7
 LANE_JUMP_HOLD_S = 1.
 ACCEL_TAU_S = 0.5
 ACCEL_RATE_MAX = 0.4  # m/s^2 per second
+# KOVA kova_rampfix_0101 (janpoo 2026-12-31 20:57:00 '2. A'): the correction toward an outer side goes down to 0 over this
+# from the force of the frame before the cut began, the same step every frame (Centering.update)
+# KOVA: 바깥 쪽 자르기 — 한 장에 0 대신 자르기가 시작된 앞 장 힘에서 같은 기울기로 이 시간에 0
+CUT_RAMP_S = 0.5
 # KOVA kova_rampinA_1224 (janpoo 2026-12-24 06:48:29 'A로하자'): the model path turns back (turn_back_end()) only when
 # the step where its x first stops increasing is at least this long (a stop or a wobble ahead moves less)
 # KOVA: 경로 x 가 처음 늘지 않는 한 칸이 이만큼은 움직여야 '돌아서 되돌음'(정차·흔들림 예측은 이보다 덜 움직임)
@@ -127,6 +158,15 @@ TURN_BACK_STEP_MIN = 0.5  # m
 
 # KOVA: a side of the lane is the outside of a curve above this road lateral acceleration (|model curvature| x v^2)
 OUTSIDE_CURVE_ACCEL = 0.5
+# KOVA kova_rampfix_1229 (janpoo 2026-12-29 08:41:33 '1 고치고 바로올려줘'): in a curve (the road's lateral acceleration
+# over OUTSIDE_CURVE_ACCEL) the lane lines count as sure (the CONFIDENT_PROB numbers, the LINE_PROB_MIN test passed) also
+# when only the outer line is faint: the inner line (the side the model curves to) at least this sure, the outer one at
+# least this and the lane 5 m ahead (centre() at CAR_POINT) this wide (outer_line_faint())
+# KOVA: 굽이(옆가속 0.5 넘음)에서 안쪽 선(모델이 굽는 쪽) 0.6↑·바깥 선 0.2↑·차 앞 5 m 폭 2.8~3.8 m 면 바깥 선만 흐려도 '두 선 확실'로 셈
+FAINT_OUTER_INNER_PROB = 0.6
+FAINT_OUTER_OUTER_PROB = 0.2
+FAINT_OUTER_WIDTH_MIN = 2.8  # m
+FAINT_OUTER_WIDTH_MAX = 3.8  # m
 LEFT = -1.
 RIGHT = 1.
 
@@ -238,6 +278,10 @@ class Sample:
   # increasing), shared by the samples of one frame (LaneCentering.step: same lines, same path); None works it all out
   # KOVA: 한 프레임에 같은 선·같은 거리 보간을 한 번만(값은 그대로), None 이면 전처럼 매번.
   memo: dict | None = field(default=None, repr=False, compare=False)
+  # KOVA kova_rampfix_0101: Centering's '두 선 확실' hysteresis holds the lines sure this frame though one of them is under
+  # CONFIDENT_PROB (both at CONFIDENT_OFF_PROB or more); offsets() counts them sure. False: as before
+  # KOVA: 되돌이가 붙든 장만 참(두 선 0.5~0.6), 거짓이면 앞과 같음
+  sure_held: bool = field(default=False, repr=False, compare=False)
 
 
 def at(xs, ys, x: float, memo: dict | None = None, grid: str = "") -> float | None:
@@ -348,13 +392,48 @@ def car_offset(sample: Sample) -> float | None:
   return c[0] - sample.model_curvature * CAR_POINT * CAR_POINT / 2.
 
 
+def lines_sure(sample: Sample, was_sure: bool) -> bool:
+  """KOVA kova_rampfix_0101 (janpoo 2026-12-31 20:57:00 '2. A'): 'both lines sure' with a hysteresis - on with both lane
+  lines at CONFIDENT_PROB or more (offsets()' test), once on (was_sure) off only when one of them falls below
+  CONFIDENT_OFF_PROB. NaN gives False.
+  KOVA: 두 선 다 0.6 이상이면 켬, 켠 뒤엔 어느 한 선이 0.5 밑으로 내려갈 때만 끔(NaN 은 끔)."""
+  low = CONFIDENT_OFF_PROB if was_sure else CONFIDENT_PROB
+  return sample.left_prob >= low and sample.right_prob >= low
+
+
+def outer_line_faint(sample: Sample) -> bool:
+  """KOVA kova_rampfix_1229: a curve whose outer line alone is faint, counted as sure by offsets(): the road's lateral
+  acceleration (|model curvature| x v^2) over OUTSIDE_CURVE_ACCEL, the inner line (the right one when the model curves
+  right, else the left one) at FAINT_OUTER_INNER_PROB or more, the outer one at FAINT_OUTER_OUTER_PROB or more and the lane
+  5 m ahead (centre() at CAR_POINT, the width offsets() checks) FAINT_OUTER_WIDTH_MIN..FAINT_OUTER_WIDTH_MAX wide. NaN gives
+  False.
+  KOVA: 바깥 선만 흐린 굽이 — 옆가속 0.5 넘음·안쪽 선 0.6↑·바깥 선 0.2↑·차 앞 5 m 폭 2.8~3.8 m(안쪽 = 모델 곡률 부호)."""
+  if not abs(sample.model_curvature * sample.speed ** 2) > OUTSIDE_CURVE_ACCEL:
+    return False
+  if sample.model_curvature > 0.:
+    inner, outer = sample.right_prob, sample.left_prob
+  else:
+    inner, outer = sample.left_prob, sample.right_prob
+  if not (inner >= FAINT_OUTER_INNER_PROB and outer >= FAINT_OUTER_OUTER_PROB):
+    return False
+  near = centre(sample, CAR_POINT)
+  return near is not None and FAINT_OUTER_WIDTH_MIN <= near[1] <= FAINT_OUTER_WIDTH_MAX
+
+
 def offsets(sample: Sample) -> tuple[float, float] | None:
   """The car's offset from the lane centre and the path's offset from it at the lookahead (both + when the centre is to
   the right), or None when the geometry or the conditions do not allow centring."""
-  sure = sample.left_prob >= CONFIDENT_PROB and sample.right_prob >= CONFIDENT_PROB
+  # KOVA kova_rampfix_0101 (janpoo 12/31 20:57:00 '2. A'): Centering's hysteresis may hold both lines sure (Sample.sure_held)
+  # KOVA: 켠 뒤 두 선이 0.5~0.6 이면 Centering 되돌이가 '두 선 확실'을 붙듦(sure_held 거짓인 장은 앞과 같음)
+  sure = (sample.left_prob >= CONFIDENT_PROB and sample.right_prob >= CONFIDENT_PROB) or sample.sure_held
+  # KOVA kova_rampfix_1229 (janpoo 12/29 08:41:33 '1 고치고 바로올려줘'): a curve whose outer line alone is faint counts as
+  # sure, the 0.5 line test included (outer_line_faint()); every other frame as before
+  # KOVA: 바깥 선만 흐린 굽이(안쪽 0.6↑·바깥 0.2↑·폭 2.8~3.8 m·옆가속 0.5 넘음)도 '두 선 확실' — 두 선 0.5 문도 통과, 숫자는 확실 쪽 그대로
+  faint_outer = not sure and outer_line_faint(sample)
+  sure = sure or faint_outer
   curvature_max = CURVATURE_MAX_CONFIDENT if sure else CURVATURE_MAX
   if (not sample.allowed or sample.speed < MIN_SPEED or abs(sample.model_curvature) > curvature_max or
-      sample.left_prob < LINE_PROB_MIN or sample.right_prob < LINE_PROB_MIN):
+      (not faint_outer and (sample.left_prob < LINE_PROB_MIN or sample.right_prob < LINE_PROB_MIN))):
     return None
   near = centre(sample, CAR_POINT)
   car = car_offset(sample)
@@ -399,8 +478,10 @@ def outer_sides(sample: Sample, car: float | None) -> tuple[float, ...]:
 
 class Centering:
   """carrot Centering: blend, integral, the lane centre last frame (lane swap), the hold after a swap and the lateral
-  acceleration added (m/s^2, + right). KOVA: cut (the correction toward an outer side cut to 0 this frame) and
-  integral_held (the integral kept from growing toward one)."""
+  acceleration added (m/s^2, + right). KOVA: cut (the correction toward an outer side cut this frame: to 0 over CUT_RAMP_S,
+  kova_rampfix_0101), integral_held (the integral kept from growing toward one), lines_sure (the 'both lines sure'
+  hysteresis, kova_rampfix_0101) and the cut ramp (cut_level: the force toward cut_side allowed now, None without a cut;
+  cut_step: its step down per frame)."""
 
   def __init__(self, dt: float = DT):
     self.dt = dt
@@ -412,6 +493,10 @@ class Centering:
     self.acting = False  # the conditions held this frame (offsets found, no hold)
     self.cut = False
     self.integral_held = False
+    self.lines_sure = False  # KOVA kova_rampfix_0101
+    self.cut_level: float | None = None
+    self.cut_step = 0.
+    self.cut_side = 0.
 
   def update(self, sample: Sample) -> float:
     """The curvature to add to the model's this frame."""
@@ -425,6 +510,13 @@ class Centering:
     self.integral_held = False
     held = self.hold > 0.
     self.hold = max(self.hold - dt, 0.)
+    out_before = self.blend * self.accel  # KOVA kova_rampfix_0101: the force of the frame before (a cut ramps down from it)
+    # KOVA kova_rampfix_0101 (janpoo 12/31 20:57:00 '2. A'): 'both lines sure' with its hysteresis every frame (lines_sure());
+    # only a frame it alone holds sure gives offsets() the lines sure (Sample.sure_held), every other one the sample as before
+    # KOVA: 되돌이만으로 확실인 장(두 선 0.5~0.6)만 sure_held — 그 밖 장은 앞과 같은 표본
+    self.lines_sure = lines_sure(sample, self.lines_sure)
+    if self.lines_sure and not (sample.left_prob >= CONFIDENT_PROB and sample.right_prob >= CONFIDENT_PROB):
+      sample = replace(sample, sure_held=True)
     found = offsets(sample) if sample.strength > 0. and not held else None
     self.acting = found is not None
     if found is not None:
@@ -451,8 +543,21 @@ class Centering:
       self.integral *= math.exp(-dt / INTEGRAL_LEAK_S)
       if sample.strength <= 0.:
         self.integral = 0.
-    if self.blend > 0. and any(self.accel * side > 0. for side in sides):  # KOVA: nothing further out, at once (not through the smoothing)
-      self.accel = 0.
+    # KOVA: nothing further out. KOVA kova_rampfix_0101 (janpoo 12/31 20:57:00 '2. A'): not to 0 in one frame but down to 0
+    # over CUT_RAMP_S from the force of the frame before the cut began, the same step every frame and never more than this
+    # frame's update gives (never growing outward while the cut lasts); the pull back toward the centre as it is
+    # KOVA: 바깥 쪽 자르기 — 자르기가 시작된 앞 장 힘에서 0.5초에 같은 기울기로 0(그동안 바깥으로 커지는 장 0), 풀리면 고르기·오름 한도대로
+    side = next((s for s in sides if self.accel * s > 0.), None) if self.blend > 0. else None
+    if side is None:
+      self.cut_level = None
+    else:
+      if self.cut_level is None or side != self.cut_side:
+        self.cut_side = side
+        self.cut_level = max(out_before * side, 0.)
+        self.cut_step = self.cut_level * dt / CUT_RAMP_S
+      level = min(self.cut_level - self.cut_step, self.blend * self.accel * side)
+      self.cut_level = level if level > 1e-9 else 0.
+      self.accel = side * self.cut_level / self.blend if self.cut_level > 0. else 0.
       self.cut = True
     if self.blend == 0.:
       self.accel = 0.
@@ -951,16 +1056,21 @@ class LaneCentering:
     self.poll_setting()
     if self.setting != SETTING_ON and not self.low_active():
       return self.step_off()
+    if len(model.laneLines) < 3 or len(model.laneLineProbs) < 3:
+      return self.step_off(lat_active=bool(sm["carControl"].latActive))
+    # steering.lane_centering_low: broken model output ramps it out over 3 s (as the prototype replay checked it)
+    self.shape_ok = model_shape_ok(model) if self.low_active() else True
+    return self.step(self.model_inputs(sm, model, CS, lane_change_state, alc, v_ego, kova_meta))
+
+  @staticmethod
+  def model_inputs(sm, model, CS, lane_change_state, alc, v_ego: float, kova_meta=None) -> Inputs:
+    """This frame's Inputs (update_modeld's arguments; kova_id4laneguard_1224: lane_guard reads the same)."""
     from openpilot.cereal import log
     meta = model.meta
     lines = model.laneLines
     probs = list(model.laneLineProbs)
     desire_state = list(meta.desireState)
-    if len(lines) < 3 or len(probs) < 3:
-      return self.step_off(lat_active=bool(sm["carControl"].latActive))
-    # steering.lane_centering_low: broken model output ramps it out over 3 s (as the prototype replay checked it)
-    self.shape_ok = model_shape_ok(model) if self.low_active() else True
-    i = Inputs(
+    return Inputs(
       lat_active=bool(sm["carControl"].latActive),
       v_ego=float(v_ego),
       steering_pressed=bool(CS.steeringPressed),
@@ -979,7 +1089,6 @@ class LaneCentering:
       path_x=_arr(model.position.x), path_y=_arr(model.position.y),
       memo={},  # KOVA kova_cpuopt4_1207: one per model frame (Sample.memo)
     )
-    return self.step(i)
 
   def step_off(self, lat_active: bool = False) -> float:
     self.centering = Centering(self.dt)

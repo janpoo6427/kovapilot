@@ -84,7 +84,8 @@ def test_old_retired_unknown_and_out_of_range_are_skipped_and_listed(tmp_path):
   plan = imp.plan_import(store(b), imp.read_share_file(share_file(tmp_path, values)))
   assert plan.changes == {"steering.lane_change_mode": 2, "steering.lane_centering": 1}  # the old name moved (1 -> 2)
   skipped = {key: why for key, _, why in plan.skipped}
-  assert skipped["cruise.lead_restart_response"] == "retired setting"
+  # KOVA kova_longdef1b_0101: 옛 기대 'retired setting' → 새 기대 'unknown setting'(은퇴 목록 없음) · 까닭 장푸님 16:03 글 1588452651727855728
+  assert skipped["cruise.lead_restart_response"] == "unknown setting"
   assert skipped["steering.no_such_setting"] == "unknown setting"
   assert "out of range" in skipped["display.onroad_brightness_fixed"]
   assert "expected enum" in skipped["steering.always_on"]  # JSON true is not the switch value 1

@@ -9,6 +9,13 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
+# KOVA kova_bootwake_1230 (janpoo 12/30 21:21:50, plan 1587814009782931487): every start, the panda health that main()
+# reads before the panda is reset goes to the log as one event, kova_panda_prereset, with these fields (named as in
+# Panda.health(), a field the panda does not send is left out). A panda uptime of seconds = it just woke from deep
+# sleep, hours = it stayed awake while the device was off. A failure in it never changes the flow.
+KOVA_PRERESET_FIELDS = ("uptime", "power_save_enabled", "safety_mode", "ignition_line", "ignition_can", "heartbeat_lost",
+                        "som_reset_triggered", "fault_status", "faults")
+# KOVA kova_bootwake_1230 end
 
 
 def panda_ready() -> bool:
@@ -64,6 +71,12 @@ def main() -> None:
     for s in Panda.list():
       with Panda(s) as p:
         health = p.health()
+        # KOVA kova_bootwake_1230: the panda state before it is reset below (KOVA_PRERESET_FIELDS)
+        try:
+          cloudlog.event("kova_panda_prereset", **{k: health[k] for k in KOVA_PRERESET_FIELDS if k in health})
+        except Exception:
+          pass
+        # KOVA kova_bootwake_1230 end
         if p.is_internal() and health["heartbeat_lost"]:
           Params().put_bool("PandaHeartbeatLost", True, block=True)
           cloudlog.event("heartbeat lost", deviceState=health)

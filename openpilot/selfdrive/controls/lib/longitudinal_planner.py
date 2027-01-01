@@ -60,7 +60,7 @@ class LongitudinalPlanner(PlannerAddon):  # KOVA
              launch=None, now_ns=0, camera_decel_mps2=None, road_limit_speed_cap=None, road_limit_eligible=False,
              road_limit_decel_mps2=None, bump_speed_cap=None, bump_eligible=False, nav_turn_speed_cap=None, nav_turn_eligible=False,
              lane_change_speed=None, turn_ahead_m=None, nav_known=False, camera_recovery=False, road_limit_recovery=False,
-             bump_recovery=False, limit_targets=None):  # KOVA kova_limitshow_1215: 상한 최종 목표(콤마 화면 숫자만, limit_display)
+             bump_recovery=False, limit_targets=None, small_model=False):  # KOVA kova_limitshow_1215: 상한 최종 목표(콤마 화면 숫자만, limit_display)
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
@@ -96,10 +96,11 @@ class LongitudinalPlanner(PlannerAddon):  # KOVA
     launch_runs, leaving_turn = self._kova_mpc_weights(sm, launch, now_ns, reset_state, prev_accel_constraint, personality)  # KOVA: set_weights
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=self._kova_gap_personality(personality),  # KOVA: gap
+                      **self._kova_jam_follow(sm, personality))  # KOVA kova_id4jam_1224: {} outside a jam
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, sm['radarState'], personality=personality)
+      self.mpc.update(None, sm['radarState'], personality=self._kova_gap_personality(personality))  # KOVA: gap
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -144,7 +145,7 @@ class LongitudinalPlanner(PlannerAddon):  # KOVA
                                          camera_decel_mps2=camera_decel_mps2, road_limit_decel_mps2=road_limit_decel_mps2,
                                          camera_recovery=camera_recovery, road_limit_recovery=road_limit_recovery, bump_recovery=bump_recovery)
     self._kova_free_raise(sm, candidates, caps_enabled, curve_offset, a_e2e_model, output_a_target_e2e, output_should_stop_e2e,  # KOVA
-                          turn_ahead_m, v_ego, v_cruise, personality, nav_known)
+                          turn_ahead_m, v_ego, v_cruise, personality, nav_known, small_model)
     self._kova_late_candidates(sm, candidates, v_ego, personality, reset_state, a_prev, stopped_lead_brake)  # KOVA: approach, E1, release
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
