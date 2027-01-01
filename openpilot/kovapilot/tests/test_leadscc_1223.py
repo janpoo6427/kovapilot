@@ -161,6 +161,11 @@ def test_3_another_number_while_following_ends_it_at_once(monkeypatch, change):
     return lg.scene_lead(t, track=stood if frame(t) < cut else then)
   rows, base = drive_both(monkeypatch, lead=lead)
   assert rows == base
+  if change == "radar_to_scc":
+    # KOVA kova_longdef2_0101: 옛 기대 '따르던 레이더 번호가 같은 자리 SCC 점이 되면 그 장 끝·서라' → 새 기대 '한 곳의 SCC 점 이어 봄 —
+    # 그 자리에서 움직이면 같은 차, 따라 출발 이어 감(대상 차는 12/31 부터)' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
+    assert rows[cut - 1]["lg"] == FOLLOWING and all(s == FOLLOWING for s in states(rows)[cut:cut + 40])
+    return
   assert rows[cut - 1]["lg"] == FOLLOWING and rows[cut]["lg"] == NONE and rows[cut]["stop"]
   assert FOLLOWING not in states(rows)[cut:] and all(r["stop"] for r in rows[cut:])
 

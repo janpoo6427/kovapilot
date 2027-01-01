@@ -537,6 +537,11 @@ def test_outside_the_observation_or_starting_over_never_follows(case):
   else:
     kw["prob"] = 0.4
   rows = lg.drive(lead=scene(samples, **kw), model=model_path(6.2), seconds=7.0)
+  if case in ("beyond_20_m", "aside_1_2_m"):
+    # KOVA kova_longdef2_0101: 옛 기대 '20 m 밖·옆 1.2 m 구르는 앞차 안 따라감' → 새 기대 '한 곳 넓은 칸(30 m·옆 1.8 m) 1.5 m 로
+    # 같은 장에 따라감 — 대상 차는 12/31 부터 이 규칙' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
+    assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == first_both(samples, samples[0][0]) + CONFIRM
+    return
   assert FOLLOWING not in states(rows) and all(r["stop"] for r in rows)
 
 

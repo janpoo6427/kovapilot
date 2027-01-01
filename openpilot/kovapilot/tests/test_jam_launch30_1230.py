@@ -110,9 +110,12 @@ def test_a_rolling_lead_20_to_30_m_away_when_we_stood_is_followed_off(level, d0)
   assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k
   assert set(states(rows[:k])) == {NONE} and all(r["stop"] for r in rows[:k])
   assert any(not r["stop"] for r in rows[k:])  # the brakes go once the others let them (the lead MPC: the gap level's)
-  # before (the guard off): 20 m - never
+  # the guard off (every other car): the one place's wide cell (30 m, 1.8 m aside, 1.5 m beyond where it was when we stood, 1.0 m/s,
+  # 0.25 s) follows it in the same frame
+  # KOVA kova_longdef2_0101: 옛 기대 '가드 끔 = 20 m — 안 따라감' → 새 기대 '가드 끔(다른 차)도 한 곳 넓은 칸으로 같은 장 k 에
+  # 따라감' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
   old = as_other_car(lambda: drive(IONIQ9, level, lead=bg.scene(samples)))
-  assert FOLLOWING not in states(old)
+  assert lg.first(old, lambda r: r["lg"] == FOLLOWING) == k
 
 
 def test_the_path_has_to_go_and_the_model_has_to_say_stop_as_before():
@@ -146,6 +149,11 @@ def test_outside_the_observation_or_starting_over_never_follows(case):
       s = base(t)
       return None if s is None else {**s, "radar": False}
   rows = drive(IONIQ9, lead=lead, seconds=8.0)
+  if case == "aside_1_2_m":
+    # KOVA kova_longdef2_0101: 옛 기대 '옆 1.2 m 구르는 앞차 안 따라감(30 m 증거는 옆 1.0 m)' → 새 기대 '한 곳 넓은 칸(30 m·옆 1.8 m)
+    # 1.5 m 로 같은 장에 따라감 — 대상 차는 12/31 부터 이 규칙' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
+    assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == first_go(samples)
+    return
   assert FOLLOWING not in states(rows) and all(r["stop"] for r in rows)
 
 
@@ -181,8 +189,10 @@ def test_a_rolling_lead_within_20_m_that_passes_20_m_before_1_5_m_is_followed_no
   k = first_go(samples)
   rows = drive(IONIQ9, lead=bg.scene(samples))
   assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == k
+  # KOVA kova_longdef2_0101: 옛 기대 '가드 끔 = 안 따라감' → 새 기대 '가드 끔(다른 차)도 한 곳 넓은 칸(30 m)으로 같은 장 k 에 따라감'
+  # · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
   old = as_other_car(lambda: drive(IONIQ9, lead=bg.scene(samples)))
-  assert FOLLOWING not in states(old)
+  assert lg.first(old, lambda r: r["lg"] == FOLLOWING) == k
 
 
 def test_a_rolling_lead_with_the_path_not_going_has_no_alert_nor_following():
@@ -209,7 +219,9 @@ def test_other_cars_are_as_before(name, d0):
   old = as_other_car(lambda: drive(cp, lead=bg.scene(far(d0))))
   assert [(r["lg"], r["a"], r["stop"]) for r in new] == [(r["lg"], r["a"], r["stop"]) for r in old]
   if d0 > 20.0:
-    assert FOLLOWING not in states(new)
+    # KOVA kova_longdef2_0101: 옛 기대 '25 m 는 안 따라감' → 새 기대 '30 m 증거는 여전히 안 봄(new = old) · 한 곳 넓은 칸(30 m·옆 1.8 m)
+    # 1.5 m 로 그 장에 따라감(레이더 앞차 있는 차 모두)' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
+    assert lg.first(new, lambda r: r["lg"] == FOLLOWING) == first_go(far(d0))
 
 
 def test_lg_drive_without_car_params_is_as_before():
@@ -218,7 +230,9 @@ def test_lg_drive_without_car_params_is_as_before():
   runtime.select(P.standard)
   assert runtime.profile.lead_go_rolling_far is False
   rows = lg.drive(lead=bg.scene(far(25.0)), model=GO_PATH, seconds=6.0)
-  assert FOLLOWING not in states(rows)
+  # KOVA kova_longdef2_0101: 옛 기대 'CarParams 없음 = 25 m 안 따라감' → 새 기대 '30 m 증거는 끔 그대로(위) · 한 곳 넓은 칸 1.5 m 로
+  # 그 장에 따라감' · 까닭 장푸님 16:11 글 1588454663777296435 · (라) 답 글 1588478856338079835
+  assert lg.first(rows, lambda r: r["lg"] == FOLLOWING) == first_go(far(25.0))
 
 
 @pytest.mark.parametrize("name,on", [("HYUNDAI_IONIQ_9", True), ("KIA_EV6", False), ("HYUNDAI_IONIQ_5", False), ("KIA_SORENTO_4TH_GEN", False)])
