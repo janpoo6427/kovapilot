@@ -9,8 +9,6 @@
 The scenes are test_lead_go_1207's (log 000007ed 19:49:38: standing 13.3 m behind a lead that leaves while the model says stop).
 KOVA: 따라 출발 한 곳 — 넓은 칸 1.5 m 가 옆 1.3 m 앞차를 같은 번호 3 m 보다 먼저 · 가까운 칸 1.5 m·모델 길 문·정차마다 한 번 그대로 · 따라 출발 중
 세우는 중 붙잡기 0초 · 떠남 없는 출발 0.5초 확인 그대로 · 기록에 넓은 칸 문(켬만) · 끔 = 바이트 같음."""
-from types import SimpleNamespace
-
 import pytest
 from opendbc.car.hyundai.radar_interface import SCC_TRACK_ID
 from opendbc.car.structs import car
@@ -46,7 +44,7 @@ def drive(on, *, seconds=10.0, lead=lg.scene_lead, model=lg.scene_model, closed=
   planner = LongitudinalPlanner(cp)
   runtime = LaunchRuntime()
   if on is not None:
-    runtime.lead_go_one = SimpleNamespace(update=lambda now_ns, _on=on: _on)  # the setting as LaunchRuntime reads it (lead_go_one.py)
+    runtime.lead_go_one = bool(on)  # what plannerd gives LaunchRuntime (no setting since kova_longdef1_0101). KOVA: 설정 없음 — 참·거짓
   if runtimes is not None:
     runtimes.append(runtime)
   sm = lg.Inputs(planner_inputs(vEgo=v0, vCruise=60.0, standstill=v0 < 0.01, gearShifter="drive"))
@@ -270,32 +268,30 @@ def test_the_cars_are_the_stand_creeps(name, long, radar, on):
 
 
 def test_the_setting():
-  s = bundled_setting(lgo.LEAD_GO_ONE_KEY)
-  assert (s["defaultValue"], s["offValue"], s["errorValue"], s["groupId"], s["options"]) == (1, 0, 0, "cruise", [0, 1])
-  assert s["readers"] == ["openpilot.kovapilot.longitudinal.lead_go_one"]
-  assert [d.get("condition") for d in s["dependencies"]] == ["openpilotLongitudinalApplied"]
+  # KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21 message 1588389137247903807): no setting any more - the old key is out of the
+  # catalog and the module has no key. KOVA: 설정 없음(옛 기대: 정의 기본 1·끔 0·잘못 0·크루즈·읽는 곳·조건)
+  with pytest.raises(KeyError):
+    bundled_setting("cruise.lead_go_one")
+  assert not hasattr(lgo, "LEAD_GO_ONE_KEY")
 
 
-def test_read_every_second_and_only_on_its_cars(monkeypatch):
-  reads = []
-  monkeypatch.setattr(lgo, "read_lead_go_one", lambda params, CP: reads.append(CP.carFingerprint) is None)
-  s = lgo.LeadGoOneSetting(None, car_params("HYUNDAI_IONIQ_9"))
-  assert s.update(0) and s.update(lgo.SETTING_READ_NS - 1) and len(reads) == 1
-  assert s.update(lgo.SETTING_READ_NS) and len(reads) == 2
-  assert not lgo.LeadGoOneSetting(None, car_params("HYUNDAI_SONATA")).update(0) and len(reads) == 2
-  monkeypatch.setattr(lgo, "read_lead_go_one", lambda params, CP: False)
-  assert not lgo.LeadGoOneSetting(None, car_params("HYUNDAI_IONIQ_9")).update(0)
+def test_read_every_second_and_only_on_its_cars():
+  # KOVA kova_longdef1_0101: nothing read (no setting) - plannerd's flag is the car alone. KOVA: 읽기 0 — 대상 차만(옛 기대: 1초마다 읽음)
+  assert not hasattr(lgo, "LeadGoOneSetting") and not hasattr(lgo, "SETTING_READ_NS")
+  assert lgo.lead_go_one_car(car_params("HYUNDAI_IONIQ_9")) and not lgo.lead_go_one_car(car_params("HYUNDAI_SONATA"))
 
 
 def test_a_broken_read_is_off():
-  assert lgo.read_lead_go_one(object(), car_params("HYUNDAI_IONIQ_9")) is False and lgo.read_lead_go_one_saved(object()) == 0
+  # KOVA kova_longdef1_0101: no read - a CarParams that cannot be read is not a car it is for. KOVA: 못 읽는 CarParams = 끔(옛 기대: 못 읽으면 끔)
+  assert lgo.lead_go_one_car(object()) is False and not hasattr(lgo, "read_lead_go_one")
 
 
 @pytest.mark.parametrize("on", [None, False, True])
 def test_the_runtime_sets_the_flag_from_its_setting(on):
-  # LaunchRuntime alone (no direct flag): the same frames as with the flag set directly, and the flag as its setting reads
+  # LaunchRuntime alone (no direct flag): the same frames as with the flag set directly, and the flag as plannerd gives it - no setting since
+  # kova_longdef1_0101: True on its cars, False elsewhere (None kept for the old id: nothing given). KOVA: 런타임 깃발 = plannerd 가 준 참·거짓
   runtimes = []
   rows = drive(on, lead=aside, direct=False, runtimes=runtimes)
   assert rows == drive(on, lead=aside)
-  assert runtimes[0].profile.lead_go_one is bool(on) and (runtimes[0].lead_go_one is None) == (on is None)
-  assert LaunchRuntime().lead_go_one is None
+  assert runtimes[0].profile.lead_go_one is bool(on) and runtimes[0].lead_go_one is bool(on)
+  assert LaunchRuntime().lead_go_one is False

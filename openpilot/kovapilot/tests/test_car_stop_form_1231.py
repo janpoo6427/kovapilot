@@ -25,12 +25,11 @@ def cp(brand="hyundai", canfd=True, long=True, radar=True, bit=False):
 
 
 def test_the_setting():
-  s = bundled_setting(csf.CAR_STOP_FORM_KEY)
-  assert (s["defaultValue"], s["offValue"], s["errorValue"], s["groupId"], s["order"], s["options"]) == (0, 0, 0, "cruise", 177, [0, 1])
-  assert s["readers"] == ["openpilot.kovapilot.longitudinal.car_stop_form"]
-  assert [d.get("condition") for d in s["dependencies"]] == ["openpilotLongitudinalApplied"]
-  assert (s["applyPolicy"], s["applyTiming"], s["control"]) == ("restart", "reboot", "switch")
-  assert s["statusTitle"]["ko"] and s["statusTitle"]["en"]
+  # KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21 message 1588389137247903807): no setting any more - the old key is out of the
+  # catalog. KOVA: 설정 없음(옛 기대: 정의 기본 0·크루즈 177·다음 시동부터·읽는 곳·조건)
+  with pytest.raises(KeyError):
+    bundled_setting("cruise.car_stop_form")
+  assert not hasattr(csf, "CAR_STOP_FORM_KEY")
 
 
 def test_its_cars():
@@ -43,28 +42,31 @@ def test_its_cars():
 
 
 @pytest.mark.parametrize("on,car_ok,expect", [(True, True, True), (False, True, False), (True, False, False), (False, False, False)])
-def test_card_sets_or_clears_the_bit(monkeypatch, on, car_ok, expect):
-  monkeypatch.setattr(csf, "read_car_stop_form", lambda params, CP: on)
-  CP = cp(canfd=car_ok, bit=not expect)  # a bit left from before is cleared too
+def test_card_sets_or_clears_the_bit(on, car_ok, expect):
+  # KOVA kova_longdef1_0101: no setting - `on` and `expect` are the old switch and its old answer (the ids kept); now a car it is for always
+  # gets the bit (what the switch on gave), another Hyundai has it cleared. KOVA: 설정 없음 — 대상 차면 늘 비트(옛 기대: 스위치 켬 ∧ 대상 차)
+  assert expect == (on and car_ok)
+  CP = cp(canfd=car_ok, bit=not car_ok)  # a bit left from before is cleared too
   CP.kovaFlags |= 4
-  assert csf.apply_car_stop_form(CP, None) is expect
-  assert bool(CP.kovaFlags & BIT) is expect
+  assert csf.apply_car_stop_form(CP) is car_ok
+  assert bool(CP.kovaFlags & BIT) is car_ok
   assert CP.kovaFlags & 4  # the other bits kept
-  assert csf.car_stop_form_on(CP) is expect
+  assert csf.car_stop_form_on(CP) is car_ok
 
 
-def test_other_brands_untouched(monkeypatch):
-  monkeypatch.setattr(csf, "read_car_stop_form", lambda params, CP: True)
+def test_other_brands_untouched():
+  # KOVA kova_longdef1_0101: no setting to read (the old line patched it on). KOVA: 설정 읽기 0
   CP = cp(brand="tesla")
   CP.kovaFlags = 123
-  assert csf.apply_car_stop_form(CP, None) is False
+  assert csf.apply_car_stop_form(CP) is False
   assert CP.kovaFlags == 123
   assert csf.car_stop_form_on(cp(brand="tesla", bit=True)) is False
 
 
 def test_reads_that_fail_are_off():
-  assert csf.read_car_stop_form(None, cp()) is False
-  assert csf.read_car_stop_form_saved(None) == 0
+  # KOVA kova_longdef1_0101: no setting read - a CarParams that cannot be read gets no bit. KOVA: 못 읽으면 비트 없음(옛 기대: 못 읽은 설정 = 끔)
+  assert csf.apply_car_stop_form(None) is False and csf.car_stop_form_car(object()) is False
+  assert not hasattr(csf, "read_car_stop_form") and not hasattr(csf, "read_car_stop_form_saved")
   assert csf.car_stop_form_on(None) is False
 
 
