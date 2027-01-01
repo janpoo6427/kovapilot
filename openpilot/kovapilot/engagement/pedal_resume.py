@@ -234,3 +234,92 @@ class PedalResume:
 
   def waiting(self) -> bool:
     return not self.cancel_state
+
+  def resume_pending(self) -> bool:
+    """KOVA kova_laneturn_1231: a read only (BrakeWait) - a start moment came and this pedal resume still waits up to AUTHORITY_WAIT_NS for
+    panda's controls allowed and the entry (pending_until). KOVA: 읽기만 — 다시 켜기 요청을 내고 판다 허락을 기다리는 중."""
+    return self.pending_until is not None
+
+
+# KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B' = 부모 00:10 글 1587850148330086612 B): the cruise state Lane Turn
+# looks at (custom.capnp KovaSelfdriveState.laneTurnCruise, the same names). KOVA: Lane Turn 이 보는 크루즈 상태(capnp 이름 그대로).
+CRUISE_OFF, CRUISE_ON, CRUISE_BRAKE_WAIT = "off", "on", "brakeWait"
+CRUISE_WAIT_ENDED, CRUISE_CANCEL, CRUISE_MAIN_OFF = "waitEnded", "cancel", "mainOff"
+# KOVA kova_turnjit_1231 (janpoo 12/31 14:15:33 글 1588063039008145471 '3. 다'): the one read of that field, for Lane Turn
+# (lateral/lane_turn.py _cruise) and the automatic turn signal's turn lamp through the brake wait (navigation/nav_blinker.py), moved here
+# from lane_turn.py as it was - the same names, values and reasons. KOVA: 그 칸 읽기 한 곳(Lane Turn·자동 깜빡이), 값·까닭 그대로.
+# kovaSelfdriveState comes every 10 ms; older than this it is lost (the 0.5 s of the gateway's other cereal reads, CAR_CONTROL_FRESH_NS):
+# then cruise counts as off / 크루즈 상태 칸이 이보다 오래되면 꺼짐으로 봄(게이트웨이 cereal 0.5초와 같음)
+CRUISE_FRESH_NS = 500_000_000
+CRUISE_STALE = "stale"
+CRUISE_REASONS = {CRUISE_WAIT_ENDED: "wait_end", CRUISE_CANCEL: "cancel", CRUISE_MAIN_OFF: "main_off", CRUISE_STALE: "cruise_stale"}
+
+
+def lane_turn_cruise(sm, now_ns: int) -> str:
+  """kovaSelfdriveState.laneTurnCruise of a fresh valid message, CRUISE_STALE otherwise (no message, no logMonoTime or valid, not valid,
+  older than CRUISE_FRESH_NS). A message without the field raises (the callers decide). / 새 메시지의 그 칸, 아니면 stale."""
+  try:
+    kss, mono, valid = sm["kovaSelfdriveState"], int(sm.logMonoTime["kovaSelfdriveState"]), sm.valid["kovaSelfdriveState"]
+  except (KeyError, AttributeError, TypeError):
+    return CRUISE_STALE
+  if not valid or mono <= 0 or not 0 <= now_ns - mono <= CRUISE_FRESH_NS:
+    return CRUISE_STALE
+  return str(kss.laneTurnCruise)
+
+
+class BrakeWait:
+  """KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 'B'): '브레이크를 밟는 동안과 뗀 뒤 0.5초는 유지합니다. 그 사이 크루즈가 다시 켜지면
+  이어 가고, 안 켜지면 0.5초 뒤 끝냅니다. 취소 버튼으로 끄면 바로 끝냅니다.' - the cruise state of each selfdrived step for Lane Turn, from
+  what the step decided (it reads, it decides nothing of the engagement): on while openpilot is enabled; brakeWait from the step in which
+  the brake alone ended cruise on a car whose pedal resume engages again (the caller's ended_by_brake: AutoEngageRuntime.brake_ended_cruise,
+  the same judgement as its quiet brake), with the pedal resume not cancelled, MAIN on and in Drive, while the brake stays pressed (standing
+  or long too) and AUTHORITY_WAIT_NS after the release, also while that pedal resume still waits for panda (resume_pending), so a resume
+  engaging in that time goes on with no off step between; a wheel turned 70 degrees or more that holds the resume back changes nothing
+  here. The cancel button (PedalResume.cancel_state set again), MAIN off or leaving Drive end it in that step, a release 0.5 s ago
+  without cruise on again ends it then. Once it ended a brake press is no wait until cruise was on again. The off values say what
+  ended it and stay until cruise is on again (a level for the 20 Hz modeld).
+  KOVA: 브레이크 대기 — 페달 다시 켜기 차에서 브레이크만으로 꺼진 걸음부터 밟는 동안 + 뗀 뒤 0.5초(다시 켜기 요청~켬 사이 포함), 취소 버튼·MAIN 끔·D 아님은
+  그 걸음에 끝, 끝난 뒤엔 크루즈가 다시 켜질 때까지 대기 아님. 기존 판단(PedalResume·AutoEngageRuntime)은 읽기만."""
+
+  def __init__(self):
+    self.state = CRUISE_OFF
+    self.released_ns: int | None = None  # the brake release of this wait (None: pressed, or no wait)
+
+  def update(self, *, now_ns: int, enabled: bool, ended_by_brake: bool, resumes_on_pedal: bool, cancel_state: bool,
+             cancel_pressed: bool, cruise_available: bool, driving: bool, brake_pressed: bool, resume_pending: bool) -> str:
+    """This step's value (one of the CRUISE_* names). enabled: openpilot enabled after this step's state machine (selfdriveState.enabled);
+    ended_by_brake: the brake alone ended cruise in this step on a pedal resume car; resumes_on_pedal: AutoEngageRuntime.resumes_on_pedal;
+    cancel_state: PedalResume.cancel_state after this step; cancel_pressed: a cancel button in this step's carState; cruise_available: MAIN
+    on; driving: Drive with valid CAN (PedalResumeInputs.driving); resume_pending: PedalResume.resume_pending()."""
+    if enabled:
+      self.state, self.released_ns = CRUISE_ON, None
+      return self.state
+    if self.state == CRUISE_ON:  # cruise ends in this step
+      self.released_ns = None
+      if cancel_pressed:
+        self.state = CRUISE_CANCEL
+      elif not cruise_available:
+        self.state = CRUISE_MAIN_OFF
+      elif ended_by_brake and resumes_on_pedal and not cancel_state and driving:
+        self.state = CRUISE_BRAKE_WAIT
+      else:
+        self.state = CRUISE_OFF
+      return self.state
+    if self.state != CRUISE_BRAKE_WAIT:
+      return self.state  # the off values stay until cruise is on again
+    if cancel_pressed or cancel_state:
+      self.state = CRUISE_CANCEL
+    elif not cruise_available:
+      self.state = CRUISE_MAIN_OFF
+    elif not driving or not resumes_on_pedal:
+      self.state = CRUISE_OFF
+    elif brake_pressed:
+      self.released_ns = None
+    else:
+      if self.released_ns is None:
+        self.released_ns = now_ns
+      if now_ns - self.released_ns > AUTHORITY_WAIT_NS and not resume_pending:
+        self.state = CRUISE_WAIT_ENDED
+    if self.state != CRUISE_BRAKE_WAIT:
+      self.released_ns = None
+    return self.state

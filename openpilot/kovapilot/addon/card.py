@@ -26,6 +26,7 @@ from openpilot.kovapilot.lateral.lane_departure_haptic import apply_lane_departu
 from openpilot.kovapilot.vehicle.cluster_car_icons import apply_cluster_car_icons  # KOVA kova_caricons_1223b
 from openpilot.kovapilot.vehicle.steer_stock_info import apply_steer_stock_info  # KOVA kova_stockinfo_1209
 from openpilot.kovapilot.vehicle.pedal_resume import apply_pedal_resume
+from openpilot.kovapilot.vehicle.meb_long_delay import apply_meb_long_delay  # KOVA geniu 2026-12-21
 # KOVA kova_paramstree2_1208: no stock MAIN/LFA sync or HDA road class setting to read (always on).
 # KOVA kova_paramstree2_1208: 맞추기·일반도로 HDA 설정 읽기 없음(늘 켬).
 from openpilot.kovapilot.vehicle.stock_hda_sync import apply_stock_hda_sync
@@ -44,6 +45,7 @@ from openpilot.kovapilot.vehicle.auto_blinker import apply_auto_blinker, read_au
 from openpilot.kovapilot.vehicle.auto_blinker import apply_adrv_blinker_hold  # KOVA kova_adrvhold2_1209
 from openpilot.kovapilot.vehicle.auto_blinker import read_adrv_blinker_hold  # KOVA kova_adrvonly2_1210
 from openpilot.kovapilot.vehicle.steer_torque_limit import apply_steer_torque_limit  # KOVA kova_latdelay_1219
+from openpilot.kovapilot.longitudinal.car_stop_form import apply_car_stop_form  # KOVA kova_longsm4_1231
 from openpilot.kovapilot.vehicle.stock_set_speed_tick import apply_set_speed_tick  # KOVA kova_teslatick_1219
 from openpilot.kovapilot.vehicle.radar_scc_check import RadarSccCheck, radar_scc_check_supported, read_radar_scc_moved
 from openpilot.selfdrive.pandad import can_list_to_can_capnp
@@ -268,6 +270,10 @@ class CarAddon:
       self.radar_pm = messaging.PubMaster(['radarTracks'])
     cloudlog.event("card_radar", in_card=self.decode_radar, can_backend=can_native.BACKEND)
 
+    # KOVA geniu 2026-12-21, 12-22: VW MEB longitudinal actuator delay 0.3 s and radar delay 0 s like comma 1.0 (opendbc carrot 0.5, 0.8),
+    # before CarParams is written for modeld, the planner and radard. KOVA: MEB 종방향 지연 0.3초·레이더 지연 0초(콤마 1.0).
+    apply_meb_long_delay(self.CP)
+
     # always-on lateral (steering.always_on) is chosen once per session, before pandad sets panda safety
     apply_always_on_lateral(self.CP, read_always_on_steering(KovaParamsStore(ParamsKovaParamsBackend(self.params))))
     # KOVA kova_canmain_1209 (janpoo 12/09 20:40 'can 은 main 을 켜는 것 자체가 조향', 21:01 승인 ①B·②A): on a Hyundai/Kia
@@ -323,6 +329,11 @@ class CarAddon:
     # chosen once per session, on the CAN cars of the 255 list only; the opendbc car controller reads it at update.
     # KOVA kova_latdelay_1219: 조향 힘 한도 비트(255 목록 CAN 차만, 시동마다 한 번 — 다음 시동부터), carcontroller 는 update 때 읽음.
     apply_steer_torque_limit(self.CP, self.params)
+    # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, the parent's decision '정한 것' 3, 4): the CAN-FD SCC stop form bit, also chosen once per
+    # session, on the Hyundai/Kia CAN-FD radar cars with openpilot longitudinal only; the opendbc car controller reads it at update, controlsd
+    # from CarParams. KOVA kova_longdef1_0101 (janpoo 01/01 11:51:21 message 1588389137247903807): no setting - always on those cars.
+    # KOVA: 정차 칸 꼴 비트(대상 차면 늘 켬 — 설정 없음, 시동마다 한 번).
+    apply_car_stop_form(self.CP)
     # KOVA kova_teslatick_1219 (janpoo 12/19 17:19:10 '1. A', 17:27:18 '추천대로 진행해봐'): the Tesla accelerator sync wheel tick bit, also
     # chosen once per session (cruise.accelerator_sync on and DisengageOnAccelerator off, the Model Y HW4.5 with openpilot longitudinal),
     # after the Hyundai flags (the same bit means the Hyundai stock HDA sync there). KOVA kova_teslatick_1219: 테슬라 휠 올림 비트(시동마다 한 번).

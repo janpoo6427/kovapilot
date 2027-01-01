@@ -532,6 +532,18 @@ Telemetry frames also carry, display only:
   without it comes from an older kovapilot or a stale carControl, so the app draws none of it then. Example:
   `"clusterLaneChange": {"leftArrow": true, "rightArrow": false, "leftTargetLane": true, "rightTargetLane": false,
   "leftAvailable": true, "rightAvailable": false}`.
+- `laneTurn` (kova_laneturn_1231, janpoo 2026-12-30 12:41:01 '1. A 2. 승인', 2026-12-31 07:08:47 'B'): the labs Lane Turn
+  (`steering.lane_turn_desire`, `openpilot/kovapilot/lateral/lane_turn.py`) as modeld recorded it in `kovaModelMeta`:
+  `{"direction": "none" | "left" | "right", "state": "off" | "active" | "clearing" | "locked", "reason": string | null}` -
+  `direction` the turn desire side given to the driving model, `state` `active` while given, `clearing` the frame it ended (the
+  next model frame has no turn desire and the turn places of the models' desire memory are cleared), `locked` ended by the
+  driver's opposite steering or the blind spot until that turn signal goes off, else `off`; `reason` the short reason of its
+  last change (`on_lever`, `on_auto_blinker`, `brake_wait`, `brake_wait_resumed`, `blinker_off`, `opposite_blinker`, `hazard`,
+  `speed`, `opposite_steer`, `bsm`, `lane_change`, `lat_off`, `gear`, `wait_end`, `cancel`, `main_off`, `cruise_off`,
+  `cruise_stale`, `setting_off`, `model_switch`, `unsupported`, `unlocked`, `error`; `null` none yet), no unit. Sent only with a
+  `kovaModelMeta` under 0.5 s old and valid; a frame without it comes from an older kovapilot or a stale record, so the app draws
+  nothing of it then (as `clusterLaneChange`). It says what was given to the model, not that the car turns (not checked on a car).
+  Example: `"laneTurn": {"direction": "left", "state": "active", "reason": "on_lever"}`.
 - `sectionAverage` (kova_sectionavgimpl_1213, janpoo 2026-12-13 10:05:12 '7.B'): the section enforcement zone average of navcamd
   `kovaNavigation.sectionAverage` while in a zone (also while a gap is bridged by wheel distance), sent with a `kovaNavigation`
   under 1 s old; the key is left out outside a zone. `{"limitKph": int, "targetAverageKph": int (limit - 2), "averageKph": number

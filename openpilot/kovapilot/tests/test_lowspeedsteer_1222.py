@@ -425,7 +425,7 @@ def test_8_modeld_applies_it_right_after_the_model_action():
   src = MODELD.read_text(encoding="utf-8")
   head, main = src.split("def main(demo=False):", 1)
   assert "low_speed_curvature" not in head and "LowSpeedCurvature" not in head  # no new import in modeld (kova has it)
-  lane = "  kova_curvature = kova.LaneCurvature()  # KOVA lane centering, curve assist, return, settle\n"
+  lane = "  kova_curvature = kova.LaneCurvature(CP)  # KOVA lane centering, lane guard, curve assist, return, settle\n"
   low = "  kova_low_speed = kova.LowSpeedCurvature(CP, params)  # KOVA kova_lowspeedsteer_1222"
   assert lane + low in main and main.count("kova.LowSpeedCurvature(") == 1
   d = main.index("      if not sm['carControl'].latActive:\n        prev_action.desiredCurvature = sm['controlsState'].curvature\n")

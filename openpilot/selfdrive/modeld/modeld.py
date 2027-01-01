@@ -385,8 +385,9 @@ def main(demo=False):
 
   DH = DesireHelper()
   ALC, NB, LCN = kova.lane_parts(CP, params, AutoLaneChange, NavBlinker, LaneCentering)  # KOVA
-  kova_curvature = kova.LaneCurvature()  # KOVA lane centering, curve assist, return, settle
+  kova_curvature = kova.LaneCurvature(CP)  # KOVA lane centering, lane guard, curve assist, return, settle
   kova_low_speed = kova.LowSpeedCurvature(CP, params)  # KOVA kova_lowspeedsteer_1222: labs, below 9 km/h (off: the same action)
+  kova_lane_turn = kova.LaneTurnModeld(CP, params, kova_curvature)  # KOVA kova_laneturn_1231: labs Lane Turn (off: the same inputs)
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -467,6 +468,7 @@ def main(demo=False):
       'traffic_convention': traffic_convention,
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
+    kova_lane_turn.before_run(model, small_model, inputs)  # KOVA kova_laneturn_1231: the turn desire, the clearing, a model switch
 
     mt1 = time.perf_counter()
     try:
@@ -527,6 +529,7 @@ def main(demo=False):
       DH.update(driver_cs, sm['carControl'].latActive, lane_change_prob, ALC)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
+      kova_lane_turn.update(sm, modelv2_send.modelV2.meta, kova_meta_send.kovaModelMeta, DH, NB, ALC, driver_cs, now_ns)  # KOVA kova_laneturn_1231
       kova.lane_change_meta(sm, kova_meta_send.kovaModelMeta, DH, ALC, NB, now_ns)  # KOVA
       prev_action = kova_curvature.update(sm, modelv2_send, kova_meta_send.kovaModelMeta, DH, ALC, LCN, driver_cs, v_ego, action,
                                           prev_action, model.chestnut, kova_models)  # KOVA

@@ -138,7 +138,13 @@ def test_hyundai_can_and_other_brands_as_before(name, monkeypatch):
   CP = car_params(name)
   for steps in (stop_scene(), stop_scene(roll_after=50), stop_scene(pitch=2.0)):
     outs, states = run(CP, steps)
-    base, base_states = run(CP, steps, stock=True, monkeypatch=monkeypatch)
+    # KOVA kova_sorstopfix_1229 (janpoo 12/29 14:06:19 message 1587335941247467652 '1. B'): the HYUNDAI_SONATA (Hyundai CAN) line now
+    # expects the CAN-FD car's values of the same input (was: the stock ramp as before); TOYOTA_RAV4_TSS2 as before.
+    # KOVA: 현대 CAN(쏘나타) 줄 옛 기대 '순정 그대로' → 새 기대 '같은 입력의 CAN-FD(아이오닉 9) 값' · 토요타 줄 그대로.
+    if name == "HYUNDAI_SONATA":
+      base, base_states = run(car_params(CANFD[0]), steps)
+    else:
+      base, base_states = run(CP, steps, stock=True, monkeypatch=monkeypatch)
     assert same(outs, base) and states == base_states
 
 
@@ -252,12 +258,15 @@ def test_no_cap_on_an_uphill_and_decelerations_as_they_are(personality):
   assert dip == [pytest.approx(-0.5)]
 
 
-def test_go_cap_only_on_hyundai_kia_canfd():
+# KOVA kova_sorstopfix_1229 (janpoo 12/29 14:06:19 '1. B'): was test_go_cap_only_on_hyundai_kia_canfd - the go cap is on Hyundai / Kia CAN too,
+# so the HYUNDAI_SONATA line expects it on (was: off) and the name follows; TOYOTA_RAV4_TSS2, KIA_EV6 without openpilot longitudinal
+# and no CarParams as before. KOVA: 이름 바꿈(옛 'CAN-FD 만') · 쏘나타 줄 옛 기대 끔 → 새 기대 켬 · 토요타·종방향 아님·CP 없음 그대로.
+def test_go_cap_on_hyundai_kia_can_and_canfd():
   from openpilot.kovapilot.bridges.launch_runtime import LaunchRuntime
   for name in CANFD:
     assert LaunchRuntime(car_params(name)).go_cap
   for name in OTHERS:
-    assert not LaunchRuntime(car_params(name)).go_cap
+    assert LaunchRuntime(car_params(name)).go_cap == (name == "HYUNDAI_SONATA")
   assert not LaunchRuntime(car_params("KIA_EV6", long=False)).go_cap
   assert not LaunchRuntime().go_cap
 

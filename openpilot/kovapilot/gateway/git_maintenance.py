@@ -16,6 +16,7 @@ import subprocess
 from time import monotonic
 
 from openpilot.kovapilot.config.git_update_request import ACTIVE_PHASES, PLAN_FIELDS, describe_request
+from openpilot.kovapilot.gateway import link_switch
 
 
 # Leave headroom before the existing Link client's eight-second timeout.
@@ -176,7 +177,8 @@ class GitRepository:
     if not isinstance(branch, str) or not branch or not (switch or reset):
       raise ValueError("invalid switch/reset request")
 
-    run = partial(self.run, deadline=monotonic() + PREVIEW_TIMEOUT)
+    deadline = monotonic() + PREVIEW_TIMEOUT
+    run = partial(self.run, deadline=deadline)
     branch_heads = {row["name"]: row["commit"] for row in self._fresh_branches(run)}
     if branch not in branch_heads:
       raise ValueError("branch must be an observed origin branch")
@@ -184,10 +186,12 @@ class GitRepository:
     if switch:
       commit = branch_head
     else:
-      if run("cat-file", "-t", commit, check=False).strip() != "commit":
-        raise ValueError("invalid reset commit")
-      if run("merge-base", commit, branch_head, check=False).strip() != commit:
-        raise ValueError("commit is outside the selected origin history")
+      # KOVA kova_gitforce_1231 (janpoo 12/31 18:28:50 '항상 강제로 해당 커밋을 force 로') · kova_gitforceb_1231 (janpoo 12/31 19:23:56
+      # '1.B 2.B 승인' — 다른 가지·안 받은 옛 커밋도 그 커밋으로): any commit on origin, one never had here fetched by its number
+      # within what is left of the preview; the same answers as before for a commit not on origin
+      had = run("cat-file", "-t", commit, check=False).strip()
+      if had not in ("", "commit") or not link_switch.on_origin(self.path, commit, branch_head, timeout=max(0.1, deadline - monotonic())):
+        raise ValueError("commit is outside the selected origin history" if had == "commit" else "invalid reset commit")
 
     current = self._head(run)
     changed = run("diff", "--name-only", "-z", "--no-ext-diff", current["head"], commit, "--")

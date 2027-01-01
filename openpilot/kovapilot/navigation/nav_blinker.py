@@ -25,6 +25,14 @@ hand on the wheel does not: before a turn it is common, janpoo 2026-11-30 10:57 
 goes on through openpilot disengaging by the cruise MAIN off: that lane change is finished (auto_lane_change.py), so its turn
 signal stays on until it ends (janpoo 2026-12-01 12:52). A turn signal does not start
 while a lane change is pending or running (it would end the driver's lane change).
+Through the brake wait (kova_turnjit_1231, janpoo 2026-12-31 14:15:33 '3. 다'): the turn signal of a navigation turn (TURN_CODES, not a
+ramp) is not stopped by openpilot disengaging while kovaSelfdriveState.laneTurnCruise says brakeWait (the brake pressed, then 0.5 s after
+the release, engagement/pedal_resume.BrakeWait): it stays on through it, goes on as before when cruise is on again and goes off when the
+wait ends otherwise (its reason: wait_end, cancel, main_off, cruise_off, cruise_stale). That field may come a frame after carControl: a
+disengagement while it still says on is decided at the next frame (any other disengagement stops it at most one model frame later). The
+cancel button, the stalk, leaving Drive, steering off, ramps, the lane change and the hold turn signals stop as before; no setting.
+KOVA kova_turnjit_1231: 네비 회전 깜빡이는 브레이크 대기(밟는 동안·뗀 뒤 0.5초) 동안 유지 — 크루즈가 다시 켜지면 이어 감, 안 켜지면 끔.
+진출입·차선 변경·취소 버튼은 그대로.
 Stopped at a light (janpoo 2026-12-03 16:41) the turn signal of a guide point stays on, and a turn whose point comes
 within reach while stopped comes on: carControl.latActive drops at a stop (controlsd standstill, Hyundai at or below
 0.3 m/s), which does not count while steering is requested (cruise engaged or always-on lateral, the selfdriveState values
@@ -67,6 +75,8 @@ from opendbc.car.kova_flags import kova_flags  # KOVA kova_adrvonly2_1210: 우�
 from openpilot.cereal import custom  # KOVA kova_up10_1215 3부: our capnp types are in custom.capnp
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
+# KOVA kova_turnjit_1231: the cruise field read in one place with Lane Turn / 크루즈 칸 읽기 한 곳(Lane Turn 과 같음)
+from openpilot.kovapilot.engagement.pedal_resume import CRUISE_BRAKE_WAIT, CRUISE_ON, CRUISE_REASONS, CRUISE_STALE, lane_turn_cruise
 from openpilot.kovapilot.navigation.guidance import guidance_reported
 
 AUTO_BLINKER_KEY = "steering.auto_blinker"
@@ -319,6 +329,10 @@ class NavBlinker:
     self.v_prev = math.inf  # carState.vEgo at the previous model frame
     # the turn journey
     self.turn_side: str | None = None
+    self.turn_type: int | None = None  # KOVA kova_laneturn_1231: the TMAP turnType that lit turn_side (Lane Turn takes TURN_CODES only)
+    # KOVA kova_turnjit_1231: the lit turn kept through the brake wait - 'wait' (the field said brakeWait), 'pending' (it still said on
+    # in the frame of the disengagement: the next frame decides), None / 브레이크 대기로 둔 회전 깜빡이
+    self.turn_wait: str | None = None
     self.turn_point = 0.0  # odo at the guide point
     self.turn_frames = 0
     self.turn_rotation = 0.0  # rad the car's heading turned toward turn_side since it came on (moving only)
@@ -387,15 +401,21 @@ class NavBlinker:
     cancelled = disengaged or cancel_pressed
     self.enabled_prev = enabled
     stalk = bool(CS.leftBlinkerStalk) or bool(CS.rightBlinkerStalk)
+    # KOVA kova_turnjit_1231 (janpoo 12/31 14:15:33 '3. 다'): the cruise part of a lit turn through the brake wait (None: as before)
+    turn_cruise = self._turn_brake_wait(sm, now_ns, disengaged, cancel_pressed, enabled)
     # why nothing may be lit now ('' = allowed)
     turn_blocked = blocked = ("unsupported" if not self.supported else "off" if self.mode < MODE_TURN else
                               "no_panda_flag" if not self.session_output else "")
     if not blocked:
-      rest = ("gear" if str(CS.gearShifter) != "drive" else "stalk_unknown" if not CS.blinkerStalkFresh else
-              "stalk" if stalk else "cancel" if cancelled else "")
+      driver_rest = ("gear" if str(CS.gearShifter) != "drive" else "stalk_unknown" if not CS.blinkerStalkFresh else
+                     "stalk" if stalk else "")
+      rest = driver_rest or ("cancel" if cancelled else "")
       blocked = "lat_off" if not CC.latActive else rest
+      # KOVA kova_turnjit_1231: a lit turn's own rest - the disengagement judged by the brake wait / 회전 깜빡이는 대기 판단으로
+      turn_rest = rest if turn_cruise is None else driver_rest or turn_cruise
       # stopped at a light (janpoo 2026-12-03 16:41): latActive false only for the stop does not stop the navigation turn signal
-      turn_blocked = rest if blocked == "lat_off" and self._stopped_steering(sm, CS, v_ego) else blocked
+      turn_blocked = "lat_off" if not CC.latActive else turn_rest
+      turn_blocked = turn_rest if turn_blocked == "lat_off" and self._stopped_steering(sm, CS, v_ego) else turn_blocked
     self.v_prev = v_ego
     # The cruise MAIN off during a lane change (janpoo 12/01 12:52): the lane change is finished (AutoLaneChange.abort_reason,
     # decision 12/01 00:52 2 A) and its turn signal stays on until it ends, then goes off; no new lane change starts with the
@@ -488,7 +508,39 @@ class NavBlinker:
   def _stop_turn(self, why: str) -> None:
     self.done_side, self.done_point = self.turn_side, self.turn_point
     self.turn_side, self.turned, self.turn_frames, self.turn_rotation = None, False, 0, 0.0
+    self.turn_wait = None  # KOVA kova_turnjit_1231
     self.stop_reason = why
+
+  def _turn_brake_wait(self, sm, now_ns: int, disengaged: bool, cancel_pressed: bool, enabled: bool) -> str | None:
+    """KOVA kova_turnjit_1231 (janpoo 2026-12-31 14:15:33 글 1588063039008145471 '3. 다'): the cruise part of a lit navigation turn's
+    rest (TURN_CODES, not a ramp) through the brake wait. None: not judged here (no such turn lit, the cancel button, nothing kept) - a
+    disengagement stops it at once as before. '': it goes on - openpilot disengaging while kovaSelfdriveState.laneTurnCruise (read as
+    Lane Turn reads it: pedal_resume.lane_turn_cruise) says brakeWait keeps it while the field does; on again: as before, the
+    disengagement forgotten. The field comes from selfdrived, carControl from controlsd: while it still says on in the frame of the
+    disengagement the next frame decides (brakeWait: kept; on with carControl enabled: as before; else 'cancel', one model frame later
+    than before). A reason (CRUISE_REASONS: wait_end, cancel, main_off, cruise_stale; cruise_off otherwise) when the field says
+    anything else after it was kept. KOVA: 회전 깜빡이의 크루즈 판단 — 대기면 유지, 다시 켜지면 이어 감, 그 밖이면 그 장에 끔(까닭)."""
+    if self.turn_side is None or self.turn_type not in TURN_CODES or cancel_pressed:
+      self.turn_wait = None
+      return None
+    if not disengaged and self.turn_wait is None:
+      return None
+    try:
+      cruise = lane_turn_cruise(sm, now_ns)
+    except Exception:  # a message without the field
+      cruise = CRUISE_STALE
+    if disengaged:
+      self.turn_wait = "wait" if cruise == CRUISE_BRAKE_WAIT else "pending" if cruise == CRUISE_ON else None
+      return None if self.turn_wait is None else ""
+    if cruise == CRUISE_BRAKE_WAIT:
+      self.turn_wait = "wait"
+      return ""
+    was, self.turn_wait = self.turn_wait, None
+    if cruise == CRUISE_ON and (was == "wait" or enabled):
+      return ""  # cruise on again: as before
+    if was == "pending":
+      return "cancel"  # the disengagement, one frame later
+    return CRUISE_REASONS.get(cruise, "cruise_off")
 
   def _turn(self, CS, CC, navigation, blocked: str, lane_change_state, v_ego: float) -> str | None:
     guidance = guidance_from_navigation(navigation) if navigation is not None else None
@@ -529,6 +581,7 @@ class NavBlinker:
     if self.wait_reason:
       return None
     self.turn_side, self.turn_point, self.turned, self.turn_frames = guidance.side, point, False, 0
+    self.turn_type = guidance.turn_type  # KOVA kova_laneturn_1231: a read for Lane Turn (a turn, not a ramp) / 읽기만
     self.turn_rotation, self.heading_prev = 0.0, car_heading(CC)
     return self.turn_side
 

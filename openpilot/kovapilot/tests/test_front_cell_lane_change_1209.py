@@ -21,7 +21,8 @@ import numpy as np
 import pytest
 
 from openpilot.common.realtime import DT_MDL
-from openpilot.kovapilot.config.kova_params import KovaParamsStore, RETIRED_KEYS, load_bundled_catalog
+from openpilot.kovapilot.config.kova_params import KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
 from openpilot.kovapilot.hud.lane_display import lane_change_available
 from openpilot.kovapilot.lateral import auto_lane_change as alc_mod
 from openpilot.kovapilot.lateral.auto_lane_change import (MODE_AUTO, MODE_NUDGE, RADAR_CLEAR_TIME, REAR_CELL_HOLD_FRAMES,
@@ -34,7 +35,7 @@ from openpilot.kovapilot.tests.test_kova_params import MemoryBackend
 from openpilot.kovapilot.tests.test_radar_lane_change import LEFT_LANE_Y, RadarDrive, point
 
 REPO = Path(__file__).resolve().parents[3]
-LANE_CAMERA_KEY = "steering.lane_camera_nav_edge"  # the retired key (kova_params.LANE_CAMERA_RETIRED_KEY)
+LANE_CAMERA_KEY = "steering.lane_camera_nav_edge"  # the retired key (out of the catalog: the KovaParams rule drops it, kova_longdef1b_0101)
 
 
 def gap_limit(kph):
@@ -373,7 +374,8 @@ def test_no_lane_camera_code_process_or_setting():
     (REPO / "openpilot/kovapilot/addon/modeld.py").read_text(encoding="utf-8")
   assert "kovaLaneLine" not in modeld and "kovaLaneCameraRelease" not in modeld
   assert not (REPO / "openpilot/system/manager/lane_camera_startup.py").exists()
-  assert LANE_CAMERA_KEY in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert dropped(LANE_CAMERA_KEY)
   assert LANE_CAMERA_KEY not in {s["key"] for s in load_bundled_catalog()["settings"]}
 
 

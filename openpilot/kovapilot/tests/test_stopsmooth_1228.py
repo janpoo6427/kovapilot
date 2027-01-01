@@ -93,6 +93,13 @@ def radar_steps(t, sm):
     ld.dRel = round(float(ld.dRel) * 10.0) / 10.0
 
 
+# KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+# with each target 1.0 m farther these cells only (10 km/h relaxed tau 0.45, moreRelaxed tau 0.35 / 0.45) stand up to the target +
+# 1.0 m (inside the creep's start door, it stays there - 4.34 / 5.04 / 5.45 m measured); every other cell as it was.
+# KOVA: 그 칸만 끝 띠 목표 +0.3 → +1.0 m, 다른 칸 그대로
+GAPSTOP_FAR = {(10.0, P.relaxed, 0.45), (10.0, P.moreRelaxed, 0.35), (10.0, P.moreRelaxed, 0.45)}
+
+
 @pytest.mark.parametrize("tau", [0.15, 0.35, 0.45])
 @pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize("v0k", [20.0, 10.0])
@@ -105,7 +112,8 @@ def test_a_glide_on_radar_steps_never_lets_go_and_brakes_again(v0k, level, tau):
   s = c4.stop_numbers(rows)
   assert s["glide"] is not None and s["stands"] == 1 and s["rises"] == 0, s
   assert twitch([r["a"] for r in rows[s["glide"]:s["last"] + 1]]) < 0.15
-  assert target - 0.05 <= s["final"] <= target + 0.3 and s["closest"] >= target - 0.3 and not s["fcw"], s
+  far = target + (1.0 if (v0k, level, tau) in GAPSTOP_FAR else 0.3)  # KOVA kova_gapstop_1228: those cells only
+  assert target - 0.05 <= s["final"] <= far and s["closest"] >= target - 0.3 and not s["fcw"], s
 
 
 # --- every other car -------------------------------------------------------------------------------------------------------------

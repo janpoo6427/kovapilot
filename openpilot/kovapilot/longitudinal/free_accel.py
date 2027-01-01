@@ -22,7 +22,12 @@ turn reason, the next navigation turn within 12 s; without guidance there is no 
 12:51) the raise without guidance waited 5 s, climbed at half the acceleration and at most 0.15 m/s^3 and faded out over
 the last 5 km/h, and a guidance change was held 1 s and moved at 0.15 m/s^2 per second; that is gone.
 The cruise states (engage, standby, SET) are not touched: this only changes one acceleration candidate.
+KOVA kova_freeraise_1231 (janpoo 12/31 08:19:38 'A'): with comma's AccelBoost on (upstream_v10.ACCEL_BOOST, the default) the
+raise runs on a Hyundai / Kia / Genesis (stock_plan.hyundai_free_raise) and on a VW MEB while the small model drives
+(stock_plan.small_free_raise); the model candidate is then the larger of AccelBoost's and the raise's.
+KOVA: AccelBoost 켬(기본)이면 현대·기아와 MEB 작은 모델만 올림 — 모델 후보는 둘 중 큰 값.
 """
+from collections.abc import Callable
 from enum import IntEnum
 from math import isfinite
 
@@ -47,6 +52,11 @@ MODEL_DECEL_MIN = -0.3  # m/s^2
 PLAN_TIME_S = 6.0
 PLAN_DROP_MPS = 3.0 / 3.6
 WAIT_S = 3.0
+# KOVA kova_id4smallraise_1227: the curve reason (a VW MEB with the small model only): lateral acceleration on the model's path at the speed
+# the raise would reach meanwhile. KOVA: 커브에서는 안 올림 — 올린 속도로 그 커브를 돌 때 옆 가속도 기준.
+CURVE_LAT_MPS2 = 1.5
+CURVE_TIME_S = 8.0
+CURVE_GAIN_MPS = 3.5  # about 5 s of the standard raise
 TURN_TIME_S = 12.0  # janpoo 11:17 A: 40 km/h about 130 m, 80 km/h about 270 m
 
 
@@ -72,6 +82,25 @@ def model_plan_drop(model) -> float | None:
     return None
   ahead = [v for t, v in zip(times, speeds, strict=False) if t <= PLAN_TIME_S]
   return speeds[0] - min(ahead) if ahead else None
+
+
+def curve_ahead(model, v_ego: float, v_cruise: float) -> bool:
+  """KOVA kova_id4smallraise_1227: the model's path bends more, now or within CURVE_TIME_S, than CURVE_LAT_MPS2 allows at the speed a raise
+  would reach. In a ramp the small model only holds its speed (49 km/h on 90 m, drive 000001dd 11:39:53): that is no open road.
+  True without a usable path. KOVA: 램프처럼 모델이 속도만 유지하는 커브를 빈 길로 보지 않게."""
+  try:
+    points = list(zip(model.position.t, model.velocity.x, model.orientationRate.z, strict=False))
+  except AttributeError:
+    return True
+  if not points or not isfinite(v_ego):
+    return True
+  reached = max(min(v_ego + CURVE_GAIN_MPS, v_cruise), v_ego)
+  for t, v, yaw_rate in points:
+    if t > CURVE_TIME_S:
+      break
+    if not (isfinite(v) and isfinite(yaw_rate)) or abs(yaw_rate) / max(v, 1.0) * reached ** 2 > CURVE_LAT_MPS2:
+      return True
+  return False
 
 
 def hold_reasons(*, a_e2e: float, should_stop_e2e: bool, model, radar_state, capped: bool, turn_ahead_m: float | None,
@@ -143,6 +172,29 @@ class FreeRoadRaise:
     prev = self.a_raise if self.a_raise is not None else a_e2e
     self.a_raise = min(target, prev + RAISE_JERK * self.dt)
     return max(a_e2e, self.a_raise)
+
+
+class SmallModelDrives:
+  """KOVA kova_id4smallraise_1227: whether the small model drives, from the ChestnutActive param (modeld: removed at its start, True once
+  the big model drives, False after a failed load or a fall back; never there without an eGPU). Read ten times a second.
+  switched_ns (kova_id4newmodel_1228): when the other model took over, for launch_runtime (None: not since the start).
+  KOVA: 지금 작은 모델이 모는지(ChestnutActive 가 참일 때만 빅모델), 0.1초에 한 번 읽음 · 모델이 바뀐 시각."""
+  READ_NS = 100_000_000
+
+  def __init__(self, read: Callable[[], bool | None]):
+    self.read = read
+    self.read_ns: int | None = None
+    self.small = False
+    self.switched_ns: int | None = None
+
+  def update(self, now_ns: int) -> bool:
+    if self.read_ns is None or not 0 <= now_ns - self.read_ns < self.READ_NS:
+      small = self.read() is not True
+      if self.read_ns is not None and small != self.small:
+        self.switched_ns = now_ns
+      self.read_ns = now_ns
+      self.small = small
+    return self.small
 
 
 class TurnAhead:

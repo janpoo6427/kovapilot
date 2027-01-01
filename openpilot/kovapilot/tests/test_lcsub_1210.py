@@ -511,7 +511,8 @@ def test_5_kovalink_draws_it_under_the_lane_change():
   # KOVA kova_smallfirst_1217: + the small model first switch last in the labs group, drawn under the labs switch (1)
   # KOVA kova_smallfirst2_1227: - the small model first switch (retired, no setting)
   assert new["labs"] == old["labs"] == [(LABS, 0), ("cruise.accelerator_sync_stock_shadow", 1), (TAP, 1),
-                                       ("steering.low_speed_curvature", 1)]  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
+                                       ("steering.low_speed_curvature", 1),  # KOVA kova_lowspeedsteer_1222: + the labs low speed curvature
+                                       ("steering.lane_turn_desire", 1)]  # KOVA kova_laneturn_1231 (janpoo 12/30 12:41:01): + the labs Lane Turn
   assert set(new) == set(old) and all(new[group] == old[group] for group in new if group != "steering")
   # without the speed matching (no openpilot longitudinal) the hold comes right under the lane change
   no_long = kovalink_groups(gateway_items(CATALOG, values, {**met, sc.LONGITUDINAL: sc.UNSUPPORTED}), CATALOG)

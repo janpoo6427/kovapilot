@@ -44,6 +44,7 @@ from openpilot.kovapilot.gateway.cross_traffic import CrossTraffic
 from openpilot.kovapilot.lateral.auto_lane_change import (RADAR_HOLD_FRAMES, RADAR_TO_CAMERA, radar_object_stationary,
                                                           radar_points, rear_cell, side_cells_trusted, side_radar_objects)
 from openpilot.kovapilot.longitudinal.radar_cut_in import CUT_IN_MAX_DIST
+from openpilot.kovapilot.vehicle.denso_radar import denso_vision_gated  # KOVA kova_sorfixc_1230
 
 LANE_EGO, LANE_LEFT, LANE_RIGHT = "ego", "left", "right"
 SIDE_LANES = ((0, LANE_LEFT), (1, LANE_RIGHT))  # auto_lane_change side order
@@ -172,14 +173,38 @@ def radar_lead_tracks(sm, now_ns) -> dict[int, bool]:
   return leads
 
 
+def _params_car_params():
+  from openpilot.common.params import Params
+  return Params().get("CarParams")
+
+
+def vision_only_radar(car_params) -> bool:
+  """KOVA kova_sorfixc_1230: this start's CarParams (car_params() -> raw bytes or None) are of the Denso radar
+  (vehicle/denso_radar.py); unreadable or none: False (as before)."""
+  try:
+    raw = car_params()
+    if not raw:
+      return False
+    from opendbc.car.structs import car
+    with car.CarParams.from_bytes(bytes(raw)) as cp:
+      return denso_vision_gated(cp)
+  except Exception:
+    return False
+
+
 class RadarObjects:
-  def __init__(self):
+  def __init__(self, car_params=None):
     self.seen: dict[int, int] = {}  # trackId -> radarTracks messages in a row
     self.cross_traffic = CrossTraffic()
+    # KOVA kova_sorfixc_1230: on the Denso radar (vehicle/denso_radar.py) no radar objects, as a car without radar (its empty
+    # radarTracks); the CarParams read once while the tracks are current (again after they stop). KOVA: Denso 레이더 차는 레이더 물체 0.
+    self.car_params = car_params if car_params is not None else _params_car_params
+    self.vision_only: bool | None = None
 
   def reset(self) -> None:
     self.seen = {}
     self.cross_traffic.reset()
+    self.vision_only = None  # KOVA kova_sorfixc_1230
 
   def __call__(self, sm, now_ns) -> list[dict] | None:
     """The `objects` list, or None to leave it out (no current, error free radar tracks, no rear cell car and no blind-spot
@@ -209,6 +234,10 @@ class RadarObjects:
     if points is None:
       self.reset()
       return None
+    if self.vision_only is None:  # KOVA kova_sorfixc_1230: the Denso radar - no points, as an empty radarTracks
+      self.vision_only = vision_only_radar(self.car_params)
+    if self.vision_only:
+      points = []
     updated = getattr(sm, "updated", None)
     if updated is None or updated.get("radarTracks", False):  # the telemetry loop may read one message twice
       self.seen = {int(p.trackId): self.seen.get(int(p.trackId), 0) + 1 for p in points}

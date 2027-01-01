@@ -463,6 +463,7 @@
       "key": "steering.lateral_delay",
       "statusTitle": {"ko": "조향 늦음", "en": "Steering delay"},
       "offValue": 0,
+      "statusOffValue": "none",
       "readers": ["openpilot.kovapilot.lateral.lateral_delay"],
       "dependencies": [
         {"condition": "torqueSteering", "title": {"ko": "토크 조향 차", "en": "Torque steering car"}}
@@ -475,8 +476,8 @@
       "defaultValue": 0,
       "title": {"ko": "조향 늦음", "en": "Steering delay"},
       "description": {
-        "ko": "콤마가 조향을 시킨 뒤 차가 실제로 따라오기까지의 시간입니다. 자동은 시속 80 km 넘게 달리는 동안 스스로 배운 값을 씁니다(배우기 전에는 차 기본값). 값을 고르면 그 값으로 고정합니다(조향 계획·토크 제어·토크 학습이 모두 같은 값을 씀). 배우기는 계속하지만 고른 값이 배운 값으로 저장되지는 않습니다. 각도 조향 차는 늘 자동입니다. 재부팅 뒤 첫 시동부터 적용됩니다.",
-        "en": "The time from comma's steering request until the car actually follows. Automatic uses the value learned while driving above 80 km/h (the car's default before that). A chosen value is used fixed instead (the steering plan, the torque control and the torque learning all take it); learning goes on, and the chosen value is never saved as the learned one. Angle steering cars always run Automatic. Applies from the first start after a reboot."
+        "ko": "콤마가 조향을 시킨 뒤 차가 실제로 따라오기까지의 시간입니다. 자동은 시속 80 km 넘게 달리는 동안 스스로 배운 값을 씁니다(배우기 전에는 차 기본값: 현대·기아·제네시스 대부분 0.30초, 일부 0.40초). 값을 고르면 배운 값 대신 고른 값을 조향 늦음으로 넘깁니다(차 기본값에 더하는 값이 아니라 그 값 자체). 고른 동안에도 배우기와 배운 값 저장은 이어 가고, 고른 값이 배운 값으로 저장되지는 않습니다. 각도 조향 차는 늘 자동입니다. 재부팅 뒤 첫 시동부터 적용됩니다.",
+        "en": "The time from comma's steering request until the car actually follows. Automatic uses the value learned while driving above 80 km/h (before that the car's default: 0.30 s on most Hyundai, Kia and Genesis cars, 0.40 s on some). A chosen value is handed on as the steering delay instead of the learned one (the value itself, not added to the car's default). Learning and saving the learned value go on meanwhile, and the chosen value is never saved as the learned one. Angle steering cars always run Automatic. Applies from the first start after a reboot."
       },
       "access": "readWrite",
       "risk": "control",
@@ -1103,6 +1104,34 @@
       "availability": "available"
     },
     {
+      "key": "steering.lane_turn_desire",
+      "statusTitle": {"ko": "회전 의도", "en": "Turn intent"},
+      "offValue": 0,
+      "readers": ["openpilot.kovapilot.lateral.lane_turn"],
+      "dependencies": [
+        {"setting": "labs.enabled", "equals": 1, "title": {"ko": "실험실 기능 '켬'", "en": "Labs features 'On'"}},
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+      ],
+      "groupId": "labs",
+      "order": 105,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 0,
+      "title": {"ko": "저속 회전 의도 (Lane Turn)", "en": "Low-speed turn intent (Lane Turn)"},
+      "description": {
+        "ko": "시속 25 km 밑에서 연결된 내비 앱(TMAP)이 100 m 안에서 좌·우회전을 안내하고 같은 쪽 방향지시등(운전자 레버, 또는 자동 방향지시등이 그 회전 안내로 켠 것)이 켜져 있으면 주행 모델에 그쪽 회전 의도를 넣습니다. 크루즈와 조향이 켜진 D에서만 켜지고, 서 있거나 브레이크로 잠깐 대기하는 동안(뗀 뒤 0.5초)에는 이어 갑니다. 방향지시등을 끄거나 반대쪽을 켜거나, 시속 28 km 를 넘거나, 핸들을 반대로 돌리거나, 그쪽 후측방 경고·차선 변경·크루즈 꺼짐이면 바로 끝나고 모델의 회전 기억을 지웁니다. 켠 동안에는 차로 가운데 보정을 더하지 않습니다. 실험실 기능을 켜고 openpilot 종방향 제어를 쓸 때만 고를 수 있습니다. 바로 적용됩니다(끄면 1초 안). 차에서는 아직 확인 전입니다.",
+        "en": "Below 25 km/h, when the connected navigation app (TMAP) guides a left or right turn within 100 m and the turn signal of that side is on (the driver's stalk, or the automatic turn signal lit for that turn), it gives the driving model the turn intent of that side. It turns on only in Drive with cruise and steering on, and goes on while standing or in the short brake wait (0.5 s after the release). Turning the signal off or the other one on, going faster than 28 km/h, steering the other way, the blind spot on that side, a lane change or cruise off end it at once and clear the model's turn memory. While it is on no lane centering is added. Only with Labs features on and openpilot longitudinal control. Applies at once (off within 1 s). Not checked on a car yet."
+      },
+      "access": "readWrite",
+      "risk": "control",
+      "applyPolicy": "immediate",
+      "applyTiming": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
       "key": "engagement.hill_rollback_hold",
       "statusTitle": {"ko": "오르막 밀림 잡기", "en": "Hill rollback brake"},
       "offValue": 0,
@@ -1253,6 +1282,34 @@
       },
       "access": "readWrite",
       "risk": "behavior",
+      "applyPolicy": "immediate",
+      "applyTiming": "immediate",
+      "savePolicy": "anytime",
+      "availability": "available"
+    },
+    {
+      "key": "cruise.front_green_go",
+      "statusTitle": {"ko": "맨 앞 초록불 출발", "en": "Front green light start"},
+      "offValue": 0,
+      "errorValue": 0,
+      "readers": ["openpilot.kovapilot.longitudinal.front_green"],
+      "dependencies": [
+        {"condition": "openpilotLongitudinalApplied", "setting": "cruise.openpilot_longitudinal", "title": {"ko": "openpilot 종방향 제어", "en": "Openpilot longitudinal control"}}
+      ],
+      "groupId": "cruise",
+      "order": 175,
+      "type": "enum",
+      "control": "switch",
+      "options": [0, 1],
+      "optionTitles": {"0": {"ko": "끔", "en": "Off"}, "1": {"ko": "켬", "en": "On"}},
+      "defaultValue": 1,
+      "title": {"ko": "맨 앞 초록불 출발", "en": "Front green light start"},
+      "description": {
+        "ko": "지원 차량(아이오닉 9, openpilot 종방향)에서 크루즈로 신호 맨 앞(25 m 안 앞차 없음)에 서 있을 때, 앞 카메라로 본 그 빨간불이 꺼지고 같은 신호등의 둥근 초록이 켜진 뒤 모델 경로도 길어지면 콤마가 출발합니다(첫 오름은 지금 출발과 같은 상한). 빨간불·노란불·화살표만 켜진 동안에는 서 있고, 초록이 켜지기 1초 전부터 깜빡이가 켜져 있으면 출발하지 않으며, 한 정차에 한 번만 출발합니다. 페달·브레이크를 밟으면 곧바로 운전자가 이깁니다. 좌회전·유턴 차로에서는 다른 신호의 초록으로 출발할 수 있으니 깜빡이를 켜 두거나 이 설정을 끄세요. 끄면 지금처럼 맨 앞 초록에는 운전자가 출발시킵니다. 주행 중에도 바꿀 수 있고 1초 안에 적용됩니다.",
+        "en": "On supported vehicles (IONIQ 9 with openpilot longitudinal), when the car stands first in line at a light on cruise (no car within 25 m ahead), comma starts once the front camera sees that red light go off and a round green of the same light come on and the model path gets long too (the first rise capped as the start now). It stays standing while red, yellow or only an arrow is lit, does not start when a turn signal has been on since 1 s before the green, and starts once per stop. The pedals and the brake win at once. In a left or U-turn lane it may start on another signal's green: keep the turn signal on there or turn this off. Off: as now, you start the car at a front green. It can be changed while driving and applies within 1 s."
+      },
+      "access": "readWrite",
+      "risk": "control",
       "applyPolicy": "immediate",
       "applyTiming": "immediate",
       "savePolicy": "anytime",

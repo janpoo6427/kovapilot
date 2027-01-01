@@ -164,6 +164,15 @@ def jump_event(dv, every=10, run=1, phase=0):
   return event
 
 
+# KOVA kova_startsoftb_1228 (janpoo 12/28 17:18:28 message 1587021906769481833 '추천대로진행해' = the parent's 16:51 message
+# 1587015275318878382 1. A): in these 12 cases (+0.3 m/s at both lags, +0.4 m/s at tau 0.15; the radar 0.25 s late) the creep after
+# the stand comes (its gate as before) and, ending by the lead's place (sc.CREEP_LEAD_MOVE_M) and not its radar speed, is no longer
+# ended by the next jump before the wheels roll: it goes on to the target - a second full stop. KOVA: 옛 기대 '0.5초마다 레이더 vLead
+# +0.3·+0.4 한 장 튐이면 곧바로 끝나 섬 1번' → 새 기대 '다가감이 이어져 섬 2번'(이 12칸만 — 입력·다른 단언·다른 36칸 그대로)
+CREEP_GOES_ON = ({(0.3, level, tau, K_TRUE) for level in LEVELS for tau in (0.15, 0.35)} |
+                 {(0.4, level, 0.15, K_TRUE) for level in LEVELS})
+
+
 @pytest.mark.parametrize("k_true", [0.0, K_TRUE])
 @pytest.mark.parametrize("tau", [0.15, 0.35])
 @pytest.mark.parametrize("level", LEVELS)
@@ -172,12 +181,14 @@ def test_a_jump_every_0_5_s_rolls_in_at_2_5_to_3_kmh(dv, level, tau, k_true):
   """A standing lead, the radar's vLead off by dv one frame every 0.5 s: rolling in at 2.5-3 km/h, one full stop, never closer than the
   target - 0.3, no FCW. The measured rest (kova_creepgo3_1224 RESULT 3 - the end gate is out of this work, as it was): a later jump
   ends the rolled creep at once ('lead moves', the stopping side) and the creep after the stand never comes (its gate sees the
-  jumps as before) - we stand well short of the target, no closer than 7cdc455af - 0.35 m in the same scene, never later rolling in."""
+  jumps as before) - we stand well short of the target, no closer than 7cdc455af - 0.35 m in the same scene, never later rolling in.
+  KOVA kova_startsoftb_1228: but in CREEP_GOES_ON (12 cases) it comes and, no longer ended by the next jump, goes on to a second stop."""
   target = sc.creep_target(level)
   kw = {"tau": tau, "radar_bias_s": k_true, "event": jump_event(dv)}
   rows, was = cg.stop_drive(level, **kw), old(cg.stop_drive, level, **kw)
   s, w = cg.summary(rows), cg.summary(was)
-  assert s["roll_t"] is not None and 2.5 / 3.6 <= s["roll_v"] < sc.CREEP_SPEED and s["stops"] == 1, s
+  stops = 2 if (dv, level, tau, k_true) in CREEP_GOES_ON else 1  # KOVA kova_startsoftb_1228: 섬 2번(12칸) · 그 밖 1번 그대로
+  assert s["roll_t"] is not None and 2.5 / 3.6 <= s["roll_v"] < sc.CREEP_SPEED and s["stops"] == stops, s
   assert s["closest"] >= target - 0.3 and not s["fcw"], s
   assert s["end_why"] == "end: lead moves", s
   assert s["closest"] >= w["closest"] - 0.35, (s, w)

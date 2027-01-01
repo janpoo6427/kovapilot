@@ -16,7 +16,8 @@ from opendbc.car.structs import car
 from openpilot.cereal import custom  # KOVA kova_up10_1215 3부: our capnp types are in custom.capnp
 from openpilot.common.realtime import DT_MDL
 from openpilot.kovapilot.config import setting_conditions as sc
-from openpilot.kovapilot.config.kova_params import RETIRED_KEYS, KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.config.kova_params import KovaParamsStore, load_bundled_catalog
+from openpilot.kovapilot.tests.test_longdef_rule_0101 import dropped  # KOVA kova_longdef1b_0101: 은퇴 목록 대신 규칙
 from openpilot.kovapilot.gateway.apply_states import SESSION_KEYS, _session_flags
 from openpilot.kovapilot.lateral.auto_lane_change import AutoLaneChange
 from openpilot.kovapilot.navigation.nav_blinker import (AUTO_BLINKER_KEY, MODE_LANE, MODE_TURN, NavBlinker, nav_blinker_adrv_hold_session,
@@ -114,7 +115,8 @@ def test_card_sets_the_hold_flag_with_the_running_2_only():
 
 
 def test_the_labs_switch_is_retired():
-  assert RETIRED in RETIRED_KEYS
+  # KOVA kova_longdef1b_0101: 옛 기대 RETIRED_KEYS 안 → 새 기대 저장값이 남아도 읽힘·버려짐 · 까닭 장푸님 16:03 글 1588452651727855728
+  assert dropped(RETIRED)
   assert RETIRED not in {s["key"] for s in CATALOG["settings"]}
   assert RETIRED not in SESSION_KEYS
   for old in (0, 1):

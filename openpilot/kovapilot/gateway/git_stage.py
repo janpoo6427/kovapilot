@@ -619,7 +619,10 @@ def prepare(repo, job, *, r=None, free=disk_free, size=folder_size, params=None,
         raise StageFailed("fetchFailed") from exc
       head = git(tmp, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}", check=False).strip()
       target = commit or head
-      if not head or subprocess.run(["git", "merge-base", "--is-ancestor", target, head], cwd=tmp, capture_output=True).returncode:
+      # KOVA kova_gitforce_1231 (janpoo 12/31 18:28:50 '항상 강제로 해당 커밋을 force 로') · kova_gitforceb_1231 (janpoo 12/31 19:23:56
+      # '1.B 2.B 승인' — 다른 가지·안 받은 옛 커밋도 그 커밋으로): any commit on origin, one never had fetched by its number; what
+      # origin gave before is the running folder's own fetch record (this clone's origin refs are its local branches: not origin's)
+      if not head or not link_switch.on_origin(tmp, target, head, log_repo=repo, timeout=link_switch.FETCH_TIMEOUT):
         raise StageFailed("targetMissing")
       _check_cancel(r)
       git(tmp, *link_switch.NOLFS, "checkout", "--quiet", "--force", "--no-recurse-submodules", "-B", branch, target)

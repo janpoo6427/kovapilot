@@ -17,16 +17,23 @@ P = cg.P
 V = 10.0 / 3.6
 
 
-def step(creep, i, *, restoring=True, **kw):
-  """One frame (20 Hz) at 10 km/h, 8 m at frame 10 closing in at our speed."""
-  kw.setdefault("d", 8.0 - V * DT_MDL * (i - 10))
+# KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'):
+# the target 1.0 m farther (standard 2.5 -> 3.5 m), so the taken glide's scene starts 1.0 m farther too (8 -> 9 m: there the glide
+# asks -0.93 as at 8 m with 2.5 m - at 8 m it now asks -1.23, more than the last plan -1.1, and does not take over). Only the cells
+# that take over (taken()); every other cell's inputs as they are. KOVA: 이어 받은 A 장면을 목표와 같이 +1.0 m(8 → 9 m) — taken() 칸만
+TAKEN_D0 = 9.0
+
+
+def step(creep, i, *, restoring=True, d0=8.0, **kw):
+  """One frame (20 Hz) at 10 km/h, d0 (8 m; the taken glide's TAKEN_D0) at frame 10 closing in at our speed."""
+  kw.setdefault("d", d0 - V * DT_MDL * (i - 10))
   creep.update(cg.fake(**kw), allowed=True, standing=False, v_ego=V, personality=P.standard, lead_go_state=0, restoring=restoring,
                a_prev=creep.cap, normal_stop_distance=6.0, now_ns=lg.T0 + i * lg.DT_NS)
   return creep
 
 
 def taken():
-  creep = c4.gate(restoring=True)
+  creep = c4.gate(restoring=True, d=TAKEN_D0)
   assert creep.active and creep.glide and creep.glide_taken and creep.reason == "start gliding"
   return creep
 
@@ -37,10 +44,10 @@ def test_a_taken_glide_rides_through_a_short_radar_swing(v_lead):
   07:48:42.7-43.0 -0.5 to -0.6 m/s for 0.3-0.4 s at dRel 6.3-6.4)."""
   creep = taken()
   for i in range(11, 17):
-    step(creep, i, v_lead=v_lead)
+    step(creep, i, d0=TAKEN_D0, v_lead=v_lead)
     assert creep.active and creep.glide and creep.reason == "gliding", (i, creep.reason)
   for i in range(17, 21):
-    step(creep, i)
+    step(creep, i, d0=TAKEN_D0)
     assert creep.active and creep.glide and creep.reason == "gliding", (i, creep.reason)
 
 
@@ -49,21 +56,21 @@ def test_a_taken_glide_ends_once_the_lead_moves_0_5_s(v_lead):
   """Out of the band from frame 11 on: still gliding at frame 20, the end 'lead moves' at frame 21 (0.5 s) - the end ramp as before."""
   creep = taken()
   for i in range(11, 21):
-    step(creep, i, v_lead=v_lead)
+    step(creep, i, d0=TAKEN_D0, v_lead=v_lead)
     assert creep.active and creep.glide, (i, creep.reason)
-  step(creep, 21, v_lead=v_lead)
+  step(creep, 21, d0=TAKEN_D0, v_lead=v_lead)
   assert not creep.active and creep.reason == "end: lead moves" and creep.ending and not creep.glide_taken
 
 
 def test_a_swing_back_in_the_band_starts_the_0_5_s_anew():
   creep = taken()
   for i in range(11, 15):
-    step(creep, i, v_lead=-0.6)
-  step(creep, 15)
+    step(creep, i, d0=TAKEN_D0, v_lead=-0.6)
+  step(creep, 15, d0=TAKEN_D0)
   for i in range(16, 26):
-    step(creep, i, v_lead=0.6)
+    step(creep, i, d0=TAKEN_D0, v_lead=0.6)
     assert creep.active and creep.glide, (i, creep.reason)
-  step(creep, 26, v_lead=0.6)
+  step(creep, 26, d0=TAKEN_D0, v_lead=0.6)
   assert not creep.active and creep.reason == "end: lead moves"
 
 
@@ -74,15 +81,17 @@ def test_a_swing_back_in_the_band_starts_the_0_5_s_anew():
                                          ("button", {"buttons": 1}, "button")])
 def test_the_other_end_doors_of_a_taken_glide_end_in_that_frame(case, kw, why):
   creep = taken()
-  step(creep, 11, **kw)
+  step(creep, 11, d0=TAKEN_D0, **kw)
   assert not creep.active and creep.reason == "end: " + why, case
 
 
-def test_a_glide_not_taken_over_still_ends_at_once_on_a_moving_lead():
+# KOVA kova_standfix2_1229 (janpoo 12/29 10:13:09 'A'): C1 - this glide keeps gliding on the first moving frame; its end 0.5 s on: test_standfix_1229.py (5).
+# KOVA: 이어 받지 않은 서기도 앞차 움직임 첫 장엔 이어 감(장푸님 10:13:09 'A') — 0.5초 뒤 끝은 test_standfix_1229.py ⑤ 가 봄.
+def test_a_glide_not_taken_over_also_waits_on_a_moving_lead():
   creep = c4.gate()
   assert creep.glide and not creep.glide_taken
   step(creep, 11, v_lead=0.6, restoring=False)
-  assert not creep.active and creep.reason == "end: lead moves"
+  assert creep.active and creep.reason == "gliding"
 
 
 def test_a_rolled_creep_still_ends_at_once_on_a_moving_lead():

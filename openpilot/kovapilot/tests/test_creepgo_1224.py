@@ -105,7 +105,10 @@ def test_other_cars_never_roll_in(name, long, radar):
 
 
 @pytest.mark.parametrize("a_prev", [-1.6, -1.1, -0.45])
-@pytest.mark.parametrize("d0", [6.3, 4.0])
+# KOVA kova_gapstop_1228 (janpoo 12/28 21:27:51 message 1587084666740154371 '1. A', 22:00:09 message 1587092796739948676 'A'): the 4.0 m
+# cells 1.0 m farther with the target (5.0 m - at 4.0 m it is now inside the target 3.5 + 1.0 and does not roll in); the id keeps
+# the old name (the same cells), 6.3 m as it was. KOVA: 4.0 m 칸 장면 +1.0 m(5.0 m), 칸 이름 그대로
+@pytest.mark.parametrize("d0", [6.3, pytest.param(5.0, id="4.0")])
 @pytest.mark.parametrize("tau", [0.3, 0.5])
 def test_the_cap_rises_without_a_step(a_prev, d0, tau):
   """The creep alone on a simple car (a first order lag `tau` on the cap) from the rolling start to its end: the first cap the last plan;

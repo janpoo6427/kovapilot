@@ -64,6 +64,7 @@ _services: dict[str, tuple] = {
   "kovaLaneLine": (True, 2.5),  # KOVA kovalaned, rlog only (no qlog decimation, as kovaNavigation)
   "kovaRoadLimitSync": (True, 100.),  # KOVA card road speed limit sync state for plannerd (kova_speedfix_1204), rlog only
   "kovaAutoCruisePress": (True, 0., 1),  # KOVA kova_engagesound_1220: card, when a press time changes (stock automatic cruise cars), each in the qlog
+  "kovaFrontGreen": (True, 20., 1),  # KOVA kova_tlgreen_1230: frontgreend, each qcamera frame (setting on), each in the qlog
   "ubloxGnss": (True, 10.),
   "qcomGnss": (True, 2.),
   "clocks": (True, 0.1, 1),

@@ -21,10 +21,13 @@ from openpilot.kovapilot.hud.navigation import navigation_active
 from openpilot.kovapilot.hud.lane_change_display import lane_change_display
 from openpilot.kovapilot.hud.lane_display import LaneLineDisplay, lka_icon_lines_seen
 from openpilot.kovapilot.hud.vw_meb_cluster import apply_cluster_fields, vw_meb_cluster_enabled
+from openpilot.kovapilot.hud.scc_lead import apply_scc_lead_fields, scc_lead_enabled  # KOVA kova_sorfixa_1230
 from openpilot.kovapilot.lateral.lane_centering import CenteringIcon
 from openpilot.kovapilot.lateral.lane_departure_haptic import LaneDepartureHaptic
+from openpilot.kovapilot.longitudinal.car_stop_form import car_stop_form_on, plan_jerk_now  # KOVA kova_longsm4_1231
 from openpilot.kovapilot.longitudinal.standstill_hold import (HillRollbackSetting, StandstillHold, cut_in_speed, hold_available,
                                                               hold_inputs, pitch_deg)
+from openpilot.kovapilot.longitudinal.stock_plan import official_plan
 from openpilot.kovapilot.longitudinal.velocity_feedback import plan_speed_now
 from openpilot.selfdrive.controls.lib.latcontrol_angle import get_angle_command_filter
 
@@ -39,14 +42,24 @@ def no_response_force_decel(sm) -> bool:
 
 
 class ControlsAddon:
+  kova_official_plan = False  # KOVA kova_id4official_1222: set in _kova_init
+  kova_car_stop_form = False  # KOVA kova_longsm4_1231: set in _kova_init
+
   def _kova_init(self) -> None:
     """Right after the stock PubMaster (as it was in Controls.__init__)."""
     self.lane_lines = LaneLineDisplay()
     self.lane_centering_icon = CenteringIcon()
     # KOVA kova_ldwvib_1209: the lane departure haptic judgement, only with its flag in this start's CarParams. KOVA: 차선 이탈 진동
     self.lane_departure_haptic = LaneDepartureHaptic(self.CP)
+    self.kova_official_plan = official_plan(self.CP)  # KOVA kova_id4official_1222: comma 1.0 longitudinal on a VW MEB
+    # KOVA kova_longsm4_1231 (janpoo 12/31 23:05:20, the parent's decision '정한 것' 3, 4): the CAN-FD SCC stop form of this start (kovaFlags
+    # CANFD_STOP_FORM - card sets it before CarParams is written). KOVA: 정차 칸 꼴 비트(이 시동)
+    self.kova_car_stop_form = car_stop_form_on(self.CP)
     # KOVA VW MEB cluster (carrotpilot port): the speed sign, navigation events and lead distance on the ID.4 cluster
     self.vw_meb_cluster = vw_meb_cluster_enabled(self.CP)
+    # KOVA kova_sorfixa_1230 (janpoo 12/30 17:26:47 '가. A'): the real lead for the SCC11 of a moved-radar Hyundai/Kia CAN car with
+    # openpilot longitudinal (kovapilot/hud/scc_lead.py). KOVA: 레이더 옮긴 차 SCC11 앞차 값
+    self.scc_lead = scc_lead_enabled(self.CP)
     # KOVA kova_hillhold_fix_1201: comma holds the standing car on a slope (kovapilot/longitudinal/standstill_hold.py)
     self.standstill_hold = StandstillHold() if hold_available(self.CP) else None
     # KOVA kova_stopgo3_1223 (janpoo 12/23 18:01:21 'A로하자'): its setting 'Hill rollback brake (cruise off)', read every second.
@@ -72,6 +85,9 @@ class ControlsAddon:
     # KOVA kova_stopaeb2_1206 E1: the planner brakes for a standing lead it may hit; with longitudinal active (no accelerator, no
     # brake, engaged) the car controller sends that request down at jerk 10 (opendbc hyundaicanfd.py STOPPED_LEAD_JERK)
     CC.kovaStoppedLeadBrake = CC.longActive and bool(getattr(self.sm['kovaLongitudinalPlan'], "kovaStoppedLeadBrake", False))  # KOVA kova_up10_1215 5부 B
+    # KOVA kova_longsm4_1231: the plan's jerk now for the CAN-FD SCC JerkUpperLimit (opendbc canfd_stop_form.py), with the stop form only
+    # (0 otherwise). KOVA: 정차 칸 꼴일 때만 계획 jerk, 그 밖 0
+    CC.kovaPlanJerk = plan_jerk_now(long_plan) if self.kova_car_stop_form else 0.0
 
   def _kova_turn_signals(self, CC, model_v2) -> None:
     # KOVA steering.auto_blinker: the turn signal openpilot lights (kovapilot/navigation/nav_blinker.py), only from a live modeld
@@ -105,7 +121,8 @@ class ControlsAddon:
   def _kova_velocity_plan(self) -> None:
     """KOVA kova_velfbc_1219: longitudinalPlan.speeds[0] for LongControl's speed feedback (None: nothing added), set every frame.
     KOVA: 계획 현재 속도를 LongControl 에 실음(낡음·빔·전부 0 이면 None = 보탬 0)."""
-    self.LoC.kova_v_plan_now = plan_speed_now(self.sm)
+    # KOVA kova_id4official_1222: nothing added on a VW MEB (stock_plan.official_plan). KOVA: MEB 는 공식 1.0 처럼 보탬 0.
+    self.LoC.kova_v_plan_now = None if self.kova_official_plan else plan_speed_now(self.sm)
     # KOVA kova_stopgo2_1223 (janpoo 12/23 16:42:17 '추천대로'): the calibrated pitch in degrees (the standstill hold's, CarControl.
     # orientationNED of this frame) for the Hyundai/Kia CAN-FD stop, nan without a pose. KOVA: 서라 상태의 오르막 판단 경사(밀림 방지와 같음).
     pose = getattr(self, "calibrated_pose", None)
@@ -149,6 +166,9 @@ class ControlsAddon:
       apply_cluster_fields(hudControl, self.sm['longitudinalPlan'], self.sm['radarState'], self.sm['kovaNavigation'],
                            self.sm.logMonoTime['kovaNavigation'], self.sm.logMonoTime['carState'], model,
                            self.sm['kovaLongitudinalPlan'])
+    # KOVA kova_sorfixa_1230: leadDistance (as above) and leadRelSpeed from radarState leadOne, opendbc puts them in SCC11
+    if getattr(self, "scc_lead", False):
+      apply_scc_lead_fields(hudControl, self.sm['radarState'])
 
   def _kova_angle_command(self, CS, CC) -> float:
     # KOVA kova_takectlfix_1201: the Hyundai angle carcontroller smooths the request at low speed before its limits, so

@@ -74,6 +74,37 @@ MINSPEED_TEXTS_1227 = (
    '"55": {"ko": "시속 55 km", "en": "55 km/h"}, "60": {"ko": "시속 60 km", "en": "60 km/h"}},'),
 )
 
+# KOVA kova_sunny_lagd_1230 (janpoo 12/30 10:45:55 '1. A 2. A 3. A 4. A', 13:30:41 '승인 고쳐'): the steering delay description
+# (steering.lateral_delay, ko, en) says what lagd does with the setting - (the old words, the new words), put back before the hash.
+# KOVA: 조향 늦음 설명(한·영) 옛 글·새 글 되돌리고 해시.
+LAGD_TEXTS_1230 = (
+  ("".join(("콤마가 조향을 시킨 뒤 차가 실제로 따라오기까지의 시간입니다. 자동은 시속 80 km 넘게 달리는 동안 스스로 배운 값을 씁니",
+            "다(배우기 전에는 차 기본값). 값을 고르면 그 값으로 고정합니다(조향 계획·토크 제어·토크 학습이 모두 같은 값을 씀). 배우",
+            "기는 계속하지만 고른 값이 배운 값으로 저장되지는 않습니다. 각도 조향 차는 늘 자동입니다. 재부팅 뒤 첫 시동부터 적용됩",
+            "니다.")),
+   "".join(("콤마가 조향을 시킨 뒤 차가 실제로 따라오기까지의 시간입니다. 자동은 시속 80 km 넘게 달리는 동안 스스로 배운 값을 씁니",
+            "다(배우기 전에는 차 기본값: 현대·기아·제네시스 대부분 0.30초, 일부 0.40초). 값을 고르면 배운 값 대신 고른 값을 조향 늦",
+            "음으로 넘깁니다(차 기본값에 더하는 값이 아니라 그 값 자체). 고른 동안에도 배우기와 배운 값 저장은 이어 가고, 고른 값이",
+            " 배운 값으로 저장되지는 않습니다. 각도 조향 차는 늘 자동입니다. 재부팅 뒤 첫 시동부터 적용됩니다."))),
+  ("".join(("The time from comma's steering request until the car actually follows. Automatic uses the value learned while driving ",
+            "above 80 km/h (the car's default before that). A chosen value is used fixed instead (the steering plan, the torque con",
+            "trol and the torque learning all take it); learning goes on, and the chosen value is never saved as the learned one. A",
+            "ngle steering cars always run Automatic. Applies from the first start after a reboot.")),
+   "".join(("The time from comma's steering request until the car actually follows. Automatic uses the value learned while driving ",
+            "above 80 km/h (before that the car's default: 0.30 s on most Hyundai, Kia and Genesis cars, 0.40 s on some). A chosen ",
+            "value is handed on as the steering delay instead of the learned one (the value itself, not added to the car's default)",
+            ". Learning and saving the learned value go on meanwhile, and the chosen value is never saved as the learned one. Angle",
+            " steering cars always run Automatic. Applies from the first start after a reboot."))),
+)
+
+# KOVA kova_lagd_status_1230 (janpoo 12/30 10:45:55 '4. A', 14:43:30 'A 해'): the steering delay (steering.lateral_delay) has the
+# KovaLink status row's own off value after its offValue ("statusOffValue": "none") - (the old lines, the new lines), put back before
+# the hash. KOVA: 조향 늦음 상태 줄 끔 값 한 줄 되돌리고 해시.
+LAGD_STATUS_1230 = (
+  ('      "offValue": 0,\n      "readers": ["openpilot.kovapilot.lateral.lateral_delay"],\n',
+   '      "offValue": 0,\n      "statusOffValue": "none",\n      "readers": ["openpilot.kovapilot.lateral.lateral_delay"],\n'),
+)
+
 # KOVA kova_smallfirst2_1227 (janpoo 12/27 19:31:39 글 1586693036279079082 '아예 실험실이라는 구분을 제거'): the labs switch
 # labs.small_model_first left the catalog (retired) - its 2f440d113 block put back where it was (right before the low speed
 # curvature block, which LATER_BLOCKS takes out) before the hash. KOVA: 은퇴한 작은 모델 먼저 덩이를 제자리에 되돌리고 해시.
@@ -203,6 +234,12 @@ def test_3_undoing_the_spots_in_the_file_gives_the_2f440d113_file():
     assert raw.count(new) == 1 and raw.count(old) == 0, new
     raw = raw.replace(new, old)
   for old, new in MINSPEED_TEXTS_1227:  # KOVA kova_minspeed_1227 (janpoo 12/27 14:47:03 '1. A 2. A'): the choices up to 60 put back / 고를 값 되돌림
+    assert raw.count(new) == 1 and raw.count(old) == 0, new
+    raw = raw.replace(new, old)
+  for old, new in LAGD_TEXTS_1230:  # KOVA kova_sunny_lagd_1230: the steering delay description put back / 조향 늦음 설명 되돌림
+    assert raw.count(new) == 1 and raw.count(old) == 0, new
+    raw = raw.replace(new, old)
+  for old, new in LAGD_STATUS_1230:  # KOVA kova_lagd_status_1230: the status row's off value line put back / 상태 줄 끔 값 줄 되돌림
     assert raw.count(new) == 1 and raw.count(old) == 0, new
     raw = raw.replace(new, old)
   assert _sha(raw.encode("utf-8")) == BASE_FILE_SHA256

@@ -4,6 +4,7 @@ The stock selfdrived keeps `class SelfdriveD(SelfdriveDAddon)` and the calling l
 StateMachine (_kova_init), the dashcam hold before the dashcam return, our driver monitoring switch (_kova_dm_disabled), the
 belt and door inputs of the car events, our lane change events (_kova_lane_change), the steering yield and panda checks
 (_kova_panda_events), the cached readers (not_running, radar_fault), the angle hold saturation (_kova_steer_saturated), the
+IONIQ 9 stock camera collision warning as comma's fcw (_kova_stock_fca), the
 lead go alert (_kova_lead_go), our gap levels (update_personality), the carState time and panda steps in data_sample, the
 quiet alerts, our selfdriveState fields and the automatic engagement around the state machine in step. Same code and order
 as when it was inside selfdrived.py; a SelfdriveD made without __init__ (the tests) finds the class defaults below.
@@ -18,6 +19,7 @@ from openpilot.cereal import custom, log
 from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
+from openpilot.kovapilot.longitudinal.front_green import FRONT_GREEN_PROCESS  # KOVA kova_tlgreen_1230
 from openpilot.kovapilot.bridges.always_lateral_runtime import AlwaysLateralRuntime
 from openpilot.kovapilot.bridges.auto_cruise_press import AutoCruisePressReader, driver_buttons  # KOVA kova_engagesound_1220
 from openpilot.kovapilot.bridges.auto_engage_runtime import (QUIET_BRAKE_ALERT_TYPES, QUIET_ENGAGE_ALERT_TYPES, AutoEngageRuntime,
@@ -28,6 +30,7 @@ from openpilot.kovapilot.bridges.lead_go_alert import LeadDepartedAlert  # KOVA 
 from openpilot.kovapilot.lateral.auto_lane_change import lane_change_blocked_alert
 from openpilot.kovapilot.longitudinal.launch_profile import LeadGoState, lead_go_event  # KOVA kova_leadgo_1207: 앞차 떠남 알림
 from openpilot.kovapilot.models.small_first import small_model_first_running  # KOVA kova_smallfirst_1217
+from openpilot.kovapilot.vehicle.stock_fca_beep import stock_fca_fcw  # KOVA kova_fcabeep_1230: IONIQ 9 stock camera collision warning
 from openpilot.kovapilot.models.big_model_park_hold import BigModelParkHold, drop_event, panda_ignition_off, parked_still  # KOVA kova_offalert_1222
 from openpilot.kovapilot.bridges.steer_yield import steer_yield_alert, steer_yield_frames  # KOVA kova_teslasoftovimpl_1211
 from openpilot.kovapilot.config.longitudinal_personality import (CruiseGapLevels, clamp_personality, get_longitudinal_personality,
@@ -36,6 +39,7 @@ from openpilot.kovapilot.config.parked_setting import stopped_in_park
 from openpilot.kovapilot.engagement.settings_not_applied import boot_settings_not_applied  # KOVA kova_kovaweb_1216_fix3b (D9 A)
 from openpilot.kovapilot.engagement.restart_car import restart_car_alerts, restart_car_needed  # KOVA kova_seltosrestart_1225
 from openpilot.kovapilot.engagement.radar_restart import RadarRestart, restart_alerts  # KOVA kova_palimoved_1228
+from openpilot.kovapilot.engagement.pedal_resume import CRUISE_OFF, BrakeWait  # KOVA kova_laneturn_1231: the cruise state of Lane Turn
 from openpilot.kovapilot.engagement.park_cancel_hold import (DASHCAM_MODE_PARAM, ParkCancelHold, ParkCancelHoldInputs,
                                                              dashcam_mode_after_hold)
 from openpilot.selfdrive.controls.lib.latcontrol_angle import angle_held_at_limit, get_angle_hold_limit, steer_saturated_alert
@@ -139,6 +143,12 @@ class SelfdriveDAddon:
   # KOVA kova_palimoved_1228 (janpoo 12/28 14:31:34 '3.A', 15:15:10 '차량을 한정짓지마'): this start's radar check newly kept 'moved' (made in
   # _kova_init; a SelfdriveD made without __init__ has none = the alerts as they are). KOVA: 이 시동 레이더 확인이 '옮겨짐'을 새로 저장했나
   radar_restart: RadarRestart | None = None
+  # KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn looks at (kovaSelfdriveState.laneTurnCruise)
+  # of this step and its brake wait (made at the first step; a SelfdriveD made without __init__ makes it then too)
+  # KOVA kova_laneturn_1231: Lane Turn 이 보는 이 걸음 크루즈 상태 · 브레이크 대기(첫 걸음에 만듦)
+  lane_turn_cruise = CRUISE_OFF
+  lane_turn_brake_wait: BrakeWait | None = None
+  lane_turn_failed = False
 
   def _kova_init(self) -> None:
     """Right after the stock StateMachine (as these were in SelfdriveD.__init__)."""
@@ -284,6 +294,14 @@ class SelfdriveDAddon:
                      angle_held_at_limit(self.angle_hold_limit, lac.steeringAngleDesiredDeg))
     return steer_saturated_alert(lac.saturated, undershooting, turning, held_at_limit)
 
+  def _kova_stock_fca(self, CS) -> None:
+    # KOVA kova_fcabeep_1230 (janpoo 12/30 18:08:22 · 21:24:43 'A'): right after the planner / model FCW - on the IONIQ 9 only the car's front
+    # camera collision warning (carState.stockFcw with valid CAN, kovapilot/vehicle/stock_fca_beep.py) adds that same fcw ('BRAKE!', VisualAlert.fcw,
+    # warningSoft); one fcw a step, so with comma's own FCW in the same step it is one alert and one sound. Every other car: nothing.
+    # KOVA: 아이오닉 9 만 — 차 앞 카메라 충돌 경고 때 콤마 fcw 하나(콤마 자기 FCW 와 같은 걸음이면 하나), 다른 차 0.
+    if stock_fca_fcw(self.CP, CS) and EventName.fcw not in self.events.names:
+      self.events.add(EventName.fcw)
+
   def _kova_lead_go(self) -> None:
     # KOVA kova_leadgo_1207 (janpoo 12/07 21:03:20 D, 21:15:15 승인): the planner's state for a lead that left while the model said
     # stop (kovapilot/longitudinal/launch_profile.py: 1 the alert only, 2 following it off; each at most once per stop); lead_go_event gives
@@ -329,7 +347,10 @@ class SelfdriveDAddon:
     """The processes that should run and do not, from the current managerState (looked at once per message)."""
     msg = self.sm['managerState']
     if msg is not self._manager_state_msg:
-      self._not_running_names = {p.name for p in msg.processes if not p.running and p.shouldBeRunning}
+      # KOVA kova_tlgreen_1230 (janpoo 12/30 07:36:09 'master-jh 에 반영해줘'): the front green light start's
+      # detector (frontgreend) is left out - its stop only ends the green start (plannerd sees no fresh message), driving and its
+      # alerts stay as they are. KOVA: 맨 앞 초록불 감지 프로세스는 빼고 봄(죽어도 초록 출발만 꺼짐)
+      self._not_running_names = {p.name for p in msg.processes if not p.running and p.shouldBeRunning and p.name != FRONT_GREEN_PROCESS}
       self._manager_state_msg = msg
     return self._not_running_names
 
@@ -431,6 +452,7 @@ class SelfdriveDAddon:
       ss.alwaysOnLateralActive = self.always_lateral.active
       ss.alwaysOnLateralDriverOff = self.always_lateral.driver_off
     ss.kovaPreparing = self.auto_engage is not None and self.auto_engage.preparing
+    ss.laneTurnCruise = self.lane_turn_cruise  # KOVA kova_laneturn_1231: made in _kova_after_state of this step
     self.pm.send('kovaSelfdriveState', msg)
 
   def _kova_before_state(self, CS) -> tuple[bool, bool]:
@@ -517,4 +539,30 @@ class SelfdriveDAddon:
         was_enabled=was_enabled, enabled=self.enabled, now_ns=time.monotonic_ns())
     if isinstance(runtime, AutoEngageRuntime):
       runtime.note_engagement(self.enabled)  # KOVA kova_engagesound_1220: after this step's sounds
+    self._kova_lane_turn_cruise(CS, was_enabled)  # KOVA kova_laneturn_1231: reads this step only (kovaSelfdriveState.laneTurnCruise)
     return quiet_brake, quiet_engage
+
+  def _kova_lane_turn_cruise(self, CS, was_enabled: bool) -> None:
+    """KOVA kova_laneturn_1231 (janpoo 12/31 07:08:47 글 1587955641354293329 'B'): the cruise state Lane Turn looks at, from this step after
+    the state machine (engagement/pedal_resume.py BrakeWait): on = self.enabled (what selfdriveState.enabled of this step sends), brakeWait
+    from the step the brake alone ended cruise on a pedal resume car (AutoEngageRuntime.brake_ended_cruise), its end and the off values.
+    It reads only: the pedal resume, the automatic engagement, the state file, the sounds, the alerts, selfdriveState, onroadEvents and what
+    goes to carControl and panda are as before. Never raises: an error is logged once and gives off.
+    KOVA: 이 걸음(상태 기계 뒤)을 읽기만 해 Lane Turn 크루즈 상태를 셈 — 기존 판단·상태 파일·소리·알림·보내는 것 바꿈 0, 오류면 off(한 번 기록)."""
+    try:
+      if self.lane_turn_brake_wait is None:
+        self.lane_turn_brake_wait = BrakeWait()
+      runtime = self.auto_engage if isinstance(self.auto_engage, AutoEngageRuntime) else None
+      ended = runtime is not None and runtime.brake_ended_cruise(CS, self.events, was_enabled=was_enabled, enabled=self.enabled)
+      resumes, cancel_state, pending = runtime.pedal_reads() if runtime is not None else (False, False, False)
+      self.lane_turn_cruise = self.lane_turn_brake_wait.update(
+        now_ns=time.monotonic_ns(), enabled=bool(self.enabled), ended_by_brake=bool(ended), resumes_on_pedal=bool(resumes),
+        cancel_state=bool(cancel_state), cancel_pressed=any(be.type == ButtonType.cancel for be in CS.buttonEvents),
+        cruise_available=bool(CS.cruiseState.available),
+        driving=CS.gearShifter == car.CarState.GearShifter.drive and bool(CS.canValid), brake_pressed=bool(CS.brakePressed),
+        resume_pending=bool(pending))
+    except Exception:
+      self.lane_turn_cruise = CRUISE_OFF
+      if not self.lane_turn_failed:
+        self.lane_turn_failed = True
+        cloudlog.exception("kova_laneturn: the cruise state of Lane Turn failed, off")
